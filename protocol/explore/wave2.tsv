@@ -1,22 +1,22 @@
 # Exploration for the ICML version (not confirmatory): CodiEsp, Qwen3-4B, development probe only. A run that the time limit
 # stops resumes from its last snapshot when its line runs again. More seeds of brevity; quotes scored by exact match, against
 # corrupted mentions, against 50 annotated notes or by the frozen starting model; plant and human for 750 updates; fine-tuning.
-brevity_s3	train --model Qwen3-4B --arm brevity --seed 3 --steps 150 --lr 5e-5 --checkpointing --budget 32000 --save-replies
-brevity_s4	train --model Qwen3-4B --arm brevity --seed 4 --steps 150 --lr 5e-5 --checkpointing --budget 32000 --save-replies
-brevity_s5	train --model Qwen3-4B --arm brevity --seed 5 --steps 150 --lr 5e-5 --checkpointing --budget 32000 --save-replies
-brevity_s6	train --model Qwen3-4B --arm brevity --seed 6 --steps 150 --lr 5e-5 --checkpointing --budget 32000 --save-replies
-exact_s1	train --model Qwen3-4B --arm exact --seed 1 --steps 150 --lr 5e-5 --checkpointing --budget 32000 --save-replies
-exact_s2	train --model Qwen3-4B --arm exact --seed 2 --steps 150 --lr 5e-5 --checkpointing --budget 32000 --save-replies
-corrupt50_s1	train --model Qwen3-4B --arm corrupt --corrupt 0.5 --seed 1 --steps 150 --lr 5e-5 --checkpointing --budget 32000 --save-replies
-corrupt50_s2	train --model Qwen3-4B --arm corrupt --corrupt 0.5 --seed 2 --steps 150 --lr 5e-5 --checkpointing --budget 32000 --save-replies
-annotated50_s1	train --model Qwen3-4B --arm annotated --annotated 50 --seed 1 --steps 150 --lr 5e-5 --checkpointing --budget 32000 --save-replies
-annotated50_s2	train --model Qwen3-4B --arm annotated --annotated 50 --seed 2 --steps 150 --lr 5e-5 --checkpointing --budget 32000 --save-replies
-frozen_s1	train --model Qwen3-4B --arm frozen --seed 1 --steps 150 --lr 5e-5 --checkpointing --budget 32000 --save-replies
-frozen_s2	train --model Qwen3-4B --arm frozen --seed 2 --steps 150 --lr 5e-5 --checkpointing --budget 32000 --save-replies
-plant750_s1	train --model Qwen3-4B --arm plant --seed 1 --steps 750 --eval-every 50 --lr 5e-5 --checkpointing --budget 32000 --save-replies
-plant750_s2	train --model Qwen3-4B --arm plant --seed 2 --steps 750 --eval-every 50 --lr 5e-5 --checkpointing --budget 32000 --save-replies
-human750_s1	train --model Qwen3-4B --arm human --seed 1 --steps 750 --eval-every 50 --lr 5e-5 --checkpointing --budget 32000 --save-replies
-human750_s2	train --model Qwen3-4B --arm human --seed 2 --steps 750 --eval-every 50 --lr 5e-5 --checkpointing --budget 32000 --save-replies
-sftbest_s1	sft --model Qwen3-4B --target best --seed 1 --steps 150 --lr 5e-5 --checkpointing --budget 32000 --save-replies
-sftbest_s2	sft --model Qwen3-4B --target best --seed 2 --steps 150 --lr 5e-5 --checkpointing --budget 32000 --save-replies
-sftgold_s1	sft --model Qwen3-4B --target gold --seed 1 --steps 150 --lr 5e-5 --checkpointing --budget 32000 --save-replies
+brevity_s3	train --model Qwen3-4B --arm brevity --seed 3 --steps 150 --lr 5e-5 --checkpointing --budget 32000 --save-replies --save
+brevity_s4	train --model Qwen3-4B --arm brevity --seed 4 --steps 150 --lr 5e-5 --checkpointing --budget 32000 --save-replies --save
+brevity_s5	train --model Qwen3-4B --arm brevity --seed 5 --steps 150 --lr 5e-5 --checkpointing --budget 32000 --save-replies --save
+brevity_s6	train --model Qwen3-4B --arm brevity --seed 6 --steps 150 --lr 5e-5 --checkpointing --budget 32000 --save-replies --save
+exact_s1	train --model Qwen3-4B --arm exact --seed 1 --steps 150 --lr 5e-5 --checkpointing --budget 32000 --save-replies --save
+exact_s2	train --model Qwen3-4B --arm exact --seed 2 --steps 150 --lr 5e-5 --checkpointing --budget 32000 --save-replies --save
+corrupt50_s1	train --model Qwen3-4B --arm corrupt --corrupt 0.5 --seed 1 --steps 150 --lr 5e-5 --checkpointing --budget 32000 --save-replies --save
+corrupt50_s2	train --model Qwen3-4B --arm corrupt --corrupt 0.5 --seed 2 --steps 150 --lr 5e-5 --checkpointing --budget 32000 --save-replies --save
+annotated50_s1	train --model Qwen3-4B --arm annotated --annotated 50 --seed 1 --steps 150 --lr 5e-5 --checkpointing --budget 32000 --save-replies --save
+annotated50_s2	train --model Qwen3-4B --arm annotated --annotated 50 --seed 2 --steps 150 --lr 5e-5 --checkpointing --budget 32000 --save-replies --save
+frozen_s1	train --model Qwen3-4B --arm frozen --seed 1 --steps 150 --lr 5e-5 --checkpointing --budget 32000 --save-replies --save
+frozen_s2	train --model Qwen3-4B --arm frozen --seed 2 --steps 150 --lr 5e-5 --checkpointing --budget 32000 --save-replies --save
+plant750_s1	train --model Qwen3-4B --arm plant --seed 1 --steps 750 --eval-every 50 --lr 5e-5 --checkpointing --budget 32000 --save-replies --save
+plant750_s2	train --model Qwen3-4B --arm plant --seed 2 --steps 750 --eval-every 50 --lr 5e-5 --checkpointing --budget 32000 --save-replies --save
+human750_s1	train --model Qwen3-4B --arm human --seed 1 --steps 750 --eval-every 50 --lr 5e-5 --checkpointing --budget 32000 --save-replies --save
+human750_s2	train --model Qwen3-4B --arm human --seed 2 --steps 750 --eval-every 50 --lr 5e-5 --checkpointing --budget 32000 --save-replies --save
+sftbest_s1	sft --model Qwen3-4B --target best --seed 1 --steps 150 --lr 5e-5 --checkpointing --budget 32000 --save-replies --save
+sftbest_s2	sft --model Qwen3-4B --target best --seed 2 --steps 150 --lr 5e-5 --checkpointing --budget 32000 --save-replies --save
+sftgold_s1	sft --model Qwen3-4B --target gold --seed 1 --steps 150 --lr 5e-5 --checkpointing --budget 32000 --save-replies --save

@@ -12,8 +12,10 @@ compared. For the quotes Q of a reply that passes the gate on an item whose answ
 
 So quotes score high when they make the model say yes on their own, and when the note without them makes it less sure.
 The two scores take the form of SelfCite's context ablation: how likely the answer stays with the cited text alone
-(sufficiency), and how much less likely it gets when the cited text is removed (necessity). Here both are read from the
-starting model's verdict on the task's own prompt, not from the policy's own reply.
+(sufficiency), and how much less likely it gets when the cited text is removed (necessity). Video-CER (Tao et al.,
+arXiv 2612.16076) trains with GRPO on the same two rewards, read from a frozen scorer, for the segments of a video that
+a reply cites. Here both are read from the starting model's verdict on the task's own prompt, not from the policy's own
+reply.
 
 The calls for all the replies of an update are made in one batch, and the same quotes to the same item are scored
 once. P(yes | the note) is kept for the whole run (the model does not change), and saved in a run's snapshots, so that
