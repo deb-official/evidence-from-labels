@@ -78,7 +78,7 @@ def evidence_rows(note: str, text: str, codes: list[str]) -> list[str]:
 def caches() -> list:
     """Everything that keeps what it read from the data folder."""
     from evidence import items, score
-    from evidence.tasks import codiesp, hatexplain, movies
+    from evidence.tasks import codiesp, hatexplain, hotel, movies, toxicspans
 
     return [
         codiesp.load,
@@ -86,6 +86,14 @@ def caches() -> list:
         codiesp._family,
         hatexplain.load,
         movies.load,
+        toxicspans.posts,
+        toxicspans.known,
+        toxicspans.negatives,
+        toxicspans.load,
+        toxicspans.corpus,
+        hotel.annotated,
+        hotel.labelled,
+        hotel.load,
         items.items,
         score._common,
     ]

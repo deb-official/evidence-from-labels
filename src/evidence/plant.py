@@ -4,6 +4,9 @@ alone.
 Nothing here reads the evidence spans. For a word w and a label c over n notes, the information gain is
 H(c) - H(c | w), signed: negative when w makes c less likely. A note's evidence weights are its words' positive gains,
 divided by the largest one in the note. The peak is the words that weigh at least half as much as the top one.
+
+The notes that the statistic is computed on are the task's (tasks/): its training notes, or a larger set of labelled
+documents.
 """
 
 from __future__ import annotations
@@ -13,6 +16,7 @@ import random
 import re
 import unicodedata
 from collections.abc import Iterable, Sequence
+from typing import Protocol
 
 import numpy as np
 
@@ -20,6 +24,7 @@ from evidence.data import Note
 
 WORD = re.compile(r"[^\W_]+")
 PEAK = 0.5
+KEPT = 64  # labels whose counts a Gain keeps
 
 
 def norm(word: str) -> str:
@@ -34,6 +39,12 @@ def words(text: str) -> list[str]:
 def entropy(p: np.ndarray) -> np.ndarray:
     q = np.clip(p, 1e-12, 1 - 1e-12)
     return -(q * np.log2(q) + (1 - q) * np.log2(1 - q))
+
+
+class Statistic(Protocol):
+    """What the rewards and the evaluation read of a task's statistic: a note's evidence weights for a label."""
+
+    def weights(self, note: Note, label: str, leave_out: bool = False) -> dict[str, float] | None: ...
 
 
 class Gain:
@@ -54,17 +65,30 @@ class Gain:
             random.Random(permute).shuffle(labels)
         self.labels = labels
         self.n_with = self.count(range(len(notes)))
+        self.kept: dict[str, tuple[np.ndarray, np.ndarray]] = {}
 
     def count(self, notes: Iterable[int]) -> np.ndarray:
         """For each word of the vocabulary, how many of these notes (by place) have it. Exact, in floats."""
         found = [np.zeros(0, dtype=np.int64), *(self.rows[i] for i in notes)]
         return np.bincount(np.concatenate(found), minlength=len(self.vocab)).astype(float)
 
+    def counts(self, label: str) -> tuple[np.ndarray, np.ndarray]:
+        """Which notes have the label (1 or 0, by place), and for each word how many of them have it. Kept for the last
+        KEPT labels asked for, so that a label's gain for many notes counts its notes once."""
+        if label not in self.kept:
+            if len(self.kept) >= KEPT:
+                del self.kept[next(iter(self.kept))]
+            y = np.array([label in s for s in self.labels], dtype=float)
+            self.kept[label] = y, self.count(np.flatnonzero(y))
+        return self.kept[label]
+
     def gain(self, label: str, leave_out: str | None = None) -> np.ndarray | None:
-        """Over all the notes, or all but one. None if no note left has the label."""
-        y = np.array([label in s for s in self.labels], dtype=float)
-        both, has_w, has_c, n = self.count(np.flatnonzero(y)), self.n_with.copy(), y.sum(), len(y)
-        if leave_out is not None:
+        """Over all the notes, or all but one. None if no note left has the label.
+
+        leave_out: a note's id. A note that the statistic was not computed on leaves nothing out."""
+        y, both = self.counts(label)
+        both, has_w, has_c, n = both.copy(), self.n_with.copy(), y.sum(), len(y)
+        if leave_out is not None and leave_out in self.index:
             i = self.index[leave_out]
             both[self.rows[i]] -= y[i]
             has_w[self.rows[i]] -= 1
@@ -78,7 +102,7 @@ class Gain:
     def weights(self, note: Note, label: str, leave_out: bool = False) -> dict[str, float] | None:
         """The note's evidence weights for the label, in (0, 1]. None if no word of the note has a positive gain.
 
-        leave_out: compute the gain without this note (for notes that the statistic was computed on)."""
+        leave_out: compute the gain without this note, if the statistic was computed on it."""
         g = self.gain(label, note.id if leave_out else None)
         if g is None:
             return None

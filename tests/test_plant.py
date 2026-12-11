@@ -160,3 +160,23 @@ def test_peak_f1_is_the_same_in_every_process():
         out = subprocess.run(run, env={**env, "PYTHONHASHSEED": str(seed)}, capture_output=True, text=True, check=True)
         found.add(out.stdout.strip())
     assert found == {peak_f1([QUOTED], PEAK).hex()}
+
+
+def test_a_note_outside_the_statistic_leaves_nothing_out():
+    """A task's statistic may be computed over other documents than its training notes (tasks/toxicspans.py)."""
+    g = Gain(NOTES[1:])
+    outside = note(0, "fiebre tos", "R50")  # N0, not among the notes counted
+    assert np.array_equal(g.gain("R50", leave_out="N0"), g.gain("R50"))
+    assert g.weights(outside, "R50", leave_out=True) == g.weights(outside, "R50")
+
+
+def test_the_counts_kept_change_nothing(monkeypatch):
+    """Each label's counts are kept for the last few labels asked for; the gain is the same as counted afresh."""
+    monkeypatch.setattr(plant, "KEPT", 2)
+    g = Gain(NOTES)
+    first = {label: g.gain(label, "N4").copy() for label in ("R50", "J45", "Z00")}  # R50 is dropped from what is kept
+    assert list(g.kept) == ["J45", "Z00"]
+    again = Gain(NOTES)
+    for label, got in first.items():
+        assert np.array_equal(got, again.gain(label, "N4")) and np.array_equal(g.gain(label), again.gain(label))
+    assert len(g.kept) == 2

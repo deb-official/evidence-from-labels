@@ -49,7 +49,7 @@ from evidence.frozen import Frozen
 from evidence.items import Item, items
 from evidence.lm import Policy
 from evidence.models import REVISIONS, resolve
-from evidence.plant import Gain, peak_f1
+from evidence.plant import Statistic, peak_f1
 from evidence.prompt import STARTED, messages, parse
 from evidence.score import (
     ARMS,
@@ -75,7 +75,7 @@ def show(x: float | None) -> str:
 
 
 def evaluation(
-    policy: Policy, xs: Sequence[Item], gain: Gain, max_new: int, batch: int
+    policy: Policy, xs: Sequence[Item], gain: Statistic, max_new: int, batch: int
 ) -> tuple[dict[str, float | int | None], list[str], list[str]]:
     """Greedy replies to the items, and greedy quotes to those whose label is right after the reply was begun as a yes;
     their summary (evaluate.summary), the replies and the quotes."""
@@ -195,8 +195,9 @@ class Run:
             self.policy.model.gradient_checkpointing_enable({"use_reentrant": False})
         self.params = [p.requires_grad_(True) for p in self.policy.add_lora(seed=a.seed)]
         self.optimizer = torch.optim.AdamW(self.params, lr=a.lr, weight_decay=0.0)
-        self.notes = tasks.get(a.task).load("train")
-        self.gain = Gain(self.notes)  # for every evaluation, and for the plant arm
+        self.task = tasks.get(a.task)
+        self.notes = self.task.load("train")
+        self.gain = self.task.statistic()  # for every evaluation, and for the plant arm
         self.train = items("train", task=a.task)
         self.pool = list(range(len(self.train)))  # the items by place, in the order of the last shuffle
         self.order: list[int] = []  # what is left of the items to take, by place
@@ -374,7 +375,7 @@ def main(argv: list[str] | None = None) -> None:
         return
     run = Run(a, {})
     policy = run.policy
-    arm_gain = {"plant": run.gain, "permuted": Gain(run.notes, permute=a.seed)}.get(a.arm)
+    arm_gain = run.gain if a.arm == "plant" else run.task.statistic(permute=a.seed) if a.arm == "permuted" else None
     weights: dict[tuple[str, str], dict[str, float] | None] = {}
 
     def weights_of(x: Item) -> dict[str, float] | None:

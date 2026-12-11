@@ -17,7 +17,7 @@ from pathlib import Path
 from statistics import mean, median
 
 from evidence.items import Item
-from evidence.plant import Gain, peak_f1, words
+from evidence.plant import Statistic, peak_f1, words
 from evidence.prompt import STARTED, parse
 from evidence.score import char_f1, gate, verbatim
 
@@ -58,8 +58,8 @@ def score_one(item: Item, text: str, weights: dict[str, float] | None) -> Scored
     )
 
 
-def score(items: Sequence[Item], texts: Sequence[str], gain: Gain) -> list[Scored]:
-    """gain: computed on the training notes (the items' notes must not be among them)."""
+def score(items: Sequence[Item], texts: Sequence[str], gain: Statistic) -> list[Scored]:
+    """gain: the task's statistic, computed from labels alone (the items' notes must not be among its notes)."""
     return [
         score_one(x, t, gain.weights(x.note, x.label) if x.gold else None) for x, t in zip(items, texts, strict=True)
     ]

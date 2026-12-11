@@ -24,7 +24,7 @@ from statistics import mean
 
 from evidence import tasks
 from evidence.items import Item, items
-from evidence.plant import WORD, Gain, norm, peak_f1
+from evidence.plant import WORD, norm, peak_f1
 from evidence.score import char_f1
 
 ARMS = ("none", "permuted", "plant", "human")
@@ -46,8 +46,9 @@ def candidates(text: str) -> tuple[list[str], list[str]]:
 def train(
     arm: str, seed: int, epochs: int = 3, k: int = 8, lr: float = 2.0, task: str = tasks.DEFAULT
 ) -> dict[str, dict[str, float]]:
-    notes = tasks.get(task).load("train")
-    gain = {"plant": Gain(notes), "permuted": Gain(notes, permute=seed)}.get(arm)
+    source = tasks.get(task)
+    notes = source.load("train")
+    gain = source.statistic() if arm == "plant" else source.statistic(permute=seed) if arm == "permuted" else None
     pool = [x for x in items("train", task=task) if x.gold]
     weights = {(x.note.id, x.label): gain.weights(x.note, x.label, leave_out=True) for x in pool} if gain else {}
     words = {n.id: candidates(n.text) for n in notes}

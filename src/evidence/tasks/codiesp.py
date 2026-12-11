@@ -25,6 +25,7 @@ from functools import cache
 from pathlib import Path
 
 from evidence.data import SPLITS, Note, Span, fetched, folder, md5
+from evidence.plant import Gain
 
 NAME = "codiesp"
 SYSTEM = (
@@ -163,3 +164,8 @@ def proposed(note: Note, seed: int) -> Iterator[tuple[str, bool]]:
             wrong = wrong_code(note, code, random.Random(f"{seed}/{note.id}/{code}"))
             if wrong is not None:
                 yield wrong, False
+
+
+def statistic(permute: int | None = None) -> Gain:
+    """PLANT's statistic over the training notes."""
+    return Gain(load("train"), permute)

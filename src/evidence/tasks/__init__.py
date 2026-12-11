@@ -3,8 +3,9 @@ the model answers with a verdict and quotes.
 
 A task is a module here that defines what Task lists: how its data is fetched and read into notes, how a label is shown
 in the prompt and what it means in words, which labels are proposed with each note (which of its labels can be used,
-and how the labels that it lacks are drawn), and the system prompt. Everything else is the same for every task: the
-user message's layout and the reply's format (prompt.py), the gate, the scores and the rewards (score.py), and the
+and how the labels that it lacks are drawn), the system prompt, and which labelled notes the information gain is
+computed on (its training notes, or a larger set of labelled documents). Everything else is the same for every task:
+the user message's layout and the reply's format (prompt.py), the gate, the scores and the rewards (score.py), and the
 information gain (plant.py).
 """
 
@@ -15,7 +16,8 @@ from pathlib import Path
 from typing import Protocol
 
 from evidence.data import Note
-from evidence.tasks import codiesp, hatexplain, movies
+from evidence.plant import Statistic
+from evidence.tasks import codiesp, hatexplain, hotel, movies, toxicspans
 
 DEFAULT = "codiesp"
 
@@ -48,8 +50,19 @@ class Task(Protocol):
         """The labels proposed with the note, in order, each with whether the note has it: one item each."""
         ...
 
+    def statistic(self, permute: int | None = None) -> Statistic:
+        """PLANT's statistic (plant.Gain), over the labelled notes that the task names: its training notes, or a larger
+        set of labelled documents. permute: a seed, for the control that shuffles the labels among the notes."""
+        ...
 
-TASKS: dict[str, Task] = {"codiesp": codiesp, "hatexplain": hatexplain, "movies": movies}
+
+TASKS: dict[str, Task] = {
+    "codiesp": codiesp,
+    "hatexplain": hatexplain,
+    "movies": movies,
+    "toxicspans": toxicspans,
+    "hotel": hotel,
+}
 
 
 def get(name: str) -> Task:

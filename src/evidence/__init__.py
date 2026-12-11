@@ -21,7 +21,9 @@ DECIDES = (
     "tasks/__init__.py",
     "tasks/codiesp.py",
     "tasks/hatexplain.py",
+    "tasks/hotel.py",
     "tasks/movies.py",
+    "tasks/toxicspans.py",
     "train.py",
     "untrained.py",
 )

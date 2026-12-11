@@ -52,7 +52,7 @@ from evidence import __version__, code_id, score, tasks
 from evidence.data import SPLITS
 from evidence.items import Item, items
 from evidence.lm import Policy, repeat_rows
-from evidence.plant import PEAK, WORD, Gain, words
+from evidence.plant import PEAK, WORD, words
 from evidence.prompt import STARTED, messages, parse
 from evidence.score import char_f1, verbatim
 from evidence.untrained import PERMUTATIONS
@@ -282,20 +282,21 @@ def description(item: Item, quoted: Sequence[Sequence[str]]) -> np.ndarray:
 class Rewards:
     """The quote rewards that need no model, for all the candidates of one item at a time, and rewards from a model.
 
-    human: score.char_f1, which is s itself. plant: the label-only score, plant.peak_f1 against the item's weights from
-    the training notes (without the note itself when it is one of them, as in training). permuted: the same with the
-    training notes' labels shuffled, once for each permutation of the permuted runs (untrained.PERMUTATIONS); its curve
-    is the mean of their curves. brevity and description: those of score.py. exact: 1 for a quote whose character F1 is
-    1, else 0. codes: 1 for every quote, as the verdict-only reward. Those of the training arms are score.reward of a
-    reply that passes the gate, less the 1 that every such reply gets.
+    human: score.char_f1, which is s itself. plant: the label-only score, plant.peak_f1 against the item's weights
+    from the task's label statistic (tasks.Task.statistic; for CodiEsp, the training notes), without the note itself
+    when it is counted there, as in training. permuted: the same with the statistic's labels shuffled, once for each
+    permutation of the permuted runs (untrained.PERMUTATIONS); its curve is the mean of their curves. brevity and
+    description: those of score.py. exact: 1 for a quote whose character F1 is 1, else 0. codes: 1 for every quote,
+    as the verdict-only reward. Those of the training arms are score.reward of a reply that passes the gate, less
+    the 1 that every such reply gets.
 
     extra: rewards from a model, by name. Each is called with an item and a batch of quotes (all the item's
     candidates) and gives a score for each."""
 
     def __init__(self, task: str, split: str, extra: dict[str, Scorer] | None = None):
-        notes = tasks.get(task).load("train")
-        self.gain = Gain(notes)
-        self.shuffled = [Gain(notes, permute=p) for p in PERMUTATIONS]
+        source = tasks.get(task)
+        self.gain = source.statistic()
+        self.shuffled = [source.statistic(permute=p) for p in PERMUTATIONS]
         self.leave_out = split == "train"
         self.extra = dict(extra or {})
         if clash := set(self.extra) & set(REWARDS):
