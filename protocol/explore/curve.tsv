@@ -1,0 +1,11 @@
+# Exploration for the ICML version (not confirmatory): no training. For the items of the development probe whose code is
+# right, the untrained Qwen3-4B's log-probability of every candidate quote, a run of 1 to 24 words of the note, and 16
+# replies sampled to each. `python -m evidence.curve --from` then draws each reward's curve from these files.
+curve_0of8	curve --model Qwen3-4B --task codiesp --split dev --items probe --L 24 --samples 16 --shard 0 --shards 8
+curve_1of8	curve --model Qwen3-4B --task codiesp --split dev --items probe --L 24 --samples 16 --shard 1 --shards 8
+curve_2of8	curve --model Qwen3-4B --task codiesp --split dev --items probe --L 24 --samples 16 --shard 2 --shards 8
+curve_3of8	curve --model Qwen3-4B --task codiesp --split dev --items probe --L 24 --samples 16 --shard 3 --shards 8
+curve_4of8	curve --model Qwen3-4B --task codiesp --split dev --items probe --L 24 --samples 16 --shard 4 --shards 8
+curve_5of8	curve --model Qwen3-4B --task codiesp --split dev --items probe --L 24 --samples 16 --shard 5 --shards 8
+curve_6of8	curve --model Qwen3-4B --task codiesp --split dev --items probe --L 24 --samples 16 --shard 6 --shards 8
+curve_7of8	curve --model Qwen3-4B --task codiesp --split dev --items probe --L 24 --samples 16 --shard 7 --shards 8
