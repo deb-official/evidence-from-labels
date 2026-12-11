@@ -18,6 +18,14 @@ def tokenizer_dir() -> str:
 
 
 @pytest.fixture
+def cpu(monkeypatch):
+    """A run that loads its own model loads it on the CPU, as CI does, even on a machine with a GPU."""
+    from evidence import lm
+
+    monkeypatch.setattr(lm, "best_device", lambda: torch.device("cpu"))
+
+
+@pytest.fixture
 def policy(tokenizer_dir) -> Policy:
     """A two-layer random model with Qwen3's architecture and tokenizer, float32 on the CPU, with an adapter that is
     not zero."""

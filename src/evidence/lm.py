@@ -91,9 +91,10 @@ class LoRA(nn.Module):
         self.A = nn.Parameter(a.to(base.weight.device))
         self.B = nn.Parameter(torch.zeros(base.out_features, r, device=base.weight.device))
         self.merged = False  # the adapter is in base.weight for now (Policy.merged)
+        self.off = False  # the adapter is skipped for now (Policy.without_adapter)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        if self.merged:
+        if self.merged or self.off:
             return self.base(x)
         return self.base(x) + F.linear(F.linear(x, self.A.to(x.dtype)), self.B.to(x.dtype)) * self.scale
 
@@ -176,6 +177,20 @@ class Policy:
         finally:
             for m, w in zip(loras, kept, strict=True):
                 m.base.weight.data, m.merged = w, False
+
+    @contextmanager
+    def without_adapter(self) -> Iterator[None]:
+        """Within: the model that training started from, every adapter skipped. Not within merged()."""
+        loras = [m for m in self.model.modules() if isinstance(m, LoRA)]
+        if any(m.merged for m in loras):
+            raise RuntimeError("the adapters are merged into the weights")
+        for m in loras:
+            m.off = True
+        try:
+            yield
+        finally:
+            for m in loras:
+                m.off = False
 
     def lora_state(self) -> dict[str, torch.Tensor]:
         return {n: p.detach().cpu().clone() for n, p in self.model.named_parameters() if n.endswith((".A", ".B"))}
@@ -307,6 +322,22 @@ class Policy:
                 texts = self.texts(self.decode(ids, att, max_new, temperature=0)[0])[0]
                 for j, t in zip(rows, texts, strict=True):
                     out[j] = t
+        return out
+
+    @torch.no_grad()
+    def next_logits(self, prompts: list[str], tokens: list[int], budget: int = 16000) -> torch.Tensor:
+        """float32 logits of the given tokens as the token after each prompt: (len(prompts), len(tokens)), on the CPU.
+        Prompts are read in batches of similar length, of at most `budget` tokens with padding (memory only), which
+        depend only on the prompts."""
+        if not prompts:
+            return torch.zeros(0, len(tokens))
+        size = torch.tensor([len(x) for x in self.tok(prompts, add_special_tokens=False).input_ids], dtype=torch.long)
+        out = torch.zeros(len(prompts), len(tokens))
+        for rows, _, _ in slices(torch.arange(len(prompts)), size, torch.zeros_like(size), budget):
+            ids, att = self.encode([prompts[i] for i in rows.tolist()])
+            pos = (att.cumsum(1) - 1).clamp_min(0)
+            h = self.model.model(input_ids=ids, attention_mask=att, position_ids=pos, use_cache=False).last_hidden_state
+            out[rows] = self.head(h[:, -1])[:, tokens].cpu()
         return out
 
     def logprobs(

@@ -1,6 +1,13 @@
+import contextlib
+import os
+from pathlib import Path
+
+import pytest
 import torch
 
+from evidence import frozen
 from evidence.lm import ATTENTION, Policy, slices
+from evidence.models import REVISIONS
 
 PROMPTS = ["Is the sky green?", "Name a prime number between ten and twenty, and say why it is prime."]
 
@@ -112,3 +119,65 @@ def test_grouped_attention_is_transformers_attention(policy):
         policy.model.set_attn_implementation(ATTENTION)
     assert torch.equal(grouped[0], plain[0])
     assert torch.allclose(grouped[1], plain[1], atol=1e-5)
+
+
+def test_without_the_adapter_is_the_model_before_training(tokenizer_dir, policy):
+    plain = Policy.load(tokenizer_dir, tiny=True, dtype=torch.float32, device=torch.device("cpu"))
+    ids, att = policy.encode(chat(policy, PROMPTS))
+    with policy.without_adapter():
+        off = policy.model(input_ids=ids, attention_mask=att).logits
+    assert torch.equal(off, plain.model(input_ids=ids, attention_mask=att).logits)
+    assert not torch.allclose(off, policy.model(input_ids=ids, attention_mask=att).logits)  # on again afterwards
+    with policy.merged(), pytest.raises(RuntimeError, match="merged"), policy.without_adapter():
+        pass
+
+
+def test_next_logits_are_those_of_a_whole_pass(policy):
+    prompts = chat(policy, [*PROMPTS, "Hola"])
+    tokens = [0, 5, 100]
+    got = policy.next_logits(prompts, tokens, budget=10_000)
+    for i, prompt in enumerate(prompts):
+        ids, att = policy.encode([prompt])
+        want = policy.model(input_ids=ids, attention_mask=att).logits[0, -1, tokens].float()
+        assert torch.allclose(got[i], want, atol=1e-4)
+    assert torch.allclose(policy.next_logits(prompts, tokens, budget=1), got, atol=1e-5)  # one prompt at a time
+    assert policy.next_logits([], tokens).shape == (0, 3)
+
+
+@pytest.fixture(scope="session")
+def llama_dir() -> str:
+    """Llama-3.1-8B-Instruct's tokenizer and config, if this machine has them: in the folder that EVIDENCE_LLAMA names,
+    in a copy under EVIDENCE_MODELS, or in the Hugging Face cache at the pinned revision. Never downloaded: the
+    repository is gated."""
+    repo, revision = REVISIONS["Llama-3.1-8B-Instruct"]
+    places = [os.environ.get("EVIDENCE_LLAMA"), os.environ.get("EVIDENCE_MODELS", "") + "/Llama-3.1-8B-Instruct"]
+    with contextlib.suppress(Exception):
+        from huggingface_hub import snapshot_download
+
+        places.append(snapshot_download(repo, revision=revision, local_files_only=True))
+    for place in places:
+        if place and all(
+            (Path(place) / f).is_file() for f in ("config.json", "tokenizer.json", "tokenizer_config.json")
+        ):
+            return place
+    pytest.skip("Llama-3.1-8B-Instruct's tokenizer is not on this machine (EVIDENCE_LLAMA)")
+
+
+def test_llama_s_chat_format(llama_dir):
+    """Llama-3.1-8B-Instruct's reply follows the generation prompt directly and ends with <|eot_id|>, and its two other
+    end tokens stop a reply too. A prompt has one beginning-of-text token, the template's own, and a reply is decoded
+    as it was written."""
+    p = Policy.load(llama_dir, tiny=True, dtype=torch.float32, device=torch.device("cpu"))
+    assert p.opening == "" and p.tok.decode([p.stop]) == "<|eot_id|>"
+    assert set(p.tok.convert_tokens_to_ids(["<|eot_id|>", "<|end_of_text|>", "<|eom_id|>"])) <= set(p.stops.tolist())
+    prompt = p.render([{"role": "system", "content": "Check codes."}, {"role": "user", "content": PROMPTS[0]}])
+    assert prompt.endswith("<|start_header_id|>assistant<|end_header_id|>\n\n")
+    ids, _ = p.encode([prompt])
+    assert ids[0].tolist().count(p.tok.bos_token_id) == 1 and int(ids[0, 0]) == p.tok.bos_token_id
+    reply = 'Verdict: yes\nEvidence: "fiebre , tos ." | "Neumonía"'
+    texts, _, ended = p.texts(torch.tensor([[*p.tok.encode(reply, add_special_tokens=False), p.stop, p.stop]]))
+    assert texts == [reply] and ended.tolist() == [True]
+    assert [p.tok.decode([t]) for t in frozen.verdict_tokens(p.tok)] == [" yes", " no"]
+    p.add_lora(seed=0)
+    r = p.sample(chat(p, PROMPTS), max_new=6, n=2, generator=torch.Generator().manual_seed(0))
+    assert torch.allclose(p.logprobs(r.prompt, r.prompt_mask, r.reply, r.reply_mask), r.logp[r.reply_mask], atol=1e-4)

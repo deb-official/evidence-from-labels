@@ -9,6 +9,7 @@ __version__ = "0.1.0"
 DECIDES = (
     "data.py",
     "evaluate.py",
+    "frozen.py",
     "grpo.py",
     "items.py",
     "lm.py",
@@ -16,6 +17,7 @@ DECIDES = (
     "plant.py",
     "prompt.py",
     "score.py",
+    "sft.py",
     "tasks/__init__.py",
     "tasks/codiesp.py",
     "tasks/hatexplain.py",

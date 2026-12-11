@@ -1,18 +1,61 @@
-"""How a reply is scored: against the human evidence, and as a reward in each training arm."""
+"""How a reply is scored: against the human evidence, and as a reward in each training arm.
+
+Every arm gives 1 for a reply that passes the gate (a right verdict, and for a yes, quotes that are all in the note) and
+0 otherwise. For a reply that passes on an item whose answer is yes, it adds a score q of the quotes, in [0, 1]:
+
+    codes        none: the verdict only
+    plant        soft F1 of the quotes against the peak of the item's label-only weights (plant.py)
+    permuted     the same, with weights computed after the training notes' labels were shuffled among them
+    human        character F1 against the annotated mentions (char_f1)
+    brevity      1 over the number of words quoted: reads nothing about the evidence (a control)
+    description  F1 of the quoted words against the words of the label's text that the note contains
+    exact        1 when the quotes are exactly an annotated mention, else 0: a sparse reward (exact)
+    corrupt      human, except that a fixed share of the training items have random runs of words of their note in
+                 place of their mentions (corrupt_choice, corrupted)
+    annotated    human on the items of a few training notes, the gate alone on the others (annotated_notes)
+    frozen       how much the quotes alone, and their absence, sway the verdict of the model before training
+                 (frozen.py, which computes q with the model)
+    silver       character F1 against silver mentions read from a file, the gate alone where it has none (read_silver)
+
+corrupt, annotated and silver score quotes as human does, against the mentions that the item is given in their place
+(with_mentions). Only their rewards read those: the evaluations, and what a run logs, read the annotations.
+"""
 
 from __future__ import annotations
 
 import collections
+import hashlib
+import json
+import random
 from collections.abc import Sequence
+from dataclasses import replace
 from functools import cache
+from pathlib import Path
 
 from evidence import tasks
+from evidence.data import Note, Span
 from evidence.items import Item, occurrences
-from evidence.plant import peak_f1, words
+from evidence.plant import WORD, peak_f1, words
 from evidence.prompt import Reply, parse
 
-ARMS = ("codes", "plant", "permuted", "human", "brevity", "description")  # codes: the verdict only, in every task
+ARMS = (  # codes: the verdict only, in every task
+    "codes",
+    "plant",
+    "permuted",
+    "human",
+    "brevity",
+    "description",
+    "exact",
+    "corrupt",
+    "annotated",
+    "frozen",
+    "silver",
+)
+AS_HUMAN = ("human", "corrupt", "annotated", "silver")  # character F1 against the mentions that the item carries
 COMMON = 0.1  # words in at least this share of the training notes are not description words
+SALT = "corrupt"  # which items the corrupt arm corrupts, and with what: the same in every run, whatever its seed
+DRAW = "annotated"  # the seed of the order from which the annotated arm takes its notes, the same in every run
+Mention = tuple[Span, ...]  # one or more pieces of text
 
 
 def brevity(quotes: Sequence[str]) -> float:
@@ -74,20 +117,103 @@ def gate(reply: Reply, item: Item) -> bool:
     return not item.gold or (bool(reply.quotes) and verbatim(reply.quotes, item.note.text))
 
 
-def reward(arm: str, item: Item, text: str, weights: dict[str, float] | None = None) -> float:
+def exact(quotes: Sequence[str], item: Item) -> float:
+    """1 when the quotes are one of the item's annotated mentions exactly, character for character (char_f1 is 1
+    against it), else 0."""
+    return 1.0 if char_f1(quotes, item) == 1.0 else 0.0
+
+
+def with_mentions(item: Item, mentions: Sequence[Mention]) -> Item:
+    """The item with other mentions as the evidence for its label (none: the arm's reward is the gate alone)."""
+    return replace(item, note=replace(item.note, evidence={**item.note.evidence, item.label: tuple(mentions)}))
+
+
+def corrupt_choice(xs: Sequence[Item], share: float) -> frozenset[tuple[str, str]]:
+    """The note ids and labels of the items whose mentions the corrupt arm replaces: of the items that have mentions,
+    the round(share * n) whose salted hashes of note id and label come first. The same items in every run, whatever its
+    seed, and a smaller share chooses some of the items that a larger one chooses."""
+
+    def rank(key: tuple[str, str]) -> tuple[str, tuple[str, str]]:
+        return hashlib.sha256(f"{SALT}/{key[0]}/{key[1]}".encode()).hexdigest(), key
+
+    have = sorted({(x.note.id, x.label) for x in xs if x.mentions}, key=rank)
+    return frozenset(have[: round(share * len(have))])
+
+
+def corrupted(item: Item) -> Item:
+    """The item with each of its mentions replaced by a run of as many words (plant.WORD) of the same note, from the
+    first character of its first word to the last of its last, at a place drawn at random with a seed of the item's
+    own: the same in every run. The run may overlap the mention by chance."""
+    text = item.note.text
+    found = list(WORD.finditer(text))
+    rng = random.Random(f"{SALT}/{item.note.id}/{item.label}")
+    runs = []
+    for mention in item.mentions:
+        n = min(max(1, sum(len(WORD.findall(text[a:b])) for a, b in mention)), len(found))
+        i = rng.randrange(len(found) - n + 1)
+        runs.append(((found[i].start(), found[i + n - 1].end()),))
+    return with_mentions(item, runs)
+
+
+def annotated_notes(notes: Sequence[Note], n: int) -> frozenset[str]:
+    """The ids of the n notes whose annotations the annotated arm reads: the first n of the notes in an order drawn
+    with a fixed seed, the same in every run. So a smaller n reads some of the notes that a larger one reads."""
+    ids = sorted(note.id for note in notes)
+    random.Random(DRAW).shuffle(ids)
+    return frozenset(ids[:n])
+
+
+def read_silver(path: Path) -> dict[tuple[str, str], tuple[Mention, ...]]:
+    """Silver evidence from a JSON-lines file with one mention per line: {"note": the note's id, "label": the label,
+    "spans": [[start, end], ...]}, the spans the mention's pieces as offsets of characters in the note's text (end
+    excluded). Several lines for the same note and label are several mentions, and the score is the best over them, as
+    against the annotations. A line with no spans gives no mention."""
+    found: dict[tuple[str, str], list[Mention]] = collections.defaultdict(list)
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        spans = row["spans"]
+        well_formed = isinstance(spans, list) and all(
+            isinstance(s, list) and len(s) == 2 and all(type(v) is int for v in s) and 0 <= s[0] < s[1] for s in spans
+        )
+        if not well_formed:
+            raise ValueError(f"{path}:{n}: spans must be [[start, end], ...] with 0 <= start < end")
+        if spans:
+            found[str(row["note"]), str(row["label"])].append(tuple((a, b) for a, b in spans))
+    return {key: tuple(mentions) for key, mentions in found.items()}
+
+
+def silvered(item: Item, silver: dict[tuple[str, str], tuple[Mention, ...]]) -> Item:
+    """The item as the silver arm's reward reads it: its silver mentions in place of its annotations."""
+    mentions = silver.get((item.note.id, item.label), ())
+    if any(end > len(item.note.text) for mention in mentions for _, end in mention):
+        raise ValueError(f"silver spans past the end of note {item.note.id} for {item.label}")
+    return with_mentions(item, mentions)
+
+
+def reward(arm: str, item: Item, text: str, weights: dict[str, float] | None = None, q: float | None = None) -> float:
     """1 for a right verdict whose quotes pass the gate; for a right yes, plus how good the quotes are in the arm's
-    terms. weights: the item's evidence weights for the plant and permuted arms (None: the statistic has nothing)."""
+    terms. weights: the item's evidence weights for the plant and permuted arms (None: the statistic has nothing).
+    For corrupt, annotated and silver, the item carries the mentions that the arm scores against (corrupted,
+    annotated_notes, silvered). q: the frozen arm's score of the quotes, which its model computes (frozen.py)."""
     reply = parse(text)
     if not gate(reply, item):
         return 0.0
     if not item.gold or arm == "codes":
         return 1.0
-    if arm == "human":
+    if arm in AS_HUMAN:
         return 1.0 + char_f1(reply.quotes, item)
+    if arm == "exact":
+        return 1.0 + exact(reply.quotes, item)
     if arm in ("plant", "permuted"):
         return 1.0 + (peak_f1(reply.quotes, weights) if weights else 0.0)
     if arm == "brevity":
         return 1.0 + brevity(reply.quotes)
     if arm == "description":
         return 1.0 + (description_f1(reply.quotes, item) or 0.0)
+    if arm == "frozen":
+        if q is None:
+            raise ValueError("the frozen arm's score of the quotes comes from its model (frozen.py): give q")
+        return 1.0 + q
     raise ValueError(f"unknown arm {arm!r}")

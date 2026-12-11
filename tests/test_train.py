@@ -1,8 +1,19 @@
 import json
+import random
 
-from evidence import train
-from evidence.evaluate import read_lines
+import pytest
+import torch
+
+from evidence import grpo, train
+from evidence.evaluate import read_lines, score, started, summary
+from evidence.frozen import Frozen
 from evidence.items import items
+from evidence.lm import Policy
+from evidence.plant import Gain
+from evidence.prompt import messages
+from evidence.tasks import codiesp
+
+pytestmark = pytest.mark.usefixtures("cpu")
 
 
 def test_a_short_run(corpus, tokenizer_dir, tmp_path):
@@ -30,3 +41,193 @@ def test_a_short_run_on_another_task(movies_data, tokenizer_dir, tmp_path):
     assert json.loads((out / "config.json").read_text())["task"] == "movies"
     replies = read_lines(out / "replies_test.jsonl.gz")
     assert [r[:3] for r in replies] == [["posR_001.txt", "POS", True], ["posR_001.txt", "NEG", False]]
+
+
+TIMES = ("seconds", "sampling", "scoring", "update", "frozen")  # differ between two runs that do the same
+
+
+def lines(path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def untimed(recs: list[dict]) -> list[dict]:
+    return [{k: v for k, v in r.items() if k not in TIMES} for r in recs]
+
+
+def tiny(tokenizer_dir: str, out, *more: str) -> list[str]:
+    """A tiny run's arguments: 4 updates of 2 items with 2 replies each, evaluated on 2 dev items at 0, 2 and 4."""
+    args = ["--model", tokenizer_dir, "--tiny", "--seed", "1", "--steps", "4", "--prompts", "2", "--k", "2"]
+    return [*args, "--max-new", "3", "--eval-every", "2", "--eval-n", "2", "--out", str(out), *more]
+
+
+@pytest.fixture
+def scripted(monkeypatch):
+    """Replies that say yes and quote fiebre or tos in turn, in place of the text of the tiny model's own tokens: so
+    some replies pass the gate, rewards differ within a group, and the adapter learns."""
+    real = Policy.sample
+
+    def sample(self, prompts, max_new, n=1, temperature=1.0, generator=None):
+        r = real(self, prompts, max_new, n, temperature, generator)
+        r.texts = [[f'Verdict: yes\nEvidence: "{("fiebre", "tos")[j % 2]}"' for j in range(n)] for _ in prompts]
+        return r
+
+    monkeypatch.setattr(Policy, "sample", sample)
+
+
+@pytest.mark.parametrize(
+    ("arm", "more"),
+    [
+        ("exact", []),
+        ("corrupt", ["--corrupt", "0.5"]),
+        ("annotated", ["--annotated", "2"]),
+        ("frozen", []),
+        ("silver", ["--silver", "SILVER"]),
+    ],
+)
+def test_the_new_arms_train(corpus, tokenizer_dir, tmp_path, scripted, arm, more):
+    fever = next(n for n in codiesp.load("train") if n.id == "S1").text.index("fiebre")
+    silver = tmp_path / "silver.jsonl"
+    silver.write_text(json.dumps({"note": "S1", "label": "R50.9", "spans": [[fever, fever + 6]]}) + "\n")
+    out = tmp_path / "run"
+    train.main(tiny(tokenizer_dir, out, "--arm", arm, *(str(silver) if m == "SILVER" else m for m in more)))
+    steps = lines(out / "steps.jsonl")
+    assert [s["step"] for s in steps] == [0, 1, 2, 3] and any(s["mixed_groups"] > 0 for s in steps)
+    cfg = json.loads((out / "config.json").read_text())
+    gold = sum(x.gold for x in items("train"))
+    if arm == "corrupt":
+        assert (cfg["corrupt"], cfg["corrupted"], cfg["gold_items"]) == (0.5, round(gold / 2), gold)
+    if arm == "annotated":
+        assert cfg["annotated"] == 2 and 0 < cfg["annotated_items"] < gold
+    if arm == "silver":
+        assert cfg["silver_items"] == 1 and len(cfg["silver_sha256"]) == 64
+    if arm == "frozen":
+        assert all(s["frozen"] >= 0 and s["frozen_prompts"] > 0 and 0 <= s["sufficiency"] <= 1 for s in steps)
+    else:
+        assert "frozen" not in steps[0]
+    assert (out / "done").exists() and not (out / train.SNAPSHOT).exists()
+
+
+def test_arm_settings_are_checked(tokenizer_dir, tmp_path):
+    for wrong in (
+        ["--arm", "plant", "--corrupt", "0.5"],
+        ["--arm", "human", "--annotated", "5"],
+        ["--arm", "corrupt"],
+        ["--arm", "corrupt", "--corrupt", "1.5"],
+        ["--arm", "silver", "--silver", str(tmp_path / "none.jsonl")],
+        ["--arm", "plant", "--eval-at", "0,2", "--eval-every", "2"],
+    ):
+        with pytest.raises(SystemExit):
+            train.main(tiny(tokenizer_dir, tmp_path / "run", *wrong))
+    assert not (tmp_path / "run").exists()
+
+
+def test_evaluations_every_so_many_updates(corpus, tokenizer_dir, tmp_path):
+    out = tmp_path / "run"
+    train.main([*tiny(tokenizer_dir, out, "--arm", "codes"), "--steps", "5", "--eval-every", "2"])
+    assert [e["step"] for e in lines(out / "evals.jsonl")] == [0, 2, 4, 5]
+    cfg = json.loads((out / "config.json").read_text())
+    assert (cfg["eval_at"], cfg["eval_every"]) == ([0, 2, 4, 5], 2)
+
+
+def test_the_replies_of_each_evaluation_and_the_final_adapter_are_kept(corpus, tokenizer_dir, tmp_path, scripted):
+    out = tmp_path / "run"
+    train.main(tiny(tokenizer_dir, out, "--arm", "plant", "--eval-n", "3", "--save-replies", "--save"))
+    evals = lines(out / "evals.jsonl")
+    assert [e["step"] for e in evals] == [0, 2, 4]
+    assert sorted(p.name for p in (out / "evals").iterdir()) == [f"step_000{s}.jsonl.gz" for s in (0, 2, 4)]
+    dev = {(x.note.id, x.label): x for x in items("dev")}
+    gain = Gain(codiesp.load("train"))
+    for e in evals:  # any score can be computed again from the kept replies
+        rows = read_lines(out / "evals" / f"step_{e['step']:04d}.jsonl.gz")
+        replies, begun = ([r for r in rows if r[0] == kind] for kind in ("reply", "started"))
+        assert len(replies) + len(begun) == len(rows) and len(replies) == e["items"] and len(begun) == e["gold"]
+        xs, gold = [dev[r[1], r[2]] for r in replies], [dev[r[1], r[2]] for r in begun]
+        again = summary(score(xs, [r[3] for r in replies], gain), started(gold, [r[3] for r in begun]))
+        assert again == {k: v for k, v in e.items() if k not in ("step", "split", "seconds")}
+    p = Policy.load(tokenizer_dir, tiny=True)  # the saved adapter is the one that the last evaluation read
+    p.add_lora(seed=1)
+    p.set_lora(torch.load(out / "adapter.pt", weights_only=True))
+    assert any(bool(t.abs().sum()) for n, t in p.lora_state().items() if n.endswith(".B"))  # it has learned
+    last = [r for r in read_lines(out / "evals" / "step_0004.jsonl.gz") if r[0] == "reply"]
+    assert p.greedy([p.render(messages(dev[r[1], r[2]])) for r in last], 3) == [r[3] for r in last]
+
+
+class Killed(Exception):
+    pass
+
+
+@pytest.mark.parametrize("arm", ["plant", "frozen"])
+def test_a_resumed_run_ends_as_one_that_ran_through(corpus, tokenizer_dir, tmp_path, scripted, monkeypatch, arm):
+    """A run killed in its fourth update, after its snapshot at step 2, and started again with the same command, ends
+    with the same adapter and the same logs as one that was never stopped."""
+    more = ["--arm", arm, "--steps", "5", "--snapshot-every", "2", "--save", "--save-replies"]
+    whole, cut = tmp_path / "whole", tmp_path / "cut"
+    train.main(tiny(tokenizer_dir, whole, *more))
+    real, calls = grpo.update, []
+
+    def dies(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 4:
+            raise Killed
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(grpo, "update", dies)
+    with pytest.raises(Killed):
+        train.main(tiny(tokenizer_dir, cut, *more))
+    snapshot = torch.load(cut / train.SNAPSHOT, weights_only=True)
+    assert snapshot["step"] == 2 and not (cut / "done").exists()
+    monkeypatch.setattr(grpo, "update", real)
+    loaded, load = [], Frozen.load
+    monkeypatch.setattr(Frozen, "load", lambda self, state: (loaded.append(state), load(self, state))[1])
+    train.main(tiny(tokenizer_dir, cut, *more))
+    if arm == "frozen":  # its verdicts on whole notes so far: the same numbers, not ones read again in other batches
+        assert snapshot["kept"]["whole"] and loaded == [snapshot["kept"]]
+    a, b = (torch.load(f / "adapter.pt", weights_only=True) for f in (whole, cut))
+    assert a.keys() == b.keys() and all(torch.equal(a[k], b[k]) for k in a)
+    assert any(bool(t.abs().sum()) for k, t in a.items() if k.endswith(".B"))  # the adapter did learn
+    for log in ("steps.jsonl", "evals.jsonl"):
+        assert untimed(lines(whole / log)) == untimed(lines(cut / log))
+    for name in ("step_0002.jsonl.gz", "step_0004.jsonl.gz", "step_0005.jsonl.gz"):
+        assert read_lines(whole / "evals" / name) == read_lines(cut / "evals" / name)
+    cfg = json.loads((cut / "config.json").read_text())
+    assert [r["step"] for r in cfg.pop("resumed")] == [2] and cfg == json.loads((whole / "config.json").read_text())
+    assert (cut / "done").exists() and not (cut / train.SNAPSHOT).exists()
+
+
+def test_a_run_is_resumed_only_with_the_same_settings(corpus, tokenizer_dir, tmp_path, monkeypatch, capsys):
+    out = tmp_path / "run"
+    real, calls = grpo.update, []
+
+    def dies(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 3:
+            raise Killed
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(grpo, "update", dies)
+    with pytest.raises(Killed):
+        train.main(tiny(tokenizer_dir, out, "--arm", "codes", "--snapshot-every", "2"))
+    monkeypatch.setattr(grpo, "update", real)
+    with pytest.raises(SystemExit, match="other settings \\(lr\\)"):
+        train.main(tiny(tokenizer_dir, out, "--arm", "codes", "--snapshot-every", "2", "--lr", "1e-3"))
+    train.main(tiny(tokenizer_dir, out, "--arm", "codes", "--snapshot-every", "2", "--budget", "500"))  # memory only
+    assert "resumed at step 2" in capsys.readouterr().out
+    done = (out / "steps.jsonl").read_text()
+    train.main(tiny(tokenizer_dir, out, "--arm", "codes", "--snapshot-every", "2"))  # done: nothing is run again
+    assert "is done already" in capsys.readouterr().out and (out / "steps.jsonl").read_text() == done
+
+
+def test_the_items_come_in_the_order_of_before(corpus, tokenizer_dir, tmp_path):
+    """The run takes items by their places in the list; the order is the one that shuffling the items themselves gave
+    (the runs of the protocol)."""
+    a = train.arguments().parse_args(tiny(tokenizer_dir, tmp_path / "run", "--arm", "codes", "--prompts", "3"))
+    run = train.Run(a, {})
+    got = [[(x.note.id, x.label) for x in run.batch()] for _ in range(7)]  # more than two passes over 9 items
+    pool, rng, order, want = list(items("train")), random.Random("train/1"), [], []
+    for _ in range(7):
+        if len(order) < 3:
+            rng.shuffle(pool)
+            order += pool
+        batch, order = order[:3], order[3:]
+        want.append([(x.note.id, x.label) for x in batch])
+    assert got == want
