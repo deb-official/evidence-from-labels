@@ -1,4 +1,5 @@
-"""The tasks other than CodiEsp, on the made-up files of conftest.py, and how the data is fetched (no network: file://)."""
+"""The tasks other than CodiEsp, on the made-up files of conftest.py, and how the data is fetched (no network: file://).
+ToxicSpans and the hotel reviews have files of their own (test_toxicspans.py, test_hotel.py)."""
 
 import hashlib
 import io
@@ -13,7 +14,7 @@ from evidence.tasks import hatexplain, movies
 
 
 def test_every_task_is_registered_under_its_name():
-    assert list(tasks.TASKS) == ["codiesp", "hatexplain", "movies"]
+    assert list(tasks.TASKS) == ["codiesp", "hatexplain", "movies", "toxicspans", "hotel"]
     assert all(name == t.NAME for name, t in tasks.TASKS.items())
     with pytest.raises(ValueError, match="unknown task"):
         tasks.get("imdb")

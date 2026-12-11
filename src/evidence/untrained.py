@@ -32,7 +32,7 @@ import numpy as np
 from evidence import __version__, code_id, tasks
 from evidence.evaluate import read_lines, write_lines
 from evidence.items import Item, items
-from evidence.plant import Gain, peak_f1
+from evidence.plant import peak_f1
 from evidence.prompt import messages, parse
 from evidence.score import char_f1, gate
 
@@ -74,9 +74,8 @@ class Agreement:
 
 def agreement(folder: Path, task: str = tasks.DEFAULT) -> Agreement:
     """Read samples.jsonl.gz; within each item, compare peak_f1 under each arm's weights with char_f1."""
-    notes = tasks.get(task).load("train")
-    real = Gain(notes)
-    shuffled = [Gain(notes, permute=s) for s in PERMUTATIONS]
+    real = tasks.get(task).statistic()
+    shuffled = [tasks.get(task).statistic(permute=s) for s in PERMUTATIONS]
     known = {(x.note.id, x.label): x for x in items("train", task=task) if x.gold}
     plant, permuted, best = [], [], []
     for note_id, label, texts in read_lines(folder / "samples.jsonl.gz"):
@@ -151,7 +150,7 @@ def main(argv: list[str] | None = None) -> None:
 
     start = time.time()
     xs = list(items(a.split, task=a.task))
-    summ, texts, begun = evaluation(policy, xs, Gain(tasks.get(a.task).load("train")), a.max_new, a.eval_batch)
+    summ, texts, begun = evaluation(policy, xs, tasks.get(a.task).statistic(), a.max_new, a.eval_batch)
     rec = {"split": a.split, **summ, "seconds": round(time.time() - start, 1)}
     (a.out / f"final_{a.split}.json").write_text(json.dumps(rec, indent=1) + "\n")
     rows = ([x.note.id, x.label, x.gold, t] for x, t in zip(xs, texts, strict=True))

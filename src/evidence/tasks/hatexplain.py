@@ -25,6 +25,7 @@ from functools import cache
 from pathlib import Path
 
 from evidence.data import Note, fetched, folder, joined, pieces, sha256
+from evidence.plant import Gain
 
 NAME = "hatexplain"
 SYSTEM = (
@@ -107,3 +108,8 @@ def described(label: str) -> tuple[str]:
 def proposed(note: Note, seed: int) -> Iterator[tuple[str, bool]]:
     """The label toxic, right if the post is toxic. Nothing is drawn, so the seed changes nothing."""
     yield TOXIC, TOXIC in note.labels
+
+
+def statistic(permute: int | None = None) -> Gain:
+    """PLANT's statistic over the training notes."""
+    return Gain(load("train"), permute)

@@ -5,9 +5,10 @@ right.
     python -m evidence.baselines --split dev --task movies
 
 Each rule quotes the run of 1, 3 or 5 words of the note around one word: the word with the largest information gain
-about the label (PLANT's statistic, from the training notes alone), the rarest word of the label's text in the notes'
-language that the note contains (for CodiEsp, the code's Spanish description), or a word picked at random. The verdict
-is taken to be right, so these score the quotes alone.
+about the label (PLANT's statistic, from labels alone: over the training notes, or the larger set of labelled documents
+that the task names), the rarest word of the label's text in the notes' language that the note contains (for CodiEsp,
+the code's Spanish description), or a word picked at random. The verdict is taken to be right, so these score the
+quotes alone.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from statistics import mean
 from evidence import tasks
 from evidence.data import SPLITS, Note
 from evidence.items import Item, items
-from evidence.plant import WORD, Gain, norm, words
+from evidence.plant import WORD, Gain, Statistic, norm, words
 from evidence.score import char_f1
 
 SIZES = (1, 3, 5)
@@ -47,10 +48,11 @@ def window(text: str, score: Callable[[str], float], size: int) -> tuple[str, ..
 
 
 class Rules:
-    """The three rules, with what they need from the training notes."""
+    """The three rules, with what they need from the training notes. gain: the task's statistic, if it is not computed
+    over the training notes."""
 
-    def __init__(self, train: tuple[Note, ...], seed: int = 0):
-        self.gain = Gain(train)
+    def __init__(self, train: tuple[Note, ...], seed: int = 0, gain: Statistic | None = None):
+        self.gain = Gain(train) if gain is None else gain
         df = collections.Counter(w for n in train for w in set(words(n.text)))
         self.idf = {w: math.log((len(train) + 1) / (k + 1)) for w, k in df.items()}
         self.unseen = math.log(len(train) + 1)
@@ -72,7 +74,8 @@ class Rules:
 
 def table(split: str, task: str = tasks.DEFAULT) -> dict[str, dict[int, float]]:
     """Evidence F1 of each rule and window size over the split's items with a right label."""
-    rules = Rules(tasks.get(task).load("train"))
+    source = tasks.get(task)
+    rules = Rules(source.load("train"), gain=source.statistic())
     gold = [x for x in items(split, task=task) if x.gold]
     return {
         name: {size: mean(char_f1(getattr(rules, name)(x, size), x) for x in gold) for size in SIZES}

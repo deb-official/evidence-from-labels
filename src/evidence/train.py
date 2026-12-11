@@ -34,7 +34,7 @@ from evidence.evaluate import score, started, summary, write_lines
 from evidence.items import Item, items
 from evidence.lm import Policy
 from evidence.models import REVISIONS, resolve
-from evidence.plant import Gain, peak_f1
+from evidence.plant import Statistic, peak_f1
 from evidence.prompt import STARTED, messages, parse
 from evidence.score import ARMS, char_f1, gate, reward
 
@@ -46,7 +46,7 @@ def show(x: float | None) -> str:
 
 
 def evaluation(
-    policy: Policy, xs: Sequence[Item], gain: Gain, max_new: int, batch: int
+    policy: Policy, xs: Sequence[Item], gain: Statistic, max_new: int, batch: int
 ) -> tuple[dict[str, float | int | None], list[str], list[str]]:
     """Greedy replies to the items, and greedy quotes to those whose label is right after the reply was begun as a yes;
     their summary (evaluate.summary), the replies and the quotes."""
@@ -113,9 +113,9 @@ def main(argv: list[str] | None = None) -> None:
     params = [p.requires_grad_(True) for p in policy.add_lora(seed=a.seed)]
     optimizer = torch.optim.AdamW(params, lr=a.lr, weight_decay=0.0)
 
-    notes = tasks.get(a.task).load("train")
-    gain = Gain(notes)  # for the plant arm, and for every evaluation
-    arm_gain = {"plant": gain, "permuted": Gain(notes, permute=a.seed)}.get(a.arm)
+    task = tasks.get(a.task)
+    gain = task.statistic()  # for the plant arm, and for every evaluation
+    arm_gain = gain if a.arm == "plant" else task.statistic(permute=a.seed) if a.arm == "permuted" else None
     weights: dict[tuple[str, str], dict[str, float] | None] = {}
 
     def weights_of(x: Item) -> dict[str, float] | None:

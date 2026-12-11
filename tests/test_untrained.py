@@ -20,7 +20,7 @@ def test_spearman():
 class FakeGain:
     """The real labels make the word for fever the evidence for R50.9; shuffled ones, the word for cough."""
 
-    def __init__(self, notes, permute=None):
+    def __init__(self, permute=None):
         self.top = "fiebre" if permute is None else "tos"
 
     def weights(self, note, code, leave_out=False):
@@ -28,7 +28,9 @@ class FakeGain:
 
 
 def test_agreement(corpus, tmp_path, monkeypatch):
-    monkeypatch.setattr(untrained, "Gain", FakeGain)
+    from evidence.tasks import codiesp
+
+    monkeypatch.setattr(codiesp, "statistic", FakeGain)
     x = next(x for x in items("train") if (x.note.id, x.label, x.gold) == ("S1", "R50.9", True))
     replies = ['Verdict: yes\nEvidence: "fiebre"', 'Verdict: yes\nEvidence: "tos"', "Verdict: no"]
     write_lines(tmp_path / "samples.jsonl.gz", [[x.note.id, x.label, replies]])

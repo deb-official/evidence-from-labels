@@ -4,6 +4,7 @@ import random
 import numpy as np
 import pytest
 
+from evidence import plant
 from evidence.data import Note
 from evidence.plant import Gain, entropy, norm, peak_f1, words
 
@@ -129,3 +130,23 @@ def test_the_counts_are_those_of_a_matrix(permute):
             got = g.gain(label, None if leave_out is None else f"N{leave_out}")
             want = dense(g, notes, label, leave_out)
             assert (got is None and want is None) or np.array_equal(got, want)
+
+
+def test_a_note_outside_the_statistic_leaves_nothing_out():
+    """A task's statistic may be computed over other documents than its training notes (tasks/toxicspans.py)."""
+    g = Gain(NOTES[1:])
+    outside = note(0, "fiebre tos", "R50")  # N0, not among the notes counted
+    assert np.array_equal(g.gain("R50", leave_out="N0"), g.gain("R50"))
+    assert g.weights(outside, "R50", leave_out=True) == g.weights(outside, "R50")
+
+
+def test_the_counts_kept_change_nothing(monkeypatch):
+    """Each label's counts are kept for the last few labels asked for; the gain is the same as counted afresh."""
+    monkeypatch.setattr(plant, "KEPT", 2)
+    g = Gain(NOTES)
+    first = {label: g.gain(label, "N4").copy() for label in ("R50", "J45", "Z00")}  # R50 is dropped from what is kept
+    assert list(g.kept) == ["J45", "Z00"]
+    again = Gain(NOTES)
+    for label, got in first.items():
+        assert np.array_equal(got, again.gain(label, "N4")) and np.array_equal(g.gain(label), again.gain(label))
+    assert len(g.kept) == 2
