@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Writes README.md, results/README.md, results/numbers.json and the figures from the raw replies and logs in results/.
+"""Writes README.md, results/README.md, the figures and the results as data from the raw replies and logs in results/.
 
     python scripts/report.py            write
     python scripts/report.py --check    fail if a committed file is not what the raw results give (CI)
 
 README.md is docs/README.template.md with every [[name]] replaced by a number or table computed here. Every test score
 is computed again from the replies themselves (replies_test.jsonl.gz) and must equal the one that the run recorded.
+For other tools, results/numbers.json holds the named numbers and verdicts, results/tables.json the tables of
+results/README.md, and results/figures.json the points of the figure. results/slurm/ holds the scheduler's records of
+the jobs that made the runs: this script fails unless they made every run on the list, and only after the lock.
 Needs CodiEsp (python -m evidence.data).
 """
 
@@ -13,14 +16,15 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import re
 import sys
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from statistics import mean
 
 import figures
+import jobs
 
 from evidence import baselines, data, rules, untrained
 from evidence.evaluate import read_lines, score, started, summary
@@ -39,10 +43,19 @@ ARMS = {  # the order of the tables, and what each arm rewards the quotes for
 SHORT = {"codes": "verdict only", "permuted": "shuffled labels", "plant": "labels only", "human": "annotated spans"}
 
 
-def table(head: list[str], rows: list[list[str]], left: int = 1) -> str:
-    """Markdown. The first `left` columns are text, the others numbers."""
-    rule = [":---"] * left + ["---:"] * (len(head) - left)
-    return "\n".join("| " + " | ".join(r) + " |" for r in [head, rule, *rows])
+@dataclass
+class Table:
+    """A table of results/README.md, as text with Markdown's `code` and **bold**. The first `left` columns are text,
+    the others numbers."""
+
+    head: list[str]
+    rows: list[list[str]]
+    left: int = 1
+
+    def __str__(self) -> str:
+        """Markdown."""
+        rule = [":---"] * self.left + ["---:"] * (len(self.head) - self.left)
+        return "\n".join("| " + " | ".join(r) + " |" for r in [self.head, rule, *self.rows])
 
 
 def f2(x: float | None) -> str:
@@ -115,6 +128,8 @@ class Data:
         self.agreement = untrained.agreement(self.base_folder)
         self.references = baselines.table("test")
         self.verdicts = rules.verdicts(self.results / "runs")
+        self.locked = datetime.fromisoformat(json.loads((ROOT / "protocol/lock.json").read_text())["locked"])
+        self.jobs = jobs.read(self.results / "slurm") if (self.results / "slurm").is_dir() else []
 
     def of(self, arm: str) -> list[Run]:
         return [r for r in self.runs if r.arm == arm]
@@ -126,7 +141,7 @@ class Data:
 # -- tables ----------------------------------------------------------------------------------------------------------
 
 
-def results_table(d: Data) -> str:
+def results_table(d: Data) -> Table:
     """Means over the runs of each arm, with their range."""
     keys = ("quote_f1", "evidence_f1", "accuracy")
     rows = [["none: the model before training", *(f3(d.base[k]) for k in keys), f"{d.base['quoted_words']:.1f}"]]
@@ -136,18 +151,18 @@ def results_table(d: Data) -> str:
         rows.append([name, *(spread([r.final[k] for r in rs]) for k in keys)])
         rows[-1] += [f"{mean(r.final['quoted_words'] for r in rs):.1f}"]
     head = ["reward for the quotes", "quote F1", "evidence F1, end to end", "accuracy", "words quoted"]
-    return table(head, rows)
+    return Table(head, rows)
 
 
-def verdict_table(d: Data) -> str:
+def verdict_table(d: Data) -> Table:
     rows = []
     for v in d.verdicts:
         number, name = v.rule.split(" ", 1)
         rows.append([number, name, f"**{v.verdict}**", v.detail])
-    return table(["", "statement", "verdict", "by model"], rows, left=4)
+    return Table(["", "statement", "verdict", "by model"], rows, left=4)
 
 
-def runs_table(d: Data) -> str:
+def runs_table(d: Data) -> Table:
     keys = ["quote_f1", "evidence_f1", "accuracy", "recall", "specificity", "passed", "evidence_f1_passed", "peak_f1"]
     rows = [["untrained", "–", "–", *(f3(d.base[k]) for k in keys), f"{d.base['quoted_words']:g}", "–"]]
     for arm in d.arms:
@@ -156,20 +171,20 @@ def runs_table(d: Data) -> str:
             rows[-1] += [f"{r.final['quoted_words']:g}", f"{r.seconds / 60:.0f}"]
     head = ["run", "arm", "seed", "quote F1", "evidence F1", "accuracy", "recall", "specificity", "passed"]
     head += ["evidence F1 of those that pass", "peak F1", "words quoted", "GPU minutes"]
-    return table(head, rows, left=2)
+    return Table(head, rows, left=2)
 
 
-def curves_table(d: Data) -> str:
+def curves_table(d: Data) -> Table:
     """The figure's thick lines, as numbers."""
     steps = [e["step"] for e in d.of(d.arms[0])[0].evals]
     rows = []
     for arm in d.arms:
         by_step = [mean(next(e["quote_f1"] for e in r.evals if e["step"] == s) for r in d.of(arm)) for s in steps]
         rows.append([SHORT[arm], *(f3(x) for x in by_step)])
-    return table(["update", *map(str, steps)], rows)
+    return Table(["update", *map(str, steps)], rows)
 
 
-def references_table(d: Data) -> str:
+def references_table(d: Data) -> Table:
     names = {
         "information_gain": "the word with the largest information gain about the code",
         "description": "the rarest word of the code's description that the case contains",
@@ -177,7 +192,19 @@ def references_table(d: Data) -> str:
     }
     sizes = baselines.SIZES
     rows = [[f"around {names[k]}", *(f3(d.references[k][s]) for s in sizes)] for k in names]
-    return table(["quote the run of words", *(f"{s} word" + "s" * (s > 1) for s in sizes)], rows)
+    return Table(["quote the run of words", *(f"{s} word" + "s" * (s > 1) for s in sizes)], rows)
+
+
+def utc(t: datetime) -> str:
+    return t.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def jobs_table(d: Data) -> Table:
+    rows = []
+    for j in d.jobs:
+        runs = ", ".join(f"`{r}`" for r in j.runs)
+        rows.append([f"`{j.id}`", j.gpu, runs, utc(j.submit), utc(j.start), utc(j.end), f"{j.hours:.2f}"])
+    return Table(["job", "GPU", "runs", "submitted (UTC)", "started", "ended", "hours"], rows, left=6)
 
 
 # -- the example at the top of the README -----------------------------------------------------------------------------
@@ -263,9 +290,11 @@ def results_page(d: Data) -> str:
     parts = [
         "# Results",
         "Written by `python scripts/report.py` from the raw replies and logs in this folder. What each column means, "
-        "and which statements were fixed in advance, is in [the protocol](../protocol/PROTOCOL.md).",
+        "and which statements were fixed in advance, is in [the protocol](../protocol/PROTOCOL.md). The same tables "
+        "are in `tables.json`, the named numbers and verdicts in `numbers.json`, and the points of the figure in "
+        "`figures.json`.",
         "## Verdicts",
-        verdict_table(d),
+        str(verdict_table(d)),
         "## Runs",
         "Every score is on all the test items, with greedy replies, computed again from the replies in "
         "`runs/<run>/`. Over the items whose code is right: *quote F1* is the character F1 against the annotated "
@@ -273,12 +302,12 @@ def results_page(d: Data) -> str:
         "(`started_test.jsonl.gz`); *evidence F1* is that of the quotes of its own reply (`replies_test.jsonl.gz`) "
         "when the reply passes the gate, else 0; *peak F1* is evidence F1 against the label-only peak. *Words "
         "quoted*: the median over the replies that pass, on items whose code is right.",
-        runs_table(d),
+        str(runs_table(d)),
         "## During training",
         f"Quote F1 on the same {d.runs[0].evals[0]['gold']:,} development items whose code is right (of "
         f"{d.runs[0].evals[0]['items']:,} drawn once), at each evaluation: the mean of each arm's runs, as in the "
         "README's figure.",
-        curves_table(d),
+        str(curves_table(d)),
         "## Before training",
         f"The model before training sampled 8 replies (temperature 1, as in training) to each of "
         f"{len(read_lines(d.base_folder / 'samples.jsonl.gz')):,} training items whose code is right "
@@ -289,7 +318,12 @@ def results_page(d: Data) -> str:
         "## References that learn nothing",
         "Evidence F1 on the test items whose code is right, with the verdict taken to be right, for quotes picked by a "
         "fixed rule (`python -m evidence.baselines --split test`).",
-        references_table(d),
+        str(references_table(d)),
+        "## Jobs",
+        "The Slurm jobs that made the runs on the list, one GPU each, from the scheduler's accounting "
+        "(`slurm/sacct.txt`) and the jobs' logs (`slurm/*.log`) as the cluster wrote them. The protocol was locked at "
+        f"{utc(d.locked)} UTC, and the first job was submitted {after_lock(d)} later.",
+        str(jobs_table(d)),
     ]
     return "\n\n".join(parts) + "\n"
 
@@ -329,9 +363,42 @@ def spread_of(d: Data, arm: str) -> str:
     return f"{max(xs) - min(xs):.2f}" if xs else "–"
 
 
+def arm_numbers(d: Data) -> dict[str, str]:
+    """For each measure: the untrained model's score, and each arm's mean and range over its runs."""
+    out = {}
+    for key in ("quote_f1", "evidence_f1", "accuracy"):
+        out[f"{key}_untrained"] = f3(d.base[key])
+        for arm in d.arms:
+            xs = [r.final[key] for r in d.of(arm)]
+            out[f"{key}_{arm}"] = f3(mean(xs))
+            out[f"{key}_{arm}_range"] = f"{min(xs):.3f}–{max(xs):.3f}"
+    return out
+
+
+def after_lock(d: Data) -> str:
+    """How long after the lock the first job was submitted."""
+    if not d.jobs:
+        return "–"
+    s = round((min(j.submit for j in d.jobs) - d.locked).total_seconds())
+    return f"{s} seconds" if s < 120 else f"{s / 60:.0f} minutes"
+
+
+def compute_numbers(d: Data) -> dict[str, str]:
+    """GPU-hours of all the jobs, of the training runs and of the untrained model; and when the first job was
+    submitted. From the scheduler's records, so model loading counts too."""
+    if not d.jobs:
+        return dict.fromkeys(("gpu_hours", "after_lock", "hours_training", "hours_untrained"), "–")
+    hours = {run: (ended - began).total_seconds() / 3600 for j in d.jobs for run, (began, ended) in j.runs.items()}
+    return {
+        "gpu_hours": f"{sum(j.hours for j in d.jobs):.1f}",
+        "after_lock": after_lock(d),
+        "hours_training": f"{sum(h for run, h in hours.items() if run != 'untrained'):.1f}",
+        "hours_untrained": f"{hours.get('untrained', 0):.1f}",
+    }
+
+
 def named_numbers(d: Data) -> dict[str, str]:
     a = d.agreement
-    hours = (sum(r.seconds for r in d.runs) + d.base["seconds"]) / 3600
     return {
         "headline": headline(d),
         "gap_share": gap_share(d),
@@ -344,16 +411,52 @@ def named_numbers(d: Data) -> dict[str, str]:
         "ig_one": f2(d.references["information_gain"][1]),
         "description_one": f2(d.references["description"][1]),
         "random_one": f2(d.references["random"][1]),
-        "results_table": results_table(d),
-        "verdicts": verdict_table(d),
-        "gpu_hours": f"{math.ceil(hours)}",
+        "results_table": str(results_table(d)),
+        "verdicts": str(verdict_table(d)),
         "runs": str(len(d.runs)),
         **bench(d.results / "bench_sampling.txt"),
+        **arm_numbers(d),
+        **compute_numbers(d),
     }
+
+
+def tables(d: Data) -> dict[str, Table]:
+    """The tables of results/README.md, by name, as results/tables.json holds them."""
+    return {
+        "results": results_table(d),
+        "runs": runs_table(d),
+        "training": curves_table(d),
+        "references": references_table(d),
+        "jobs": jobs_table(d),
+    }
+
+
+def points(d: Data) -> dict[str, dict]:
+    """The points of the figure: quote F1 on the development items whose code is right, at each evaluation of each
+    run."""
+    rows = [[arm, r.name, e["step"], round(e["quote_f1"], 4)] for arm in d.arms for r in d.of(arm) for e in r.evals]
+    items = d.runs[0].evals[0]["gold"] if d.runs else 0
+    return {"training": {"items": items, "columns": ["arm", "run", "update", "quote F1"], "rows": rows}}
+
+
+def as_json(blocks: dict[str, dict]) -> str:
+    """JSON with one line per row, so that a diff shows which rows changed."""
+    out = []
+    for name, block in blocks.items():
+        fields = [f"  {json.dumps(k)}: {json.dumps(v, ensure_ascii=False)}" for k, v in block.items() if k != "rows"]
+        rows = ",\n".join(f"   {json.dumps(r, ensure_ascii=False)}" for r in block["rows"])
+        out.append(f" {json.dumps(name)}: {{\n" + ",\n".join([*fields, f'  "rows": [\n{rows}\n  ]']) + "\n }")
+    return "{\n" + ",\n".join(out) + "\n}\n"
 
 
 def outputs(results: Path) -> dict[Path, str]:
     d = Data(results)
+    listed = [x.split("\t")[0] for x in (ROOT / "protocol/runs.tsv").read_text().splitlines() if x and x[0] != "#"]
+    bad = jobs.problems(d.jobs, listed, d.locked) if d.jobs else []
+    if bad:
+        raise SystemExit(
+            "results/slurm/ is not a record of the runs on the list, made after the lock:\n" + "\n".join(bad)
+        )
     template, numbers = (ROOT / "docs/README.template.md").read_text(), named_numbers(d)
     missing = set(re.findall(r"\[\[(\w+)\]\]", template)) - numbers.keys()
     if missing:
@@ -364,6 +467,10 @@ def outputs(results: Path) -> dict[Path, str]:
         ROOT / "README.md": re.sub(r"\[\[(\w+)\]\]", lambda m: numbers[m.group(1)], template),
         results / "README.md": results_page(d),
         results / "numbers.json": json.dumps(plain, indent=1, ensure_ascii=False) + "\n",
+        results / "tables.json": as_json(
+            {name: {"head": t.head, "left": t.left, "rows": t.rows} for name, t in tables(d).items()}
+        ),
+        results / "figures.json": as_json(points(d)),
     }
     curves = {arm: [[(e["step"], e["quote_f1"]) for e in r.evals] for r in d.of(arm)] for arm in d.arms}
     probe = d.runs[0].evals[0]["gold"] if d.runs else 0

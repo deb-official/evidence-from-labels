@@ -31,7 +31,7 @@ Means over the runs of each arm on the test items, with the range over the runs 
   <img alt="Quote F1 on development items during training: one thick line per arm, the mean of its runs, and a thin line per run" src="docs/training-light.svg">
 </picture>
 
-The statements below were fixed, with the run list and the code that judges them, before the runs were made ([protocol](protocol/PROTOCOL.md)). CI checks that nothing they name has changed since, and computes every number on this page again from the raw replies.
+The statements below were fixed, with the run list and the code that judges them, before the runs were made ([protocol](protocol/PROTOCOL.md)). The scheduler's records show the first of the jobs that made the runs submitted [[after_lock]] after the lock ([results/slurm/](results/slurm/)). CI checks that nothing the protocol names has changed since, and computes every number on this page again from the raw replies.
 
 [[verdicts]]
 

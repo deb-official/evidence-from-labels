@@ -1,6 +1,6 @@
 # Results
 
-Written by `python scripts/report.py` from the raw replies and logs in this folder. What each column means, and which statements were fixed in advance, is in [the protocol](../protocol/PROTOCOL.md).
+Written by `python scripts/report.py` from the raw replies and logs in this folder. What each column means, and which statements were fixed in advance, is in [the protocol](../protocol/PROTOCOL.md). The same tables are in `tables.json`, the named numbers and verdicts in `numbers.json`, and the points of the figure in `figures.json`.
 
 ## Verdicts
 
@@ -65,3 +65,22 @@ Evidence F1 on the test items whose code is right, with the verdict taken to be 
 | around the word with the largest information gain about the code | 0.538 | 0.406 | 0.306 |
 | around the rarest word of the code's description that the case contains | 0.459 | 0.370 | 0.291 |
 | around a word at random | 0.014 | 0.008 | 0.009 |
+
+## Jobs
+
+The Slurm jobs that made the runs on the list, one GPU each, from the scheduler's accounting (`slurm/sacct.txt`) and the jobs' logs (`slurm/*.log`) as the cluster wrote them. The protocol was locked at 2026-12-11 02:20:09 UTC, and the first job was submitted 117 seconds later.
+
+| job | GPU | runs | submitted (UTC) | started | ended | hours |
+| :--- | :--- | :--- | :--- | :--- | :--- | ---: |
+| `12584707` | NVIDIA H200 NVL | `untrained` | 2026-12-11 02:22:06 | 2026-12-11 02:22:12 | 2026-12-11 02:31:30 | 0.15 |
+| `12584704_0` | NVIDIA H200 | `codes_s11`, `codes_s12`, `codes_s15` | 2026-12-11 02:22:06 | 2026-12-11 02:22:47 | 2026-12-11 04:04:11 | 1.69 |
+| `12584704_1` | NVIDIA H200 | `plant_s11`, `plant_s12`, `plant_s15` | 2026-12-11 02:22:06 | 2026-12-11 02:26:04 | 2026-12-11 03:42:53 | 1.28 |
+| `12584704_2` | NVIDIA H200 | `permuted_s11`, `permuted_s12`, `permuted_s15` | 2026-12-11 02:22:06 | 2026-12-11 02:27:10 | 2026-12-11 04:33:12 | 2.10 |
+| `12584704_3` | NVIDIA H200 | `human_s11`, `human_s12`, `human_s15` | 2026-12-11 02:22:06 | 2026-12-11 02:28:16 | 2026-12-11 03:47:21 | 1.32 |
+| `12584705_0` | NVIDIA H200 | `codes_s13` | 2026-12-11 02:22:06 | 2026-12-11 02:29:23 | 2026-12-11 02:58:33 | 0.49 |
+| `12584705_1` | NVIDIA H200 | `plant_s13` | 2026-12-11 02:22:06 | 2026-12-11 02:33:55 | 2026-12-11 03:05:22 | 0.52 |
+| `12584705_2` | NVIDIA H200 | `permuted_s13` | 2026-12-11 02:22:06 | 2026-12-11 02:59:37 | 2026-12-11 03:39:54 | 0.67 |
+| `12584705_3` | NVIDIA H200 | `human_s13` | 2026-12-11 02:22:06 | 2026-12-11 03:06:16 | 2026-12-11 03:33:35 | 0.46 |
+| `12584706_0` | NVIDIA H200 | `codes_s14`, `human_s14` | 2026-12-11 02:22:06 | 2026-12-11 02:44:06 | 2026-12-11 03:43:11 | 0.98 |
+| `12584706_1` | NVIDIA H200 | `plant_s14` | 2026-12-11 02:22:06 | 2026-12-11 02:46:18 | 2026-12-11 03:11:46 | 0.42 |
+| `12584706_2` | NVIDIA H200 | `permuted_s14` | 2026-12-11 02:22:06 | 2026-12-11 03:21:51 | 2026-12-11 03:55:07 | 0.55 |

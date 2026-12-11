@@ -43,7 +43,7 @@ Means over the runs of each arm on the test items, with the range over the runs 
   <img alt="Quote F1 on development items during training: one thick line per arm, the mean of its runs, and a thin line per run" src="docs/training-light.svg">
 </picture>
 
-The statements below were fixed, with the run list and the code that judges them, before the runs were made ([protocol](protocol/PROTOCOL.md)). CI checks that nothing they name has changed since, and computes every number on this page again from the raw replies.
+The statements below were fixed, with the run list and the code that judges them, before the runs were made ([protocol](protocol/PROTOCOL.md)). The scheduler's records show the first of the jobs that made the runs submitted 117 seconds after the lock ([results/slurm/](results/slurm/)). CI checks that nothing the protocol names has changed since, and computes every number on this page again from the raw replies.
 
 |  | statement | verdict | by model |
 | :--- | :--- | :--- | :--- |
@@ -72,7 +72,7 @@ python -m evidence.train --model Qwen3-4B --arm plant --seed 11 --final test --o
 | :--- | :--- | :--- |
 | `python -m evidence.toy --seed 0 --check` | a laptop, a minute | a policy that quotes one word, trained with each reward from nothing. CI does this with three seeds |
 | `python scripts/report.py` | a laptop, a few minutes | every number, table and figure on this page, from the raw replies in results/ |
-| `RUNS=protocol/runs.tsv sbatch --array=0-3 slurm/runs.sbatch` | H200s, 11 GPU-hours for the 20 training runs and the untrained model | the raw replies |
+| `RUNS=protocol/runs.tsv sbatch --array=0-3 slurm/runs.sbatch` | H200s, 10.6 GPU-hours for the 20 training runs and the untrained model | the raw replies |
 
 Versions, model revisions and seeds are pinned. `pip install --require-hashes -r requirements.lock.txt` installs the versions that the runs used, with torch's CPU build.
 
