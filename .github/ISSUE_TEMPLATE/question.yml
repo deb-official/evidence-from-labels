@@ -1,0 +1,11 @@
+name: Question or result
+description: Ask about the method, or share a run with another model, dataset or reward
+labels: [question]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question or result
+      description: For a run, the model, the arm, the command and the printed evaluation are enough.
+    validations:
+      required: true

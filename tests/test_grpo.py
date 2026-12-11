@@ -1,0 +1,67 @@
+import pytest
+import torch
+
+from evidence import grpo
+from evidence.lm import Policy
+
+PROMPTS = ["Is the sky green?", "Name a prime number between ten and twenty."]
+
+
+def batch(policy: Policy, n: int = 3):
+    prompts = [policy.render([{"role": "user", "content": t}]) for t in PROMPTS]
+    return policy.sample(prompts, max_new=10, n=n, generator=torch.Generator().manual_seed(2))
+
+
+def test_advantages():
+    a = grpo.advantages(torch.tensor([[1.0, 0.0, 0.0, 1.0], [2.0, 2.0, 2.0, 2.0]]))
+    # mean 0.5; the sample standard deviation is (1/3) ** 0.5
+    assert torch.allclose(a[0], torch.tensor([0.5, -0.5, -0.5, 0.5]) / ((1 / 3) ** 0.5 + 1e-4))
+    assert torch.equal(a[1], torch.zeros(4))
+
+
+def adapter(policy: Policy) -> tuple[list[torch.nn.Parameter], torch.optim.Optimizer]:
+    params = [p for n, p in policy.model.named_parameters() if n.endswith((".A", ".B"))]
+    for p in params:
+        p.requires_grad_(True)
+    return params, torch.optim.SGD(params, lr=0.1)
+
+
+def test_groups_that_agree_teach_nothing(policy):
+    params, opt = adapter(policy)
+    before = [p.detach().clone() for p in params]
+    info = grpo.update(policy, opt, params, batch(policy), torch.ones(2, 3))
+    assert info["mixed_groups"] == 0 and info["grad_norm"] == 0
+    assert all(torch.equal(a, b) for a, b in zip(before, params, strict=True))
+
+
+def test_a_rewarded_reply_becomes_likelier(policy):
+    params, opt = adapter(policy)
+    r = batch(policy)
+    rewards = torch.tensor([[1.0, 0.0, 0.0], [0.0, 0.0, 0.0]])
+    before = policy.logprobs(r.prompt, r.prompt_mask, r.reply, r.reply_mask).detach()
+    info = grpo.update(policy, opt, params, r, rewards, budget=10_000)
+    assert info["mixed_groups"] == 0.5 and info["gap"] < 1e-4
+    after = policy.logprobs(r.prompt, r.prompt_mask, r.reply, r.reply_mask).detach()
+    ends = r.reply_mask.sum(1).cumsum(0).tolist()
+    change = [float(x.sum()) for x in (after - before).tensor_split(ends[:-1])]
+    assert change[0] > 0 > max(change[1], change[2])  # the rewarded reply against the other two of its group
+
+
+@pytest.mark.parametrize("budget", [40, 10_000])
+def test_checkpointing_and_budget_change_nothing(tokenizer_dir, budget):
+    """Recomputing activations, and splitting the batch into passes, give the same gradient."""
+    grads = []
+    for checkpointing in (False, True):
+        torch.manual_seed(0)
+        p = Policy.load(tokenizer_dir, tiny=True, dtype=torch.float32, device=torch.device("cpu"))
+        if checkpointing:
+            p.model.gradient_checkpointing_enable({"use_reentrant": False})
+        params = p.add_lora(seed=0)
+        with torch.no_grad():
+            for x in params:
+                x.add_(0.05 * torch.randn_like(x))
+        params, opt = adapter(p)
+        r = batch(p)
+        grpo.update(p, opt, params, r, torch.tensor([[1.0, 0.0, 0.0], [0.0, 1.0, 1.0]]), budget=budget, max_norm=1e9)
+        grads.append([x.grad.clone() for x in params])
+    assert all(torch.allclose(a, b, atol=1e-6) for a, b in zip(*grads, strict=True))

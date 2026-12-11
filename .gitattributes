@@ -1,0 +1,4 @@
+# Every checkout holds the committed bytes, because protocol/lock.json records the sha256 of files.
+* -text
+*.gz binary
+*.png binary

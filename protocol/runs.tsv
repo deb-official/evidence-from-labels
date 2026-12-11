@@ -1,0 +1,23 @@
+# One run per line: its name, a tab, and the module of the package with its arguments; slurm/runs.sbatch runs them.
+# Fixed before the runs (protocol/PROTOCOL.md, Runs). --checkpointing and --budget change memory use only.
+untrained	untrained --model Qwen3-4B
+codes_s11	train --model Qwen3-4B --arm codes --seed 11 --steps 150 --lr 5e-5 --final test --checkpointing --budget 32000
+plant_s11	train --model Qwen3-4B --arm plant --seed 11 --steps 150 --lr 5e-5 --final test --checkpointing --budget 32000
+permuted_s11	train --model Qwen3-4B --arm permuted --seed 11 --steps 150 --lr 5e-5 --final test --checkpointing --budget 32000
+human_s11	train --model Qwen3-4B --arm human --seed 11 --steps 150 --lr 5e-5 --final test --checkpointing --budget 32000
+codes_s12	train --model Qwen3-4B --arm codes --seed 12 --steps 150 --lr 5e-5 --final test --checkpointing --budget 32000
+plant_s12	train --model Qwen3-4B --arm plant --seed 12 --steps 150 --lr 5e-5 --final test --checkpointing --budget 32000
+permuted_s12	train --model Qwen3-4B --arm permuted --seed 12 --steps 150 --lr 5e-5 --final test --checkpointing --budget 32000
+human_s12	train --model Qwen3-4B --arm human --seed 12 --steps 150 --lr 5e-5 --final test --checkpointing --budget 32000
+codes_s13	train --model Qwen3-4B --arm codes --seed 13 --steps 150 --lr 5e-5 --final test --checkpointing --budget 32000
+plant_s13	train --model Qwen3-4B --arm plant --seed 13 --steps 150 --lr 5e-5 --final test --checkpointing --budget 32000
+permuted_s13	train --model Qwen3-4B --arm permuted --seed 13 --steps 150 --lr 5e-5 --final test --checkpointing --budget 32000
+human_s13	train --model Qwen3-4B --arm human --seed 13 --steps 150 --lr 5e-5 --final test --checkpointing --budget 32000
+codes_s14	train --model Qwen3-4B --arm codes --seed 14 --steps 150 --lr 5e-5 --final test --checkpointing --budget 32000
+plant_s14	train --model Qwen3-4B --arm plant --seed 14 --steps 150 --lr 5e-5 --final test --checkpointing --budget 32000
+permuted_s14	train --model Qwen3-4B --arm permuted --seed 14 --steps 150 --lr 5e-5 --final test --checkpointing --budget 32000
+human_s14	train --model Qwen3-4B --arm human --seed 14 --steps 150 --lr 5e-5 --final test --checkpointing --budget 32000
+codes_s15	train --model Qwen3-4B --arm codes --seed 15 --steps 150 --lr 5e-5 --final test --checkpointing --budget 32000
+plant_s15	train --model Qwen3-4B --arm plant --seed 15 --steps 150 --lr 5e-5 --final test --checkpointing --budget 32000
+permuted_s15	train --model Qwen3-4B --arm permuted --seed 15 --steps 150 --lr 5e-5 --final test --checkpointing --budget 32000
+human_s15	train --model Qwen3-4B --arm human --seed 15 --steps 150 --lr 5e-5 --final test --checkpointing --budget 32000

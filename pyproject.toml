@@ -1,0 +1,56 @@
+[build-system]
+requires = ["setuptools>=78.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "evidence-from-labels"
+version = "0.1.0"
+description = "PLANT's label-only information gain as the reward for quoting evidence, in RL"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Debjyoti Saha Roy" }]
+requires-python = ">=3.11"
+dependencies = ["numpy>=2.0", "torch>=2.8", "transformers>=5.0"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Private :: Do Not Upload",
+]
+
+[project.urls]
+Repository = "https://github.com/deb-official/evidence-from-labels"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+minversion = "9.0"
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config"]
+xfail_strict = true
+filterwarnings = ["error", "ignore::DeprecationWarning"]
+
+[tool.coverage.run]
+source_pkgs = ["evidence"]
+branch = true
+
+[tool.coverage.report]
+precision = 1
+skip_empty = true
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "C4", "UP", "SIM", "PT", "RUF", "PLE", "PLW", "PTH", "NPY", "PERF"]
+ignore = [
+    "PLW2901", # a loop variable is reassigned on purpose in a few places
+    "RUF001",  # − and × in text
+    "RUF002",
+    "RUF003",
+    "PERF401", # a plain loop is sometimes clearer than a comprehension
+    "PT018",   # two short facts about the same thing may share an assert
+]

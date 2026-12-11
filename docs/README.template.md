@@ -1,0 +1,69 @@
+# evidence-from-labels
+
+[![CI](https://github.com/deb-official/evidence-from-labels/actions/workflows/ci.yml/badge.svg)](https://github.com/deb-official/evidence-from-labels/actions/workflows/ci.yml)
+[![Protocol: fixed before the runs](https://img.shields.io/badge/protocol-fixed_before_the_runs-2f6f4f)](protocol/PROTOCOL.md)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-555555)](LICENSE)
+
+**Can a model learn to quote its evidence when nobody has marked any? Here Qwen3-4B is trained with reinforcement learning to check a diagnosis code against a clinical case and to quote the words that support it. The reward for its quotes is computed from one thing only: which codes each training case has.**
+
+A Spanish case report and a proposed ICD-10 code go in; a verdict and verbatim quotes come out. A reply of the trained model to a test case:
+
+[[example]]
+
+[[headline]]
+
+The reward for the quotes comes from [PLANT](https://github.com/deb-official/plant)'s statistic: over the training cases, how much does each word's presence tell about the code's presence? The words of a case that tell the most are its peak, and quotes are scored by how well they cover it. No annotator's span is read. The same statistic on shuffled labels, which keeps the reward's form and breaks its link to the codes, is the control.
+
+## Why it can work
+
+A reward for evidence only has to put a model's attempts in the right order. Among the replies that Qwen3-4B samples for one case before any training, the label-only score and the score against the annotated spans agree in rank: Spearman [[rank_plant]] on average over [[rank_cases]] cases, against [[rank_permuted]] for shuffled labels. And quoting the single highest-scoring word of a case, with no learning at all, already matches the annotated evidence with F1 [[ig_one]] on the test cases when the verdict is given ([[description_one]] for the rarest word of the code's own description, [[random_one]] for a word at random).
+
+## Results
+
+Means over the runs of each arm on the test items, with the range over the runs in brackets. *Quote F1* is the main measure: on the cases whose code is right, the reply is begun for the model as a yes, and the quotes it writes are compared with the annotated mention, character by character. *Evidence F1* is end to end: the model's own reply counts only if its verdict is right and its quotes are verbatim, so it also rises when a model says yes more often ([why quote F1 comes first](protocol/PROTOCOL.md#what-is-measured)).
+
+[[results_table]]
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/training-dark.svg">
+  <img alt="Quote F1 on development items during training: one thick line per arm, the mean of its runs, and a thin line per run" src="docs/training-light.svg">
+</picture>
+
+The statements below were fixed, with the run list and the code that judges them, before the runs were made ([protocol](protocol/PROTOCOL.md)). CI checks that nothing they name has changed since, and computes every number on this page again from the raw replies.
+
+[[verdicts]]
+
+Every run, with recall, specificity and the label-only score of the quotes: [results/](results/README.md).
+
+## Try it
+
+```bash
+git clone https://github.com/deb-official/evidence-from-labels && cd evidence-from-labels && pip install -e .
+python -m evidence.data                       # CodiEsp from Zenodo, checked by MD5 (CC BY 4.0)
+python -m evidence.baselines --split test     # the references that learn nothing
+python -m evidence.toy --seed 0               # the idea in miniature, on a laptop in a minute
+python -m evidence.train --model Qwen3-4B --arm plant --seed 11 --final test --out runs/plant   # one H200
+```
+
+## Reproduce
+
+| command | needs | gives |
+| :--- | :--- | :--- |
+| `python -m evidence.toy --seed 0 --check` | a laptop, a minute | a policy that quotes one word, trained with each reward from nothing. CI does this with three seeds |
+| `python scripts/report.py` | a laptop, a few minutes | every number, table and figure on this page, from the raw replies in results/ |
+| `RUNS=protocol/runs.tsv sbatch --array=0-3 slurm/runs.sbatch` | H200s, [[gpu_hours]] GPU-hours for the [[runs]] runs | the raw replies |
+
+Versions, model revisions and seeds are pinned. `pip install --require-hashes -r requirements.lock.txt` installs the versions that the runs used, with torch's CPU build.
+
+Sampling is most of the cost of this kind of training, and [lm.py](src/evidence/lm.py) samples several times faster than transformers' defaults do, with the same replies: its docstring says how.
+
+## Limits
+
+- One task, one language and one coding system. CodiEsp's annotators marked one or a few short mentions per code; a task whose evidence is spread over a whole document would need another score than the peak.
+- The statistic needs labels on many documents, and a code that no other training case has gets no score for its quotes.
+- Quotes must match the case exactly, including case and punctuation.
+- Replies are sampled without reasoning (Qwen3's thinking is switched off).
+
+## Cite
+
+See [CITATION.cff](CITATION.cff). Code under [Apache-2.0](LICENSE). CodiEsp (Miranda-Escalada et al., 2020) is CC BY 4.0; the replies in results/ quote it.

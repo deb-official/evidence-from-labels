@@ -1,0 +1,20 @@
+{
+ "locked": "2026-12-11T02:20:09+00:00",
+ "code": "55b8237bbd12574d",
+ "files": {
+  "protocol/PROTOCOL.md": "be89228dd48d7f5efd23e2756ecd5396b482ad6949599f5a284cd32ebed44c35",
+  "protocol/runs.tsv": "165f609b0ca614a14b9ff36d2506318de007ea57da141b36546668c009e61bec",
+  "src/evidence/data.py": "25db556de4403fbc0e70915fec40b6a134a9b1d14d55469237e6048172f8ee29",
+  "src/evidence/evaluate.py": "48f3cbb61a7c01c652ccaf31865abbc0fccd0c8c2f9da4c1897a1dd41b90c27c",
+  "src/evidence/grpo.py": "edcb665a9af142208e9d887003d42a08e0dc26a2e886abd829afa222a0237830",
+  "src/evidence/items.py": "df6d4b884eec8724b40e2370998666a1c2c98aaa4b67b6c3c1ef8e2702a14cf1",
+  "src/evidence/lm.py": "a3e3226b39f69cd79de235299fd01a8501745198ae17064dfba7fa23d7c5a369",
+  "src/evidence/models.py": "1dd1899cd0439aef8641eee2ba73d621c31e5bbfc211510164d0b046559831f3",
+  "src/evidence/plant.py": "cad3ae221e3a366ad569499808935b3d6531dfac67c0effe2633fbe9eda2de6f",
+  "src/evidence/prompt.py": "44b548ddfba930bcf10a50ad9339ff74204facb0ce87c2b75584ba4f6ba6009a",
+  "src/evidence/score.py": "68f3dcddd6656e547926cbe11373b4f9d3d2f68aca9af64ade92e0ab435e81c0",
+  "src/evidence/train.py": "a47f32c45a516451a77a53f0354455ef6f8503ec1b2b096b4722dd09944e57e1",
+  "src/evidence/untrained.py": "102ceef79c584f4ddc1fa3ecd69bf879ca270089005a1f865a2c4a62c3e21f9a",
+  "src/evidence/rules.py": "4e8a6da9dd178ae18a0a34778e9abfcf704ba115a0072bf449bf462a5c989c94"
+ }
+}

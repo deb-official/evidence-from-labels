@@ -1,0 +1,8 @@
+evidence-from-labels
+Copyright 2026 Debjyoti Saha Roy
+
+Licensed under the Apache License, Version 2.0 (LICENSE).
+
+The replies in results/ quote the CodiEsp corpus (Miranda-Escalada, Gonzalez-Agirre and Krallinger, 2020, version 1.4,
+https://doi.org/10.5281/zenodo.3837305), which is licensed under CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/). The corpus itself is not included: src/evidence/data.py downloads it.

@@ -1,0 +1,233 @@
+# On every push to main, every pull request, weekly (so that a moved download or a broken pin shows up without a commit) and on demand:
+#
+#   Checks      hygiene, the protocol's lock, lint and format, shell scripts, the workflows themselves
+#   Tests       the unit tests, on the CPU
+#   Replicate   the idea from nothing: CodiEsp is downloaded and checked, and a policy that quotes one word of a note is trained with each
+#               reward on the runner (3 seeds)
+#   Results     every number, verdict and table of the README again, from the raw replies in results/ and CodiEsp
+#
+# Actions are pinned to commit SHAs (Dependabot updates them). Python packages come from hash-pinned files, wheels only. The token can only read.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "37 5 * * 2"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  FORCE_COLOR: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_NO_INPUT: "1"
+  HF_HUB_OFFLINE: "1" # nothing is downloaded while code runs
+  HF_HUB_DISABLE_TELEMETRY: "1"
+  TOKENIZERS_PARALLELISM: "false"
+
+jobs:
+  checks:
+    name: Checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.dev.txt
+
+      - name: Install the checkers (hash-pinned, wheels only)
+        run: |
+          python -m pip install --require-hashes --only-binary :all: -r requirements.dev.txt
+
+      - name: Install actionlint (the release binary, checked by sha256)
+        env:
+          ACTIONLINT_VERSION: "1.7.12"
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          archive="$RUNNER_TEMP/actionlint.tar.gz"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  $archive" | sha256sum --check --strict -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/bin" actionlint
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Run every check on every file
+        env:
+          ZIZMOR_GITHUB_TOKEN: ${{ github.token }} # for zizmor's online audits; it can only read this repository
+        run: pre-commit run --all-files --show-diff-on-failure --color always
+
+  tests:
+    name: Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.lock.txt
+            requirements.test.txt
+
+      - name: Install the locked environment (hash-pinned, wheels only)
+        run: |
+          python -m pip install --require-hashes --only-binary :all: -r requirements.lock.txt -r requirements.test.txt
+          python -m pip install --no-deps --no-build-isolation --editable .
+          python -m pip check
+
+      - name: Restore the tokenizer
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/evidence-from-labels/qwen3-tokenizer
+          key: qwen3-tokenizer-${{ hashFiles('scripts/ci/fetch_tokenizer.py') }}
+
+      - name: Fetch and verify the tokenizer
+        run: python scripts/ci/fetch_tokenizer.py
+
+      - name: Run the tests
+        run: >-
+          python -m pytest
+          --junitxml=reports/junit.xml
+          --cov --cov-report=term --cov-report=xml:reports/coverage.xml
+
+      - name: Summarize
+        if: ${{ !cancelled() }}
+        run: python scripts/ci/junit_summary.py reports/junit.xml reports/coverage.xml >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-reports
+          path: reports/
+          retention-days: 30
+          if-no-files-found: warn
+
+  replicate:
+    name: Replicate (seed ${{ matrix.seed }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [0, 1, 2]
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.lock.txt
+
+      - name: Install the locked environment (hash-pinned, wheels only)
+        run: |
+          python -m pip install --require-hashes --only-binary :all: -r requirements.lock.txt
+          python -m pip install --no-deps --no-build-isolation --editable .
+
+      - name: Restore CodiEsp
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/evidence-from-labels
+          key: codiesp-${{ hashFiles('src/evidence/data.py') }}
+
+      - name: Fetch CodiEsp and check its MD5s
+        run: python -m evidence.data
+
+      - name: Train the one-word quoter with each reward and check what it shows
+        env:
+          SEED: ${{ matrix.seed }}
+        run: |
+          set -o pipefail
+          python -m evidence.toy --seed "$SEED" --check | tee log.txt
+          { echo "### Toy, seed $SEED"; echo '```'; cat log.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  results:
+    name: Results
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.lock.txt
+
+      - name: Install the locked environment (hash-pinned, wheels only)
+        run: |
+          python -m pip install --require-hashes --only-binary :all: -r requirements.lock.txt
+          python -m pip install --no-deps --no-build-isolation --editable .
+
+      - name: Restore CodiEsp
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/evidence-from-labels
+          key: codiesp-${{ hashFiles('src/evidence/data.py') }}
+
+      - name: Fetch CodiEsp and check its MD5s
+        run: python -m evidence.data
+
+      - name: Judge the runs by the rules that were fixed before them
+        run: |
+          set -o pipefail
+          python scripts/ci/check_lock.py
+          python -m evidence.rules results/runs | tee verdicts.txt
+          { echo "### Verdicts"; echo '```'; cat verdicts.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Recompute every number of the README from the raw replies
+        run: python scripts/report.py --check
+
+  # the one check that main requires: it passes only if every job above passed
+  ci-passed:
+    name: CI passed
+    if: ${{ always() }}
+    needs: [checks, tests, replicate, results]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "job results: $RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || exit 1; done

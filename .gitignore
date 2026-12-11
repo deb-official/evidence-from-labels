@@ -1,0 +1,15 @@
+# private working files of a maintainer's clone
+/local/
+CLAUDE.local.md
+.claude/
+# outputs: the committed results live in results/
+/runs/
+/logs/
+*.pt
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage*
+.venv/
+.DS_Store

@@ -1,0 +1,36 @@
+cff-version: 1.2.0
+message: "If you use this code or its results, please cite it."
+title: "evidence-from-labels: training a model to quote its evidence with a reward computed from document labels alone"
+abstract: >-
+  A model is trained with reinforcement learning (GRPO) to check an ICD-10 code against a Spanish clinical case and to
+  quote the words that support it. The reward for the quotes comes from PLANT's label-only statistic: the information
+  gain of each word about the code over the training cases. It is compared with a reward for the verdict alone, with
+  the same statistic on shuffled labels, and with the human evidence spans. The protocol was fixed before the runs,
+  and every number is recomputed from the raw replies in CI.
+keywords:
+  - reinforcement learning
+  - process reward
+  - evidence
+  - citations
+  - clinical NLP
+  - large language models
+repository-code: "https://github.com/deb-official/evidence-from-labels"
+license: Apache-2.0
+version: 0.1.0
+authors:
+  - family-names: "Saha Roy"
+    given-names: "Debjyoti"
+references:
+  - type: dataset
+    title: "CodiEsp corpus: gold standard Spanish clinical cases coded in ICD10 (CIE10) - eHealth CLEF2020"
+    authors:
+      - family-names: "Miranda-Escalada"
+        given-names: "Antonio"
+      - family-names: "Gonzalez-Agirre"
+        given-names: "Aitor"
+      - family-names: "Krallinger"
+        given-names: "Martin"
+    version: "1.4"
+    doi: "10.5281/zenodo.3837305"
+    license: CC-BY-4.0
+    year: 2020
