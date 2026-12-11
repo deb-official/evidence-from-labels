@@ -2,13 +2,46 @@
 
 from __future__ import annotations
 
+import collections
 from collections.abc import Sequence
+from functools import cache
 
+from evidence import data
 from evidence.items import Item, occurrences
-from evidence.plant import peak_f1
+from evidence.plant import peak_f1, words
 from evidence.prompt import Reply, parse
 
-ARMS = ("codes", "plant", "permuted", "human")
+ARMS = ("codes", "plant", "permuted", "human", "brevity", "description")
+COMMON = 0.1  # words in at least this share of the training notes are not description words
+
+
+def brevity(quotes: Sequence[str]) -> float:
+    """1 over the number of words quoted: rewards short quotes and reads nothing about the evidence (a control)."""
+    n = sum(len(words(q)) for q in quotes)
+    return 1.0 / n if n else 0.0
+
+
+@cache
+def _common() -> frozenset[str]:
+    notes = data.load("train")
+    df = collections.Counter(w for n in notes for w in set(words(n.text)))
+    return frozenset(w for w, k in df.items() if k >= COMMON * len(notes))
+
+
+def description_f1(quotes: Sequence[str], item: Item) -> float | None:
+    """F1 of the quoted words against the words of the code's description (Spanish and English) that the note contains,
+    common words left out. Reads the code's text, not the labels of other notes. None if the note has no such word."""
+    spanish, english = data.descriptions()[item.code]
+    target = (set(words(spanish)) | set(words(english))) & set(words(item.note.text))
+    target -= _common()
+    if not target:
+        return None
+    quoted = [w for q in quotes for w in words(q)]
+    if not quoted:
+        return 0.0
+    precision = sum(w in target for w in quoted) / len(quoted)
+    recall = len(target & set(quoted)) / len(target)
+    return 0.0 if precision + recall == 0 else 2 * precision * recall / (precision + recall)
 
 
 def verbatim(quotes: Sequence[str], text: str) -> bool:
@@ -52,4 +85,8 @@ def reward(arm: str, item: Item, text: str, weights: dict[str, float] | None = N
         return 1.0 + char_f1(reply.quotes, item)
     if arm in ("plant", "permuted"):
         return 1.0 + (peak_f1(reply.quotes, weights) if weights else 0.0)
+    if arm == "brevity":
+        return 1.0 + brevity(reply.quotes)
+    if arm == "description":
+        return 1.0 + (description_f1(reply.quotes, item) or 0.0)
     raise ValueError(f"unknown arm {arm!r}")

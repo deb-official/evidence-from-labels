@@ -1,0 +1,6 @@
+# Exploration for the ICML version (not confirmatory): CodiEsp, Qwen3-4B, 150 updates, development probe only.
+# Does a reward for short quotes alone, or for the code description's words, do what the label-only reward does?
+brevity_s1	train --model Qwen3-4B --arm brevity --seed 1 --steps 150 --lr 5e-5 --checkpointing --budget 32000
+brevity_s2	train --model Qwen3-4B --arm brevity --seed 2 --steps 150 --lr 5e-5 --checkpointing --budget 32000
+description_s1	train --model Qwen3-4B --arm description --seed 1 --steps 150 --lr 5e-5 --checkpointing --budget 32000
+description_s2	train --model Qwen3-4B --arm description --seed 2 --steps 150 --lr 5e-5 --checkpointing --budget 32000
