@@ -7,10 +7,10 @@ val is the dev split here.
 
 A post's label is the one that a majority of its annotators gave, and a post without a majority is left out (the
 division leaves those out already). Hate speech and offensive both make the post toxic; normal does not. The post's
-text is its tokens joined by single spaces. Its evidence for the label toxic is one mention: the tokens that a majority
-of the annotators who marked tokens marked (both, when two did), each run of consecutive tokens one piece. When no
-token has a majority, the post has no evidence. One post has a rationale with one entry more than it has tokens; the
-entries past its last token are not read.
+text is its tokens joined by single spaces. Its evidence for the label toxic is one mention: the tokens that at least
+half of the annotators who marked tokens marked (either, when two did), each run of consecutive tokens one piece. When
+no token is marked by at least half of them, or no annotator marked any, the post has no evidence. One post has a
+rationale with one entry more than it has tokens; the entries past its last token are not read.
 
 Items: every post is proposed the label toxic, so a toxic post gives an item whose answer is yes, and a normal post one
 whose answer is no.
@@ -67,8 +67,10 @@ def majority(labels: Sequence[str]) -> str | None:
 
 
 def marked(rationales: Sequence[Sequence[int]], tokens: int) -> list[int]:
-    """The tokens that more than half of the rationales mark."""
-    return [i for i in range(tokens) if 2 * sum(r[i] for r in rationales if i < len(r)) > len(rationales)]
+    """The tokens that at least half of the rationales mark; none if there is no rationale."""
+    if not rationales:
+        return []
+    return [i for i in range(tokens) if 2 * sum(r[i] for r in rationales if i < len(r)) >= len(rationales)]
 
 
 @cache

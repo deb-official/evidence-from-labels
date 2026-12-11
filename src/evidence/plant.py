@@ -92,11 +92,26 @@ class Gain:
 
 def peak_f1(quotes: Sequence[str], weights: dict[str, float]) -> float:
     """Soft F1 of quotes against the peak of the weights. Precision: the mean weight of the quoted words. Recall: the
-    weight of the peak's words that are quoted, over the weight of the whole peak."""
-    quoted = [w for q in quotes for w in words(q)]
+    weight of the peak's words that are quoted, over the weight of the whole peak.
+
+    Sums over sets of words run in the words' sorted order, so the result does not depend on the order in which a set
+    or a dict happens to hold them, which differs between processes (PYTHONHASHSEED): it is the same to the last bit
+    in every process."""
+    return soft_f1([w for q in quotes for w in words(q)], weights, peak_of(weights))
+
+
+def peak_of(weights: dict[str, float]) -> tuple[dict[str, float], float]:
+    """The peak's words with their weights, and the peak's total weight."""
+    peak = {w: x for w, x in weights.items() if x >= PEAK}
+    return peak, sum(peak[w] for w in sorted(peak))
+
+
+def soft_f1(quoted: Sequence[str], weights: dict[str, float], peak: tuple[dict[str, float], float]) -> float:
+    """peak_f1 of the quoted words (plant.words of the quotes, in order), with the peak given as peak_of gives it: for
+    scoring many quotes against the same weights."""
     if not quoted:
         return 0.0
     precision = sum(weights.get(w, 0.0) for w in quoted) / len(quoted)
-    peak = {w: x for w, x in weights.items() if x >= PEAK}
-    recall = sum(peak[w] for w in set(quoted) if w in peak) / sum(peak.values())
+    top, total = peak
+    recall = sum(top[w] for w in sorted(set(quoted)) if w in top) / total
     return 0.0 if precision + recall == 0 else 2 * precision * recall / (precision + recall)

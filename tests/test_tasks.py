@@ -31,9 +31,12 @@ def test_joined_and_pieces():
 def test_majority_and_marked():
     assert hatexplain.majority(["offensive", "normal", "offensive"]) == "offensive"
     assert hatexplain.majority(["hatespeech", "offensive", "normal"]) is None
-    assert hatexplain.marked([[1, 1, 0], [0, 1, 1]], 3) == [1]  # two annotators: both
+    assert hatexplain.marked([[1, 1, 0], [0, 1, 1]], 3) == [0, 1, 2]  # two annotators: either
     assert hatexplain.marked([[1, 1, 0], [0, 1, 1], [1, 0, 0]], 3) == [0, 1]  # three: two of them
+    assert hatexplain.marked([[1, 0, 0], [0, 1, 0], [0, 0, 1]], 3) == []  # three, each alone: none
+    assert hatexplain.marked([[1, 0], [1, 0], [0, 1], [0, 0]], 2) == [0]  # four: two of them is half
     assert hatexplain.marked([[0, 1], [0, 1, 1]], 2) == [1]  # entries past the last token are not read
+    assert hatexplain.marked([], 2) == []  # nobody marked a token
 
 
 def test_hatexplain_posts(hatexplain_data):
@@ -45,6 +48,7 @@ def test_hatexplain_posts(hatexplain_data):
         "14_twitter",
         "15_gab",
         "16_twitter",
+        "17_gab",
     ]  # 13: no majority
     assert train["10_twitter"].text == "you are all rats and liars"
     assert train["10_twitter"].labels == {"toxic"} and train["11_twitter"].labels == set()
@@ -52,11 +56,12 @@ def test_hatexplain_posts(hatexplain_data):
     def evidence(note):
         return [[note.text[a:b] for a, b in m] for m in note.evidence["toxic"]]
 
-    assert evidence(train["10_twitter"]) == [["rats"]]  # marked by both annotators who marked words
+    assert evidence(train["10_twitter"]) == [["all rats", "liars"]]  # marked by either of the two who marked words
     assert evidence(train["12_gab"]) == [["vermin go home"]]  # by two of three, one run
-    assert evidence(train["14_twitter"]) == []  # no token has a majority: no evidence
-    assert evidence(train["15_gab"]) == [["idiots"]]
+    assert evidence(train["14_twitter"]) == [["you", "again"]]  # two annotators, on other tokens: both
+    assert evidence(train["15_gab"]) == [["stupid idiots"]]
     assert evidence(train["16_twitter"]) == [["march 4 losers"]]  # a token with a space in it
+    assert evidence(train["17_gab"]) == []  # three, each on another token: none has half, so no evidence
     assert train["11_twitter"].evidence == {}
     assert [n.id for n in hatexplain.load("dev")] == ["20_gab", "21_twitter"]  # the division's val
     assert evidence(hatexplain.load("test")[0]) == [["fool"]]
@@ -71,15 +76,16 @@ def test_hatexplain_items(hatexplain_data):
         ("14_twitter", "toxic", True),
         ("15_gab", "toxic", True),
         ("16_twitter", "toxic", True),
+        ("17_gab", "toxic", True),
     ]
     assert all(x.task == "hatexplain" for x in xs) and not xs[1].mentions
     assert statistics("train", "hatexplain") | {"words": None} == {
-        "notes": 6,
-        "yes": 5,
+        "notes": 7,
+        "yes": 6,
         "no": 1,
         "words": None,
-        "evidence": 2,  # the median of rats, vermin go home, idiots, march 4 losers
-        "without": 1,  # 14_twitter
+        "evidence": 3,  # the median of all rats + liars, vermin go home, you + again, stupid idiots, march 4 losers
+        "without": 1,  # 17_gab
     }
 
 

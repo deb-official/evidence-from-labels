@@ -123,9 +123,10 @@ POSTS = {
         [[0, 0, 1, 1, 1], [0, 0, 1, 0, 0], [1, 0, 1, 1, 1]],
     ),
     "13_gab": ("train", ["mixed", "feelings"], "h o n", [[1, 0], [0, 1]]),  # no majority
-    "14_twitter": ("train", ["you", "lot", "again"], "o h o", [[1, 0, 0], [0, 0, 1]]),  # no token has a majority
+    "14_twitter": ("train", ["you", "lot", "again"], "o h o", [[1, 0, 0], [0, 0, 1]]),  # two, on other tokens
     "15_gab": ("train", ["stupid", "idiots", "here"], "o o n", [[1, 1, 0], [0, 1, 0, 1]]),  # an entry too many
     "16_twitter": ("train", ["see", "you", "march 4", "losers"], "o o o", [[0, 0, 1, 1], [0, 0, 1, 1], [0, 0, 0, 1]]),
+    "17_gab": ("train", ["so", "many", "of", "them"], "h o h", [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 0, 1]]),  # no half
     "20_gab": ("val", ["get", "out", "of", "here", "scum"], "h h o", [[0, 0, 0, 0, 1], [1, 1, 0, 0, 1]]),
     "21_twitter": ("val", ["nice", "work"], "n n o", []),
     "30_gab": ("test", ["shut", "up", "fool"], "o o o", [[1, 1, 1], [0, 0, 1], [0, 0, 1]]),

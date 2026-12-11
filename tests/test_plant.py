@@ -1,9 +1,15 @@
+import itertools
 import math
+import os
 import random
+import subprocess
+import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
 
+from evidence import plant
 from evidence.data import Note
 from evidence.plant import Gain, entropy, norm, peak_f1, words
 
@@ -129,3 +135,28 @@ def test_the_counts_are_those_of_a_matrix(permute):
             got = g.gain(label, None if leave_out is None else f"N{leave_out}")
             want = dense(g, notes, label, leave_out)
             assert (got is None and want is None) or np.array_equal(got, want)
+
+
+PEAK = dict(zip("abcdefghij", [0.92, 0.88, 0.71, 0.63, 0.76, 0.7, 0.89, 0.65, 0.74, 0.79], strict=True))
+QUOTED = "a b c d h i"
+IN_A_PROCESS = f"""
+from evidence.plant import peak_f1
+table = {PEAK!r}
+weights = {{w: table[w] for w in set(table)}}  # in the order of a set, which PYTHONHASHSEED decides
+print(peak_f1([{QUOTED!r}], weights).hex())
+"""
+
+
+def test_peak_f1_is_the_same_in_every_process():
+    """Sets of words hold them in an order that differs between processes, and sums of floats depend on their order.
+    Summed in the order of a set, these weights gave 2 different peak F1s in 8 processes; peak_f1 sums in sorted
+    order."""
+    quoted = [PEAK[w] for w in QUOTED.split()]
+    assert len({sum(p) for p in itertools.permutations(quoted)}) > 1  # the order matters
+    env = {**os.environ, "PYTHONPATH": str(Path(plant.__file__).parents[1])}
+    found = set()
+    for seed in range(8):
+        run = [sys.executable, "-c", IN_A_PROCESS]
+        out = subprocess.run(run, env={**env, "PYTHONHASHSEED": str(seed)}, capture_output=True, text=True, check=True)
+        found.add(out.stdout.strip())
+    assert found == {peak_f1([QUOTED], PEAK).hex()}
