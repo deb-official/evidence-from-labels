@@ -1,0 +1,10 @@
+NVIDIA H200 NVL Qwen3-4B torch 2.11.0+cu128 transformers 5.16.1
+transformers' defaults: attention sdpa, cuDNN attention on
+generate(): 58.2 s, reply 103 tokens
+generate(): 40.5 s, reply 104 tokens
+generate(): 43.3 s, reply 125 tokens
+evidence.lm: 4.3 s, reply 104 tokens
+evidence.lm: 5.1 s, reply 104 tokens
+evidence.lm: 6.3 s, reply 125 tokens
+greedy replies to 64 development items, generate() with cuDNN attention on: 58 the same
+greedy replies to 64 development items, generate() with cuDNN attention off: 64 the same

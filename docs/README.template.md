@@ -12,6 +12,8 @@ A Spanish case report and a proposed ICD-10 code go in; a verdict and verbatim q
 
 [[headline]]
 
+Labels alone did nearly all that the annotated spans did: the label-only reward went [[gap_share]] of the way from rewarding the verdict alone to rewarding the annotators' spans (statement 3 below). Across seeds, its runs ended within [[plant_spread]] of each other in quote F1; the verdict-only runs spread over [[codes_spread]].
+
 The reward for the quotes comes from [PLANT](https://github.com/deb-official/plant)'s statistic: over the training cases, how much does each word's presence tell about the code's presence? The words of a case that tell the most are its peak, and quotes are scored by how well they cover it. No annotator's span is read. The same statistic on shuffled labels, which keeps the reward's form and breaks its link to the codes, is the control.
 
 ## Why it can work
@@ -51,11 +53,11 @@ python -m evidence.train --model Qwen3-4B --arm plant --seed 11 --final test --o
 | :--- | :--- | :--- |
 | `python -m evidence.toy --seed 0 --check` | a laptop, a minute | a policy that quotes one word, trained with each reward from nothing. CI does this with three seeds |
 | `python scripts/report.py` | a laptop, a few minutes | every number, table and figure on this page, from the raw replies in results/ |
-| `RUNS=protocol/runs.tsv sbatch --array=0-3 slurm/runs.sbatch` | H200s, [[gpu_hours]] GPU-hours for the [[runs]] runs | the raw replies |
+| `RUNS=protocol/runs.tsv sbatch --array=0-3 slurm/runs.sbatch` | H200s, [[gpu_hours]] GPU-hours for the [[runs]] training runs and the untrained model | the raw replies |
 
 Versions, model revisions and seeds are pinned. `pip install --require-hashes -r requirements.lock.txt` installs the versions that the runs used, with torch's CPU build.
 
-Sampling is most of the cost of this kind of training, and [lm.py](src/evidence/lm.py) samples several times faster than transformers' defaults do, with the same replies: its docstring says how.
+Sampling is most of the cost of this kind of training. On one [[bench_gpu]], [lm.py](src/evidence/lm.py) samples a training batch of Qwen3-4B (32 items, 8 replies to each, up to 128 tokens) in [[bench_ours]] seconds, where transformers' `generate()` with its defaults takes [[bench_theirs]]. Its docstring says how. With the same attention kernel, the two give the same greedy reply to [[bench_off]] of [[bench_items]] development items; with transformers' default kernel, to [[bench_on]], because kernels round differently in bfloat16 and a near tie can go either way ([results/bench_sampling.txt](results/bench_sampling.txt), from `python scripts/bench_sampling.py`).
 
 ## Limits
 
@@ -63,6 +65,7 @@ Sampling is most of the cost of this kind of training, and [lm.py](src/evidence/
 - The statistic needs labels on many documents, and a code that no other training case has gets no score for its quotes.
 - Quotes must match the case exactly, including case and punctuation.
 - Replies are sampled without reasoning (Qwen3's thinking is switched off).
+- Five runs an arm. The verdict-only and shuffled-label runs ended far apart, so their means are less certain than the others'.
 
 ## Cite
 

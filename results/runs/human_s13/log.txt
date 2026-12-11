@@ -1,0 +1,9 @@
+Loading weights:   0%|          | 0/398 [00:00<?, ?it/s]Loading weights: 100%|██████████| 398/398 [00:00<00:00, 19357.95it/s]
+step   0 accuracy 0.703 quote F1 0.228 evidence F1 0.159 peak F1 0.092
+step  25 accuracy 0.695 quote F1 0.685 evidence F1 0.570 peak F1 0.411
+step  50 accuracy 0.742 quote F1 0.705 evidence F1 0.506 peak F1 0.346
+step  75 accuracy 0.734 quote F1 0.740 evidence F1 0.657 peak F1 0.449
+step 100 accuracy 0.720 quote F1 0.678 evidence F1 0.372 peak F1 0.286
+step 125 accuracy 0.794 quote F1 0.776 evidence F1 0.678 peak F1 0.488
+step 150 accuracy 0.809 quote F1 0.793 evidence F1 0.689 peak F1 0.498
+final test: accuracy 0.820 quote F1 0.753 evidence F1 0.653 peak F1 0.515

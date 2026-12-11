@@ -43,6 +43,17 @@ def make_run(folder: Path, arm: str, seed: int, good: bool) -> None:
     (folder / "done").write_text("")
 
 
+BENCH = """NVIDIA H200 Qwen3-4B torch 2 transformers 5
+transformers' defaults: attention sdpa, cuDNN attention on
+generate(): 40.0 s, reply 128 tokens
+generate(): 50.4 s, reply 128 tokens
+evidence.lm: 5.0 s, reply 128 tokens
+evidence.lm: 6.6 s, reply 128 tokens
+greedy replies to 64 development items, generate() with cuDNN attention on: 60 the same
+greedy replies to 64 development items, generate() with cuDNN attention off: 64 the same
+"""
+
+
 @pytest.fixture
 def results(corpus, tmp_path):
     root = tmp_path / "results"
@@ -53,6 +64,7 @@ def results(corpus, tmp_path):
     x = next(x for x in items("train") if (x.note.id, x.code, x.gold) == ("S1", "R50.9", True))
     texts = ['Verdict: yes\nEvidence: "fiebre"', 'Verdict: yes\nEvidence: "tos"']
     write_lines(root / "runs" / "untrained" / "samples.jsonl.gz", [[x.note.id, x.code, texts]])
+    (root / "bench_sampling.txt").write_text(BENCH)
     return root
 
 
@@ -63,7 +75,9 @@ def test_every_number_is_filled_in(results):
     assert "| **labels only** |" in readme and "| 1 | plant beats codes |" in readme
     page = files[results / "README.md"]
     assert "`plant_s11`" in page and "## References that learn nothing" in page
-    assert json.loads(files[results / "numbers.json"])["runs"] == "8"
+    numbers = json.loads(files[results / "numbers.json"])
+    assert numbers["runs"] == "8" and numbers["bench_ours"] == "5 to 7" and numbers["bench_off"] == "64"
+    assert numbers["bench_gpu"] == "H200"
     svg = files[report.ROOT / "docs/training-dark.svg"]
     assert svg.startswith("<svg") and svg.count("<circle") == 4 * 2 + 4  # 4 arms x 2 evaluations, and the key
 
@@ -74,3 +88,11 @@ def test_a_score_that_the_replies_do_not_give_is_refused(results):
     path.write_text(json.dumps({**final, "quote_f1": final["quote_f1"] + 0.1}))
     with pytest.raises(SystemExit, match="quote_f1 differ"):
         report.outputs(results)
+
+
+def test_the_example_shows_the_sentence_that_it_quotes():
+    text = "Mujer de 54 años. Fumadora de 20 cigarrillos al día desde hace años.\nNiega alergias."
+    assert report.excerpt(text, "Fumadora") == "Fumadora de 20 cigarrillos al día desde hace años."
+    long = "palabra " * 40 + "fiebre alta " + "palabra " * 40
+    cut = report.excerpt(long, "fiebre", most=40)
+    assert cut.startswith("… palabra ") and cut.endswith(" palabra …") and "fiebre alta" in cut and len(cut) <= 44

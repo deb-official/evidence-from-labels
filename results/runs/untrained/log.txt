@@ -1,0 +1,3 @@
+Loading weights:   0%|          | 0/398 [00:00<?, ?it/s]Loading weights: 100%|██████████| 398/398 [00:00<00:00, 23451.29it/s]
+sampled 8 replies to 300 training items in 84 s
+test: accuracy 0.709 quote F1 0.213 evidence F1 0.147 peak F1 0.099

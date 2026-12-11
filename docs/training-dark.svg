@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 430" width="760" height="430" role="img" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title>Quote F1 during training, on 500 development items whose code is right</title>
+<rect width="760" height="430" fill="#0d1117"/>
+<path d="M52.0 364.0L572.0 364.0" fill="none" stroke="#474747" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="42.0" y="368.5" font-size="13" fill="#9198a1" text-anchor="end">0.0</text>
+<path d="M52.0 327.8L572.0 327.8" fill="none" stroke="#21262d" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="42.0" y="332.2" font-size="13" fill="#9198a1" text-anchor="end">0.1</text>
+<path d="M52.0 291.5L572.0 291.5" fill="none" stroke="#21262d" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="42.0" y="296.0" font-size="13" fill="#9198a1" text-anchor="end">0.2</text>
+<path d="M52.0 255.2L572.0 255.2" fill="none" stroke="#21262d" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="42.0" y="259.8" font-size="13" fill="#9198a1" text-anchor="end">0.3</text>
+<path d="M52.0 219.0L572.0 219.0" fill="none" stroke="#21262d" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="42.0" y="223.5" font-size="13" fill="#9198a1" text-anchor="end">0.4</text>
+<path d="M52.0 182.8L572.0 182.8" fill="none" stroke="#21262d" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="42.0" y="187.2" font-size="13" fill="#9198a1" text-anchor="end">0.5</text>
+<path d="M52.0 146.5L572.0 146.5" fill="none" stroke="#21262d" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="42.0" y="151.0" font-size="13" fill="#9198a1" text-anchor="end">0.6</text>
+<path d="M52.0 110.3L572.0 110.3" fill="none" stroke="#21262d" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="42.0" y="114.8" font-size="13" fill="#9198a1" text-anchor="end">0.7</text>
+<path d="M52.0 74.0L572.0 74.0" fill="none" stroke="#21262d" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="42.0" y="78.5" font-size="13" fill="#9198a1" text-anchor="end">0.8</text>
+<text x="52.0" y="384.0" font-size="13" fill="#9198a1" text-anchor="middle">0</text>
+<text x="138.7" y="384.0" font-size="13" fill="#9198a1" text-anchor="middle">25</text>
+<text x="225.3" y="384.0" font-size="13" fill="#9198a1" text-anchor="middle">50</text>
+<text x="312.0" y="384.0" font-size="13" fill="#9198a1" text-anchor="middle">75</text>
+<text x="398.7" y="384.0" font-size="13" fill="#9198a1" text-anchor="middle">100</text>
+<text x="485.3" y="384.0" font-size="13" fill="#9198a1" text-anchor="middle">125</text>
+<text x="572.0" y="384.0" font-size="13" fill="#9198a1" text-anchor="middle">150</text>
+<text x="0.0" y="18.0" font-size="14" fill="#efefef" text-anchor="start" font-weight="600">Quote F1 during training, on 500 development items whose code is right</text>
+<circle cx="8.0" cy="39.5" r="5" fill="#00a888" stroke="#0d1117" stroke-width="1.5"/>
+<text x="19.0" y="44.0" font-size="13" fill="#efefef" text-anchor="start">verdict only</text>
+<circle cx="120.4" cy="39.5" r="5" fill="#d28e05" stroke="#0d1117" stroke-width="1.5"/>
+<text x="131.4" y="44.0" font-size="13" fill="#efefef" text-anchor="start">shuffled labels</text>
+<circle cx="254.4" cy="39.5" r="5" fill="#338ced" stroke="#0d1117" stroke-width="1.5"/>
+<text x="265.4" y="44.0" font-size="13" fill="#efefef" text-anchor="start">labels only</text>
+<circle cx="359.6" cy="39.5" r="5" fill="#e76624" stroke="#0d1117" stroke-width="1.5"/>
+<text x="370.6" y="44.0" font-size="13" fill="#efefef" text-anchor="start">annotated spans</text>
+<path d="M52.0 281.4L138.7 140.3L225.3 136.8L312.0 123.7L398.7 131.5L485.3 128.8L572.0 117.8" fill="none" stroke="#00a888" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" opacity="0.35"/>
+<path d="M52.0 281.4L138.7 288.5L225.3 263.8L312.0 256.7L398.7 271.7L485.3 256.4L572.0 264.2" fill="none" stroke="#00a888" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" opacity="0.35"/>
+<path d="M52.0 281.4L138.7 204.9L225.3 172.1L312.0 143.6L398.7 105.5L485.3 122.6L572.0 114.8" fill="none" stroke="#00a888" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" opacity="0.35"/>
+<path d="M52.0 281.4L138.7 253.6L225.3 157.4L312.0 184.0L398.7 180.4L485.3 165.1L572.0 163.7" fill="none" stroke="#00a888" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" opacity="0.35"/>
+<path d="M52.0 281.4L138.7 226.8L225.3 130.6L312.0 144.4L398.7 141.7L485.3 139.4L572.0 135.4" fill="none" stroke="#00a888" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" opacity="0.35"/>
+<path d="M52.0 281.4L138.7 222.8L225.3 172.1L312.0 170.5L398.7 166.2L485.3 162.5L572.0 159.2" fill="none" stroke="#00a888" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="52.0" cy="281.4" r="4" fill="#00a888" stroke="#0d1117" stroke-width="1.5"><title>verdict only, update 0: quote F1 0.228 (mean of 5 runs)</title></circle>
+<circle cx="138.7" cy="222.8" r="4" fill="#00a888" stroke="#0d1117" stroke-width="1.5"><title>verdict only, update 25: quote F1 0.389 (mean of 5 runs)</title></circle>
+<circle cx="225.3" cy="172.1" r="4" fill="#00a888" stroke="#0d1117" stroke-width="1.5"><title>verdict only, update 50: quote F1 0.529 (mean of 5 runs)</title></circle>
+<circle cx="312.0" cy="170.5" r="4" fill="#00a888" stroke="#0d1117" stroke-width="1.5"><title>verdict only, update 75: quote F1 0.534 (mean of 5 runs)</title></circle>
+<circle cx="398.7" cy="166.2" r="4" fill="#00a888" stroke="#0d1117" stroke-width="1.5"><title>verdict only, update 100: quote F1 0.546 (mean of 5 runs)</title></circle>
+<circle cx="485.3" cy="162.5" r="4" fill="#00a888" stroke="#0d1117" stroke-width="1.5"><title>verdict only, update 125: quote F1 0.556 (mean of 5 runs)</title></circle>
+<circle cx="572.0" cy="159.2" r="4" fill="#00a888" stroke="#0d1117" stroke-width="1.5"><title>verdict only, update 150: quote F1 0.565 (mean of 5 runs)</title></circle>
+<path d="M52.0 281.4L138.7 274.4L225.3 265.9L312.0 307.4L398.7 314.0L485.3 302.8L572.0 298.7" fill="none" stroke="#d28e05" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" opacity="0.35"/>
+<path d="M52.0 281.4L138.7 213.3L225.3 169.1L312.0 208.5L398.7 210.8L485.3 246.5L572.0 254.8" fill="none" stroke="#d28e05" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" opacity="0.35"/>
+<path d="M52.0 281.4L138.7 249.6L225.3 233.8L312.0 194.0L398.7 195.8L485.3 163.0L572.0 142.9" fill="none" stroke="#d28e05" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" opacity="0.35"/>
+<path d="M52.0 281.4L138.7 189.8L225.3 162.5L312.0 177.8L398.7 184.0L485.3 177.7L572.0 198.6" fill="none" stroke="#d28e05" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" opacity="0.35"/>
+<path d="M52.0 281.4L138.7 242.7L225.3 224.2L312.0 203.7L398.7 206.7L485.3 196.4L572.0 185.3" fill="none" stroke="#d28e05" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" opacity="0.35"/>
+<path d="M52.0 281.4L138.7 233.9L225.3 211.1L312.0 218.3L398.7 222.2L485.3 217.3L572.0 216.1" fill="none" stroke="#d28e05" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="52.0" cy="281.4" r="4" fill="#d28e05" stroke="#0d1117" stroke-width="1.5"><title>shuffled labels, update 0: quote F1 0.228 (mean of 5 runs)</title></circle>
+<circle cx="138.7" cy="233.9" r="4" fill="#d28e05" stroke="#0d1117" stroke-width="1.5"><title>shuffled labels, update 25: quote F1 0.359 (mean of 5 runs)</title></circle>
+<circle cx="225.3" cy="211.1" r="4" fill="#d28e05" stroke="#0d1117" stroke-width="1.5"><title>shuffled labels, update 50: quote F1 0.422 (mean of 5 runs)</title></circle>
+<circle cx="312.0" cy="218.3" r="4" fill="#d28e05" stroke="#0d1117" stroke-width="1.5"><title>shuffled labels, update 75: quote F1 0.402 (mean of 5 runs)</title></circle>
+<circle cx="398.7" cy="222.2" r="4" fill="#d28e05" stroke="#0d1117" stroke-width="1.5"><title>shuffled labels, update 100: quote F1 0.391 (mean of 5 runs)</title></circle>
+<circle cx="485.3" cy="217.3" r="4" fill="#d28e05" stroke="#0d1117" stroke-width="1.5"><title>shuffled labels, update 125: quote F1 0.405 (mean of 5 runs)</title></circle>
+<circle cx="572.0" cy="216.1" r="4" fill="#d28e05" stroke="#0d1117" stroke-width="1.5"><title>shuffled labels, update 150: quote F1 0.408 (mean of 5 runs)</title></circle>
+<path d="M52.0 281.4L138.7 106.9L225.3 148.4L312.0 135.3L398.7 103.0L485.3 99.2L572.0 87.8" fill="none" stroke="#338ced" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" opacity="0.35"/>
+<path d="M52.0 281.4L138.7 124.1L225.3 104.5L312.0 104.6L398.7 111.7L485.3 109.4L572.0 93.2" fill="none" stroke="#338ced" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" opacity="0.35"/>
+<path d="M52.0 281.4L138.7 125.4L225.3 122.2L312.0 90.1L398.7 123.6L485.3 94.7L572.0 89.8" fill="none" stroke="#338ced" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" opacity="0.35"/>
+<path d="M52.0 281.4L138.7 119.2L225.3 108.8L312.0 138.8L398.7 96.3L485.3 83.7L572.0 84.1" fill="none" stroke="#338ced" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" opacity="0.35"/>
+<path d="M52.0 281.4L138.7 151.3L225.3 116.6L312.0 122.6L398.7 90.0L485.3 89.7L572.0 90.2" fill="none" stroke="#338ced" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" opacity="0.35"/>
+<path d="M52.0 281.4L138.7 125.4L225.3 120.1L312.0 118.3L398.7 104.9L485.3 95.3L572.0 89.0" fill="none" stroke="#338ced" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="52.0" cy="281.4" r="4" fill="#338ced" stroke="#0d1117" stroke-width="1.5"><title>labels only, update 0: quote F1 0.228 (mean of 5 runs)</title></circle>
+<circle cx="138.7" cy="125.4" r="4" fill="#338ced" stroke="#0d1117" stroke-width="1.5"><title>labels only, update 25: quote F1 0.658 (mean of 5 runs)</title></circle>
+<circle cx="225.3" cy="120.1" r="4" fill="#338ced" stroke="#0d1117" stroke-width="1.5"><title>labels only, update 50: quote F1 0.673 (mean of 5 runs)</title></circle>
+<circle cx="312.0" cy="118.3" r="4" fill="#338ced" stroke="#0d1117" stroke-width="1.5"><title>labels only, update 75: quote F1 0.678 (mean of 5 runs)</title></circle>
+<circle cx="398.7" cy="104.9" r="4" fill="#338ced" stroke="#0d1117" stroke-width="1.5"><title>labels only, update 100: quote F1 0.715 (mean of 5 runs)</title></circle>
+<circle cx="485.3" cy="95.3" r="4" fill="#338ced" stroke="#0d1117" stroke-width="1.5"><title>labels only, update 125: quote F1 0.741 (mean of 5 runs)</title></circle>
+<circle cx="572.0" cy="89.0" r="4" fill="#338ced" stroke="#0d1117" stroke-width="1.5"><title>labels only, update 150: quote F1 0.759 (mean of 5 runs)</title></circle>
+<path d="M52.0 281.4L138.7 107.3L225.3 88.9L312.0 79.1L398.7 78.3L485.3 81.5L572.0 78.1" fill="none" stroke="#e76624" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" opacity="0.35"/>
+<path d="M52.0 281.4L138.7 115.1L225.3 99.3L312.0 103.5L398.7 97.2L485.3 86.3L572.0 79.6" fill="none" stroke="#e76624" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" opacity="0.35"/>
+<path d="M52.0 281.4L138.7 115.8L225.3 108.5L312.0 95.7L398.7 118.1L485.3 82.5L572.0 76.6" fill="none" stroke="#e76624" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" opacity="0.35"/>
+<path d="M52.0 281.4L138.7 113.4L225.3 95.0L312.0 98.4L398.7 87.1L485.3 92.8L572.0 86.3" fill="none" stroke="#e76624" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" opacity="0.35"/>
+<path d="M52.0 281.4L138.7 120.8L225.3 110.6L312.0 103.0L398.7 86.4L485.3 90.8L572.0 80.3" fill="none" stroke="#e76624" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" opacity="0.35"/>
+<path d="M52.0 281.4L138.7 114.5L225.3 100.5L312.0 95.9L398.7 93.4L485.3 86.8L572.0 80.2" fill="none" stroke="#e76624" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="52.0" cy="281.4" r="4" fill="#e76624" stroke="#0d1117" stroke-width="1.5"><title>annotated spans, update 0: quote F1 0.228 (mean of 5 runs)</title></circle>
+<circle cx="138.7" cy="114.5" r="4" fill="#e76624" stroke="#0d1117" stroke-width="1.5"><title>annotated spans, update 25: quote F1 0.688 (mean of 5 runs)</title></circle>
+<circle cx="225.3" cy="100.5" r="4" fill="#e76624" stroke="#0d1117" stroke-width="1.5"><title>annotated spans, update 50: quote F1 0.727 (mean of 5 runs)</title></circle>
+<circle cx="312.0" cy="95.9" r="4" fill="#e76624" stroke="#0d1117" stroke-width="1.5"><title>annotated spans, update 75: quote F1 0.739 (mean of 5 runs)</title></circle>
+<circle cx="398.7" cy="93.4" r="4" fill="#e76624" stroke="#0d1117" stroke-width="1.5"><title>annotated spans, update 100: quote F1 0.746 (mean of 5 runs)</title></circle>
+<circle cx="485.3" cy="86.8" r="4" fill="#e76624" stroke="#0d1117" stroke-width="1.5"><title>annotated spans, update 125: quote F1 0.765 (mean of 5 runs)</title></circle>
+<circle cx="572.0" cy="80.2" r="4" fill="#e76624" stroke="#0d1117" stroke-width="1.5"><title>annotated spans, update 150: quote F1 0.783 (mean of 5 runs)</title></circle>
+<text x="584.0" y="163.7" font-size="13" fill="#efefef" text-anchor="start">verdict only</text>
+<text x="584.0" y="220.6" font-size="13" fill="#efefef" text-anchor="start">shuffled labels</text>
+<text x="584.0" y="100.7" font-size="13" fill="#efefef" text-anchor="start">labels only</text>
+<text x="584.0" y="84.7" font-size="13" fill="#efefef" text-anchor="start">annotated spans</text>
+<text x="312.0" y="408.0" font-size="13" fill="#9198a1" text-anchor="middle">Update (32 cases, 8 replies to each)</text>
+</svg>

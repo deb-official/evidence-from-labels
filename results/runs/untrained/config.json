@@ -1,0 +1,20 @@
+{
+ "model": "Qwen3-4B",
+ "seed": 0,
+ "n": 300,
+ "k": 8,
+ "prompts": 32,
+ "max_new": 128,
+ "eval_batch": 128,
+ "split": "test",
+ "tiny": false,
+ "code": "55b8237bbd12574d",
+ "revision": "1cfa9a7208912126459214e8b04321603b3df60c",
+ "device": "NVIDIA H200 NVL",
+ "versions": {
+  "evidence": "0.1.0",
+  "python": "3.11.16",
+  "torch": "2.11.0+cu128",
+  "transformers": "5.16.1"
+ }
+}

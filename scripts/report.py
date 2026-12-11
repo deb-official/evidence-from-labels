@@ -24,7 +24,7 @@ import figures
 
 from evidence import baselines, data, rules, untrained
 from evidence.evaluate import read_lines, score, started, summary
-from evidence.items import Item, items
+from evidence.items import Item, items, occurrences
 from evidence.plant import Gain, words
 from evidence.prompt import parse
 from evidence.score import char_f1, gate
@@ -51,6 +51,11 @@ def f2(x: float | None) -> str:
 
 def f3(x: float | None) -> str:
     return "–" if x is None else f"{x:.3f}"
+
+
+def signed(x: float) -> str:
+    """Two decimals, with a minus sign rather than a hyphen."""
+    return f"{x:.2f}".replace("-", "−")
 
 
 def spread(xs: list[float]) -> str:
@@ -124,7 +129,7 @@ class Data:
 def results_table(d: Data) -> str:
     """Means over the runs of each arm, with their range."""
     keys = ("quote_f1", "evidence_f1", "accuracy")
-    rows = [["none: the model before training", *(f3(d.base[k]) for k in keys), f"{d.base['quoted_words']:g}"]]
+    rows = [["none: the model before training", *(f3(d.base[k]) for k in keys), f"{d.base['quoted_words']:.1f}"]]
     for arm in d.arms:
         rs = d.of(arm)
         name = f"**{ARMS[arm]}**" if arm == "plant" else ARMS[arm]
@@ -202,25 +207,54 @@ def example(d: Data) -> str:
     return show(d.xs[fallback], texts[0][fallback]) if fallback is not None else "(no case meets the rule)"
 
 
+def excerpt(text: str, quote: str, most: int = 100) -> str:
+    """The sentence of the case around the quote's first occurrence, cut at whole words to about `most` characters."""
+    start, end = occurrences(text, quote)[0]
+    dot, line = text.rfind(". ", 0, start), text.rfind("\n", 0, start)
+    left = max(dot + 2 if dot != -1 else 0, line + 1)
+    stops = [i + 1 for i in (text.find(". ", end), text.find("\n", end)) if i != -1]
+    right = min(stops) if stops else len(text)
+    before = after = ""
+    if right - left > most:
+        room = max(0, (most - (end - start)) // 2)
+        if start - room > left:
+            left, before = start - room, "… "
+            while left < start and not text[left - 1].isspace():
+                left += 1
+        if end + room < right:
+            right, after = end + room, " …"
+            while right > end and not text[right].isspace():
+                right -= 1
+    return before + " ".join(text[left:right].split()) + after
+
+
 def show(x: Item, reply: str) -> str:
     spanish, english = data.descriptions()[x.code]
+    case = f"From the case: {excerpt(x.note.text, parse(reply).quotes[0])}"
     code = f"Proposed code: {x.code}: {spanish}" + (f" ({english})" if english else "")
-    return f"```\n{code}\n\n{reply.strip()}\n```"
+    return f"```\n{case}\n{code}\n\n{reply.strip()}\n```"
 
 
 # -- the files -------------------------------------------------------------------------------------------------------
+
+
+PHRASES = {  # how the headline names the arms it compares with plant
+    "codes": "when only the verdict is rewarded",
+    "permuted": "with the same reward computed from shuffled labels",
+    "human": "when the quotes are rewarded for matching the annotated spans",
+}
 
 
 def headline(d: Data) -> str:
     gold = sum(x.gold for x in d.xs)
     f = {arm: d.mean(arm, "quote_f1") for arm in d.arms}
     n = min(len(d.of(a)) for a in d.arms)
-    parts = [f"{f3(f[a])} when they are rewarded for {ARMS[a]}" for a in d.arms if a != "plant"]
+    parts = [f"{f3(f[a])} {PHRASES[a]}" for a in d.arms if a != "plant"]
+    listed = ", ".join(parts[:-1]) + (", and " if len(parts) > 1 else "") + (parts[-1] if parts else "")
     return (
         f"On the {gold:,} test items whose code is right, the quotes of Qwen3-4B trained with the label-only reward "
-        f"match the annotated evidence with F1 {f3(f.get('plant'))}, against "
-        + ", ".join(parts)
-        + f" (means of {n} runs each; before training: {f3(d.base['quote_f1'])})."
+        f"match the annotated evidence with F1 {f3(f.get('plant'))}, against {listed} (means of {n} runs each; "
+        f"before training: {f3(d.base['quote_f1'])})."
     )
 
 
@@ -250,8 +284,8 @@ def results_page(d: Data) -> str:
         f"{len(read_lines(d.base_folder / 'samples.jsonl.gz')):,} training items whose code is right "
         f"(`runs/untrained/samples.jsonl.gz`). On the {a.items:,} items with at least two passing replies that the "
         f"annotated spans score differently, the label-only score ranks those replies as the spans do with Spearman "
-        f"{a.plant:.2f} on average, against {a.permuted:.2f} for the same score from shuffled labels. Its favourite "
-        f"reply scores at least the median against the spans on {a.best:.0%} of the items.",
+        f"{signed(a.plant)} on average, against {signed(a.permuted)} for the same score from shuffled labels. Its "
+        f"favourite reply scores at least the median against the spans on {a.best:.0%} of the items.",
         "## References that learn nothing",
         "Evidence F1 on the test items whose code is right, with the verdict taken to be right, for quotes picked by a "
         "fixed rule (`python -m evidence.baselines --split test`).",
@@ -260,15 +294,53 @@ def results_page(d: Data) -> str:
     return "\n\n".join(parts) + "\n"
 
 
+def bench(path: Path) -> dict[str, str]:
+    """The numbers in the output of scripts/bench_sampling.py, kept as results/bench_sampling.txt."""
+    text = path.read_text()
+    theirs = [float(x) for x in re.findall(r"^generate\(\): ([\d.]+) s", text, re.M)]
+    ours = [float(x) for x in re.findall(r"^evidence\.lm: ([\d.]+) s", text, re.M)]
+    same = dict(re.findall(r"cuDNN attention (on|off): (\d+) the same", text))
+    found = re.search(r"greedy replies to (\d+) development items", text)
+    if not (theirs and ours and found and same.keys() == {"on", "off"}):
+        raise SystemExit(f"{path} is not the output of scripts/bench_sampling.py")
+    return {
+        "bench_gpu": text.split(" Qwen3")[0].removeprefix("NVIDIA "),
+        "bench_ours": f"{min(ours):.0f} to {max(ours):.0f}",
+        "bench_theirs": f"{min(theirs):.0f} to {max(theirs):.0f}",
+        "bench_items": found.group(1),
+        "bench_off": same["off"],
+        "bench_on": same["on"],
+    }
+
+
+def gap_share(d: Data) -> str:
+    """Statement 3's share: how much of the way from the verdict-only arm to the annotated-spans arm plant goes."""
+    if not all(d.of(arm) for arm in ("plant", "codes", "human")):
+        return "–"
+    plant, codes, human = (d.mean(arm, "quote_f1") for arm in ("plant", "codes", "human"))
+    if human <= codes:
+        return "–"
+    return f"{(plant - codes) / (human - codes):.0%}"
+
+
+def spread_of(d: Data, arm: str) -> str:
+    """How far apart the runs of an arm ended, in quote F1."""
+    xs = [r.final["quote_f1"] for r in d.of(arm)]
+    return f"{max(xs) - min(xs):.2f}" if xs else "–"
+
+
 def named_numbers(d: Data) -> dict[str, str]:
     a = d.agreement
     hours = (sum(r.seconds for r in d.runs) + d.base["seconds"]) / 3600
     return {
         "headline": headline(d),
+        "gap_share": gap_share(d),
+        "plant_spread": spread_of(d, "plant"),
+        "codes_spread": spread_of(d, "codes"),
         "example": example(d),
-        "rank_plant": f"{a.plant:.2f}",
+        "rank_plant": signed(a.plant),
         "rank_cases": f"{a.items:,}",
-        "rank_permuted": f"{a.permuted:.2f}",
+        "rank_permuted": signed(a.permuted),
         "ig_one": f2(d.references["information_gain"][1]),
         "description_one": f2(d.references["description"][1]),
         "random_one": f2(d.references["random"][1]),
@@ -276,6 +348,7 @@ def named_numbers(d: Data) -> dict[str, str]:
         "verdicts": verdict_table(d),
         "gpu_hours": f"{math.ceil(hours)}",
         "runs": str(len(d.runs)),
+        **bench(d.results / "bench_sampling.txt"),
     }
 
 

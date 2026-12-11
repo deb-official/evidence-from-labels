@@ -1,0 +1,35 @@
+{
+ "model": "Qwen3-4B",
+ "arm": "human",
+ "seed": 11,
+ "steps": 150,
+ "prompts": 32,
+ "k": 8,
+ "lr": 5e-05,
+ "max_new": 128,
+ "eval_at": [
+  0,
+  25,
+  50,
+  75,
+  100,
+  125,
+  150
+ ],
+ "eval_n": 1000,
+ "eval_batch": 128,
+ "final": "test",
+ "save": false,
+ "budget": 32000,
+ "checkpointing": true,
+ "tiny": false,
+ "code": "55b8237bbd12574d",
+ "revision": "1cfa9a7208912126459214e8b04321603b3df60c",
+ "device": "NVIDIA H200",
+ "versions": {
+  "evidence": "0.1.0",
+  "python": "3.11.16",
+  "torch": "2.11.0+cu128",
+  "transformers": "5.16.1"
+ }
+}

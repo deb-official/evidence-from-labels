@@ -1,0 +1,28 @@
+{
+ "headline": "On the 2,699 test items whose code is right, the quotes of Qwen3-4B trained with the label-only reward match the annotated evidence with F1 0.755, against 0.550 when only the verdict is rewarded, 0.403 with the same reward computed from shuffled labels, and 0.770 when the quotes are rewarded for matching the annotated spans (means of 5 runs each; before training: 0.213).",
+ "gap_share": "93%",
+ "plant_spread": "0.02",
+ "codes_spread": "0.39",
+ "rank_plant": "0.61",
+ "rank_cases": "57",
+ "rank_permuted": "−0.06",
+ "ig_one": "0.54",
+ "description_one": "0.46",
+ "random_one": "0.01",
+ "gpu_hours": "11",
+ "runs": "20",
+ "bench_gpu": "H200 NVL",
+ "bench_ours": "4 to 6",
+ "bench_theirs": "40 to 58",
+ "bench_items": "64",
+ "bench_off": "64",
+ "bench_on": "58",
+ "verdicts": {
+  "0 human beats codes, a control": "holds",
+  "1 plant beats codes": "holds",
+  "2 plant beats permuted": "holds",
+  "3 half of the human gain": "holds",
+  "4 verdicts kept": "holds",
+  "5 plant beats codes end to end": "holds"
+ }
+}
