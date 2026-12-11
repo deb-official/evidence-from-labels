@@ -15,13 +15,14 @@ keywords:
   - clinical NLP
   - large language models
 repository-code: "https://github.com/deb-official/evidence-from-labels"
+doi: "10.5281/zenodo.25086953"
 license: Apache-2.0
 version: 0.1.0
 authors:
   - family-names: "Saha Roy"
     given-names: "Debjyoti"
 references:
-  - type: dataset
+  - type: data
     title: "CodiEsp corpus: gold standard Spanish clinical cases coded in ICD10 (CIE10) - eHealth CLEF2020"
     authors:
       - family-names: "Miranda-Escalada"

@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/deb-official/evidence-from-labels/actions/workflows/ci.yml/badge.svg)](https://github.com/deb-official/evidence-from-labels/actions/workflows/ci.yml)
 [![Protocol: fixed before the runs](https://img.shields.io/badge/protocol-fixed_before_the_runs-2f6f4f)](protocol/PROTOCOL.md)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25086953.svg)](https://doi.org/10.5281/zenodo.25086953)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-555555)](LICENSE)
 
 **Can a model learn to quote its evidence when nobody has marked any? Here Qwen3-4B is trained with reinforcement learning to check a diagnosis code against a clinical case and to quote the words that support it. The reward for its quotes is computed from one thing only: which codes each training case has.**
@@ -69,4 +70,4 @@ Sampling is most of the cost of this kind of training. On one [[bench_gpu]], [lm
 
 ## Cite
 
-See [CITATION.cff](CITATION.cff). Code under [Apache-2.0](LICENSE). CodiEsp (Miranda-Escalada et al., 2020) is CC BY 4.0; the replies in results/ quote it.
+See [CITATION.cff](CITATION.cff). The archive on Zenodo, [10.5281/zenodo.25086953](https://doi.org/10.5281/zenodo.25086953), stands for every release and resolves to the latest; each release also has a DOI of its own. Code under [Apache-2.0](LICENSE). CodiEsp (Miranda-Escalada et al., 2020) is CC BY 4.0; the replies in results/ quote it.
