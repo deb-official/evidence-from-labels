@@ -11,9 +11,9 @@ compared. For the quotes Q of a reply that passes the gate on an item whose answ
     q            (sufficiency + max(0, necessity)) / 2, in [0, 1]
 
 So quotes score high when they make the model say yes on their own, and when the note without them makes it less sure.
-This is the counterfactual form of the evidence rewards of SelfCite and Video-CER: whether the evidence alone keeps the
-answer (sufficiency), and whether removing it changes the answer (necessity). Here both are read from the starting
-model's verdict on the task's own prompt, not from the policy's own reply.
+The two scores take the form of SelfCite's context ablation: how likely the answer stays with the cited text alone
+(sufficiency), and how much less likely it gets when the cited text is removed (necessity). Here both are read from the
+starting model's verdict on the task's own prompt, not from the policy's own reply.
 
 The calls for all the replies of an update are made in one batch, and the same quotes to the same item are scored
 once. P(yes | the note) is kept for the whole run (the model does not change), and saved in a run's snapshots, so that
