@@ -1,11 +1,13 @@
-"""References that learn nothing: what quoting a few words picked by a fixed rule scores, on the items whose code is
+"""References that learn nothing: what quoting a few words picked by a fixed rule scores, on the items whose label is
 right.
 
     python -m evidence.baselines --split dev
+    python -m evidence.baselines --split dev --task movies
 
 Each rule quotes the run of 1, 3 or 5 words of the note around one word: the word with the largest information gain
-about the code (PLANT's statistic, from the training notes alone), the rarest word of the code's Spanish description
-that the note contains, or a word picked at random. The verdict is taken to be right, so these score the quotes alone.
+about the label (PLANT's statistic, from the training notes alone), the rarest word of the label's text in the notes'
+language that the note contains (for CodiEsp, the code's Spanish description), or a word picked at random. The verdict
+is taken to be right, so these score the quotes alone.
 """
 
 from __future__ import annotations
@@ -18,7 +20,8 @@ import re
 from collections.abc import Callable
 from statistics import mean
 
-from evidence import data
+from evidence import tasks
+from evidence.data import SPLITS, Note
 from evidence.items import Item, items
 from evidence.plant import WORD, Gain, norm, words
 from evidence.score import char_f1
@@ -46,7 +49,7 @@ def window(text: str, score: Callable[[str], float], size: int) -> tuple[str, ..
 class Rules:
     """The three rules, with what they need from the training notes."""
 
-    def __init__(self, train: tuple[data.Note, ...], seed: int = 0):
+    def __init__(self, train: tuple[Note, ...], seed: int = 0):
         self.gain = Gain(train)
         df = collections.Counter(w for n in train for w in set(words(n.text)))
         self.idf = {w: math.log((len(train) + 1) / (k + 1)) for w, k in df.items()}
@@ -54,23 +57,23 @@ class Rules:
         self.seed = seed
 
     def information_gain(self, x: Item, size: int) -> tuple[str, ...]:
-        w = self.gain.weights(x.note, x.code)
+        w = self.gain.weights(x.note, x.label)
         return window(x.note.text, lambda t: w.get(t, 0.0), size) if w else ()
 
     def description(self, x: Item, size: int) -> tuple[str, ...]:
-        mine = set(words(data.descriptions()[x.code][0]))
+        mine = set(words(tasks.get(x.task).described(x.label)[0]))
         return window(x.note.text, lambda t: self.idf.get(t, self.unseen) if t in mine else 0.0, size)
 
     def random(self, x: Item, size: int) -> tuple[str, ...]:
         found = list(WORD.finditer(x.note.text))
-        i = random.Random(f"{self.seed}/{x.note.id}/{x.code}/{size}").randrange(len(found))
+        i = random.Random(f"{self.seed}/{x.note.id}/{x.label}/{size}").randrange(len(found))
         return around(x.note.text, found, i, size)
 
 
-def table(split: str) -> dict[str, dict[int, float]]:
-    """Evidence F1 of each rule and window size over the split's items with a right code."""
-    rules = Rules(data.load("train"))
-    gold = [x for x in items(split) if x.gold]
+def table(split: str, task: str = tasks.DEFAULT) -> dict[str, dict[int, float]]:
+    """Evidence F1 of each rule and window size over the split's items with a right label."""
+    rules = Rules(tasks.get(task).load("train"))
+    gold = [x for x in items(split, task=task) if x.gold]
     return {
         name: {size: mean(char_f1(getattr(rules, name)(x, size), x) for x in gold) for size in SIZES}
         for name in ("information_gain", "description", "random")
@@ -79,11 +82,12 @@ def table(split: str) -> dict[str, dict[int, float]]:
 
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--split", default="dev", choices=data.SPLITS)
+    ap.add_argument("--split", default="dev", choices=SPLITS)
+    ap.add_argument("--task", default=tasks.DEFAULT, choices=tasks.TASKS, help="the dataset that the items come from")
     a = ap.parse_args(argv)
-    print(f"evidence F1 on {a.split}, items with a right code, verdict taken as right")
+    print(f"{a.task}: evidence F1 on {a.split}, items with a right label, verdict taken as right")
     print(f"{'rule':20s}" + "".join(f"{f'{s} word' + 's' * (s > 1):>10s}" for s in SIZES))
-    for name, row in table(a.split).items():
+    for name, row in table(a.split, a.task).items():
         print(f"{name.replace('_', ' '):20s}" + "".join(f"{row[s]:10.3f}" for s in SIZES))
 
 

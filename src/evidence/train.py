@@ -1,15 +1,16 @@
 """GRPO on the verification task with one arm's reward, and greedy evaluations at fixed steps.
 
     python -m evidence.train --model Qwen3-1.7B --arm plant --seed 1 --out runs/example
+    python -m evidence.train --model Qwen3-1.7B --task movies --arm plant --seed 1 --out runs/movies
 
 Writes to the output folder:
     config.json              every setting, the versions and the device
     steps.jsonl              one line per update
     evals.jsonl              one line per evaluation on the dev subset (evaluate.summary)
     final_<split>.json       the summary of the final evaluation on the whole split
-    replies_<split>.jsonl.gz the final greedy replies: note id, code, gold, text
-    started_<split>.jsonl.gz the final greedy quotes to the items whose code is right, after the reply was begun as a
-                             yes (prompt.STARTED): note id, code, text
+    replies_<split>.jsonl.gz the final greedy replies: note id, label, gold, text
+    started_<split>.jsonl.gz the final greedy quotes to the items whose label is right, after the reply was begun as a
+                             yes (prompt.STARTED): note id, label, text
     adapter.pt               the final adapter, with --save
     done                     written last
 """
@@ -28,7 +29,7 @@ from statistics import mean
 import torch
 import transformers
 
-from evidence import __version__, code_id, data, grpo
+from evidence import __version__, code_id, grpo, tasks
 from evidence.evaluate import score, started, summary, write_lines
 from evidence.items import Item, items
 from evidence.lm import Policy
@@ -47,7 +48,7 @@ def show(x: float | None) -> str:
 def evaluation(
     policy: Policy, xs: Sequence[Item], gain: Gain, max_new: int, batch: int
 ) -> tuple[dict[str, float | int | None], list[str], list[str]]:
-    """Greedy replies to the items, and greedy quotes to those whose code is right after the reply was begun as a yes;
+    """Greedy replies to the items, and greedy quotes to those whose label is right after the reply was begun as a yes;
     their summary (evaluate.summary), the replies and the quotes."""
     texts = policy.greedy([policy.render(messages(x)) for x in xs], max_new, batch)
     gold = [x for x in xs if x.gold]
@@ -62,6 +63,7 @@ def numbers(text: str) -> set[int]:
 def arguments() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--model", required=True, help="a name from models.py, or a folder")
+    ap.add_argument("--task", default=tasks.DEFAULT, choices=tasks.TASKS, help="the dataset that the items come from")
     ap.add_argument("--arm", required=True, choices=ARMS)
     ap.add_argument(
         "--seed",
@@ -111,7 +113,7 @@ def main(argv: list[str] | None = None) -> None:
     params = [p.requires_grad_(True) for p in policy.add_lora(seed=a.seed)]
     optimizer = torch.optim.AdamW(params, lr=a.lr, weight_decay=0.0)
 
-    notes = data.load("train")
+    notes = tasks.get(a.task).load("train")
     gain = Gain(notes)  # for the plant arm, and for every evaluation
     arm_gain = {"plant": gain, "permuted": Gain(notes, permute=a.seed)}.get(a.arm)
     weights: dict[tuple[str, str], dict[str, float] | None] = {}
@@ -119,14 +121,14 @@ def main(argv: list[str] | None = None) -> None:
     def weights_of(x: Item) -> dict[str, float] | None:
         if arm_gain is None or not x.gold:
             return None
-        if (x.note.id, x.code) not in weights:
-            weights[x.note.id, x.code] = arm_gain.weights(x.note, x.code, leave_out=True)
-        return weights[x.note.id, x.code]
+        if (x.note.id, x.label) not in weights:
+            weights[x.note.id, x.label] = arm_gain.weights(x.note, x.label, leave_out=True)
+        return weights[x.note.id, x.label]
 
-    pool = list(items("train"))
+    pool = list(items("train", task=a.task))
     rng = random.Random(f"train/{a.seed}")
     order: list[Item] = []
-    dev = list(items("dev"))
+    dev = list(items("dev", task=a.task))
     probe = random.Random("probe").sample(dev, min(a.eval_n, len(dev)))
     generator = torch.Generator(device=policy.device).manual_seed(a.seed)
     torch.manual_seed(a.seed)
@@ -178,17 +180,17 @@ def main(argv: list[str] | None = None) -> None:
 
     for split in filter(None, a.final.split(",")):
         start = time.time()
-        xs = list(items(split))
+        xs = list(items(split, task=a.task))
         summ, texts, begun = evaluation(policy, xs, gain, a.max_new, a.eval_batch)
         rec = {"split": split, **summ, "seconds": round(time.time() - start, 1)}
         (a.out / f"final_{split}.json").write_text(json.dumps(rec, indent=1) + "\n")
         write_lines(
             a.out / f"replies_{split}.jsonl.gz",
-            ([x.note.id, x.code, x.gold, t] for x, t in zip(xs, texts, strict=True)),
+            ([x.note.id, x.label, x.gold, t] for x, t in zip(xs, texts, strict=True)),
         )
         gold = [x for x in xs if x.gold]
         write_lines(
-            a.out / f"started_{split}.jsonl.gz", ([x.note.id, x.code, t] for x, t in zip(gold, begun, strict=True))
+            a.out / f"started_{split}.jsonl.gz", ([x.note.id, x.label, t] for x, t in zip(gold, begun, strict=True))
         )
         print(f"final {split}: " + " ".join(f"{k.replace('_f1', ' F1')} {show(rec[k])}" for k in SHOWN), flush=True)
     if a.save:

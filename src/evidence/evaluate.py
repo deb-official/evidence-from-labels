@@ -1,6 +1,6 @@
 """Scoring a model's replies on a split: the verdicts, the quotes, and how well the quotes match the human evidence.
 
-Two numbers measure the quotes, both over the items whose code is right and against the human evidence (score.char_f1):
+Two numbers measure the quotes, both over the items whose label is right and against the human evidence (score.char_f1):
 - quote F1, of the quotes alone: the reply is begun for the model as a yes (prompt.STARTED) and it writes the quotes.
   0 if a quote is not in the note.
 - evidence F1, end to end: the quotes of its own reply when the reply passes the gate, and 0 when it does not. So a
@@ -25,15 +25,15 @@ from evidence.score import char_f1, gate, verbatim
 @dataclass(frozen=True)
 class Scored:
     id: str
-    code: str
+    label: str
     gold: bool
     verdict: bool | None  # None: no verdict line
     quotes: int
     quoted_words: int
     verbatim: bool  # every quote is in the note (true when there are none)
     passed: bool  # the gate: a right verdict, and a yes with quotes that are all in the note
-    human: float | None  # items with a right code: char F1 against the human evidence if passed, else 0
-    peak: float | None  # items with a right code and label-only weights: peak F1 if passed, else 0
+    human: float | None  # items with a right label: char F1 against the human evidence if passed, else 0
+    peak: float | None  # items with a right label and label-only weights: peak F1 if passed, else 0
 
 
 def score_one(item: Item, text: str, weights: dict[str, float] | None) -> Scored:
@@ -46,7 +46,7 @@ def score_one(item: Item, text: str, weights: dict[str, float] | None) -> Scored
             peak = peak_f1(reply.quotes, weights) if passed else 0.0
     return Scored(
         item.note.id,
-        item.code,
+        item.label,
         item.gold,
         reply.verdict,
         len(reply.quotes),
@@ -61,17 +61,17 @@ def score_one(item: Item, text: str, weights: dict[str, float] | None) -> Scored
 def score(items: Sequence[Item], texts: Sequence[str], gain: Gain) -> list[Scored]:
     """gain: computed on the training notes (the items' notes must not be among them)."""
     return [
-        score_one(x, t, gain.weights(x.note, x.code) if x.gold else None) for x, t in zip(items, texts, strict=True)
+        score_one(x, t, gain.weights(x.note, x.label) if x.gold else None) for x, t in zip(items, texts, strict=True)
     ]
 
 
 def started(items: Sequence[Item], continuations: Sequence[str]) -> list[float]:
-    """Quote F1 of each item whose code is right, from what the model wrote after STARTED."""
+    """Quote F1 of each item whose label is right, from what the model wrote after STARTED."""
     return [char_f1(parse(STARTED + t).quotes, x) for x, t in zip(items, continuations, strict=True)]
 
 
 def summary(scored: Sequence[Scored], quotes: Sequence[float] = ()) -> dict[str, float | int | None]:
-    """scored: every item of a split; quotes: the quote F1 of its items whose code is right (started)."""
+    """scored: every item of a split; quotes: the quote F1 of its items whose label is right (started)."""
 
     def share(xs: Sequence[float]) -> float | None:
         return mean(xs) if xs else None
@@ -82,7 +82,7 @@ def summary(scored: Sequence[Scored], quotes: Sequence[float] = ()) -> dict[str,
     passed_yes = [s for s in gold if s.passed]
     return {
         "items": len(scored),
-        "gold": len(gold),  # items whose code is right
+        "gold": len(gold),  # items whose label is right
         "quote_f1": share(quotes),
         "format": share([s.verdict is not None for s in scored]),
         "accuracy": share([s.verdict == s.gold for s in scored]),

@@ -16,6 +16,10 @@ DECIDES = (
     "plant.py",
     "prompt.py",
     "score.py",
+    "tasks/__init__.py",
+    "tasks/codiesp.py",
+    "tasks/hatexplain.py",
+    "tasks/movies.py",
     "train.py",
     "untrained.py",
 )

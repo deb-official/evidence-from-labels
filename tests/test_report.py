@@ -17,24 +17,24 @@ import report
 def reply(x, good: bool) -> str:
     if not x.gold:
         return "Verdict: no"
-    word = {"J18.9": "neumonía", "R50.9": "fiebre", "J45.909": "asma"}.get(x.code, "y")
+    word = {"J18.9": "neumonía", "R50.9": "fiebre", "J45.909": "asma"}.get(x.label, "y")
     return f'Verdict: yes\nEvidence: "{word if good else "y"}"'
 
 
 def make_run(folder: Path, arm: str, seed: int, good: bool) -> None:
-    from evidence import data
+    from evidence.tasks import codiesp
 
     folder.mkdir(parents=True)
     xs = items("test")
     texts = [reply(x, good) for x in xs]
     gold = [x for x in xs if x.gold]
     begun = [reply(x, good).split("Evidence:")[1] for x in gold]
-    summ = summary(score(xs, texts, Gain(data.load("train"))), started(gold, begun))
+    summ = summary(score(xs, texts, Gain(codiesp.load("train"))), started(gold, begun))
     (folder / "final_test.json").write_text(json.dumps({"split": "test", **summ, "seconds": 60.0}))
     write_lines(
-        folder / "replies_test.jsonl.gz", ([x.note.id, x.code, x.gold, t] for x, t in zip(xs, texts, strict=True))
+        folder / "replies_test.jsonl.gz", ([x.note.id, x.label, x.gold, t] for x, t in zip(xs, texts, strict=True))
     )
-    write_lines(folder / "started_test.jsonl.gz", ([x.note.id, x.code, t] for x, t in zip(gold, begun, strict=True)))
+    write_lines(folder / "started_test.jsonl.gz", ([x.note.id, x.label, t] for x, t in zip(gold, begun, strict=True)))
     cfg = {"model": "Qwen3-4B", "seed": seed, "code": "x"} | ({"arm": arm} if arm else {})
     (folder / "config.json").write_text(json.dumps(cfg))
     evals = [{"step": s, "items": 2, "gold": 1, "quote_f1": f, "seconds": 1.0} for s, f in ((0, 0.1), (25, 0.3 + good))]
@@ -61,9 +61,9 @@ def results(corpus, tmp_path):
         for seed in (11, 12):
             make_run(root / "runs" / f"{arm}_s{seed}", arm, seed, good=arm in ("plant", "human"))
     make_run(root / "runs" / "untrained", "", 0, good=False)
-    x = next(x for x in items("train") if (x.note.id, x.code, x.gold) == ("S1", "R50.9", True))
+    x = next(x for x in items("train") if (x.note.id, x.label, x.gold) == ("S1", "R50.9", True))
     texts = ['Verdict: yes\nEvidence: "fiebre"', 'Verdict: yes\nEvidence: "tos"']
-    write_lines(root / "runs" / "untrained" / "samples.jsonl.gz", [[x.note.id, x.code, texts]])
+    write_lines(root / "runs" / "untrained" / "samples.jsonl.gz", [[x.note.id, x.label, texts]])
     (root / "bench_sampling.txt").write_text(BENCH)
     return root
 

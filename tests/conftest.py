@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 
@@ -66,11 +67,25 @@ def evidence_rows(note: str, text: str, codes: list[str]) -> list[str]:
     return rows
 
 
+def caches() -> list:
+    """Everything that keeps what it read from the data folder."""
+    from evidence import items, score
+    from evidence.tasks import codiesp, hatexplain, movies
+
+    return [
+        codiesp.load,
+        codiesp.descriptions,
+        codiesp._family,
+        hatexplain.load,
+        movies.load,
+        items.items,
+        score._common,
+    ]
+
+
 @pytest.fixture
 def corpus(tmp_path, monkeypatch):
     """A CodiEsp-shaped folder with a few made-up notes, as EVIDENCE_DATA."""
-    from evidence import data, items
-
     base = tmp_path / "codiesp" / "final_dataset_v4_to_publish"
     for split, notes in NOTES.items():
         (base / split / "text_files").mkdir(parents=True)
@@ -85,9 +100,110 @@ def corpus(tmp_path, monkeypatch):
     lines = [f"{c.lower()}\t{es}\t{en}" for c, (es, en) in CODES.items()]
     (tmp_path / "codiesp_codes" / "codiesp-D_codes.tsv").write_text("\n".join(lines) + "\n", encoding="utf-8")
     monkeypatch.setenv("EVIDENCE_DATA", str(tmp_path))
-    caches = (data.load, data.descriptions, items.items, items._family)
-    for f in caches:
+    for f in caches():
         f.cache_clear()
     yield tmp_path
-    for f in caches:
+    for f in caches():
+        f.cache_clear()
+
+
+# HateXplain's form: post id -> (split, tokens, the annotators' labels, the rationales). Made up.
+POSTS = {
+    "10_twitter": (
+        "train",
+        ["you", "are", "all", "rats", "and", "liars"],
+        "o o n",
+        [[0, 0, 0, 1, 0, 1], [0, 0, 1, 1, 0, 0]],
+    ),
+    "11_twitter": ("train", ["what", "a", "lovely", "day"], "n n n", []),
+    "12_gab": (
+        "train",
+        ["they", "are", "vermin", "go", "home"],
+        "h h h",
+        [[0, 0, 1, 1, 1], [0, 0, 1, 0, 0], [1, 0, 1, 1, 1]],
+    ),
+    "13_gab": ("train", ["mixed", "feelings"], "h o n", [[1, 0], [0, 1]]),  # no majority
+    "14_twitter": ("train", ["you", "lot", "again"], "o h o", [[1, 0, 0], [0, 0, 1]]),  # no token has a majority
+    "15_gab": ("train", ["stupid", "idiots", "here"], "o o n", [[1, 1, 0], [0, 1, 0, 1]]),  # an entry too many
+    "16_twitter": ("train", ["see", "you", "march 4", "losers"], "o o o", [[0, 0, 1, 1], [0, 0, 1, 1], [0, 0, 0, 1]]),
+    "20_gab": ("val", ["get", "out", "of", "here", "scum"], "h h o", [[0, 0, 0, 0, 1], [1, 1, 0, 0, 1]]),
+    "21_twitter": ("val", ["nice", "work"], "n n o", []),
+    "30_gab": ("test", ["shut", "up", "fool"], "o o o", [[1, 1, 1], [0, 0, 1], [0, 0, 1]]),
+    "31_twitter": ("test", ["thank", "you", "all"], "n n n", []),
+    "99_gab": (None, ["not", "in", "a", "split"], "n n n", []),
+}
+LABELS = {"h": "hatespeech", "o": "offensive", "n": "normal"}
+
+
+@pytest.fixture
+def hatexplain_data(tmp_path, monkeypatch):
+    """HateXplain's two files with a few made-up posts, in EVIDENCE_DATA."""
+    base = tmp_path / "hatexplain"
+    base.mkdir()
+    dataset = {
+        post: {
+            "post_id": post,
+            "annotators": [
+                {"label": LABELS[x], "annotator_id": i, "target": ["None"]} for i, x in enumerate(a.split())
+            ],
+            "rationales": rationales,
+            "post_tokens": tokens,
+        }
+        for post, (_, tokens, a, rationales) in POSTS.items()
+    }
+    division = {s: [p for p, (split, *_) in POSTS.items() if split == s] for s in ("test", "train", "val")}
+    (base / "dataset.json").write_text(json.dumps(dataset), encoding="utf-8")
+    (base / "post_id_divisions.json").write_text(json.dumps(division), encoding="utf-8")
+    monkeypatch.setenv("EVIDENCE_DATA", str(tmp_path))
+    for f in caches():
+        f.cache_clear()
+    yield tmp_path
+    for f in caches():
+        f.cache_clear()
+
+
+# ERASER's form: review -> (split, label, the file's text, the evidence groups as token spans). Made up.
+REVIEWS = {
+    "negR_000.txt": (
+        "train",
+        "NEG",
+        "this film is a mess .\n\nthe plot  makes no sense , and the acting is wooden .\n",
+        [[(3, 5)], [(4, 8)], [(15, 17)]],  # the second crosses a line and overlaps the first
+    ),
+    "posR_000.txt": (
+        "train",
+        "POS",
+        "a joy from start to finish .\ni loved every minute of it .\n",
+        [[(0, 2), (8, 9)]],
+    ),
+    "negR_001.txt": ("val", "NEG", "boring and slow .\n", [[(0, 1)], [(2, 3)]]),
+    "posR_001.txt": ("test", "POS", "a delight .\n", []),  # no evidence
+    "negR_999.txt": (None, "NEG", "not in a split .\n", []),
+}
+
+
+@pytest.fixture
+def movies_data(tmp_path, monkeypatch):
+    """ERASER's movie reviews, unpacked, with a few made-up reviews, in EVIDENCE_DATA."""
+    base = tmp_path / "movies" / "extracted" / "movies"
+    (base / "docs").mkdir(parents=True)
+    rows: dict[str, list[str]] = {"train": [], "val": [], "test": []}
+    for review, (split, label, text, groups) in REVIEWS.items():
+        (base / "docs" / review).write_text(text, encoding="utf-8")
+        if split is None:
+            continue
+        tokens = text.split()
+        evidences = [
+            [{"docid": review, "start_token": a, "end_token": b, "text": " ".join(tokens[a:b])} for a, b in group]
+            for group in groups
+        ]
+        row = {"annotation_id": review, "classification": label, "evidences": evidences, "query_type": None}
+        rows[split].append(json.dumps(row | {"query": "What is the sentiment of this review?"}))
+    for split, lines in rows.items():
+        (base / f"{split}.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    monkeypatch.setenv("EVIDENCE_DATA", str(tmp_path))
+    for f in caches():
+        f.cache_clear()
+    yield tmp_path
+    for f in caches():
         f.cache_clear()

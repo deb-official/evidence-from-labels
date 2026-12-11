@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from evidence.data import Note
-from evidence.plant import Gain, norm, peak_f1, words
+from evidence.plant import Gain, entropy, norm, peak_f1, words
 
 
 def note(i: int, text: str, *codes: str) -> Note:
@@ -64,12 +64,68 @@ def test_weights_and_peak():
 
 def test_permuted_labels_keep_the_label_sets():
     g = Gain(NOTES, permute=3)
-    assert sorted(map(sorted, g.labels)) == sorted(sorted(n.codes) for n in NOTES)
-    labels = [n.codes for n in NOTES]
+    assert sorted(map(sorted, g.labels)) == sorted(sorted(n.labels) for n in NOTES)
+    labels = [n.labels for n in NOTES]
     random.Random(3).shuffle(labels)
     assert g.labels == labels
 
 
-def test_x_is_presence():
+def test_presence_not_frequency():
     g = Gain([note(0, "tos tos fiebre", "A"), note(1, "tos fiebre", "B")])
-    assert np.array_equal(g.x, np.ones((2, 2)))
+    assert [r.tolist() for r in g.rows] == [[0, 1], [0, 1]] and g.n_with.tolist() == [2.0, 2.0]
+
+
+POSTS = [  # a task with one label, as HateXplain: a post is toxic or has no label at all
+    note(0, "you rats", "toxic"),
+    note(1, "rats and liars", "toxic"),
+    note(2, "lovely rats"),
+    note(3, "lovely day"),
+    note(4, "a lovely day"),
+]
+
+
+def test_gain_on_a_task_with_one_label():
+    g = Gain(POSTS)
+    assert set(g.vocab) == {"rats", "lovely", "day"}
+    gain = g.gain("toxic")
+    assert gain[g.vocab["rats"]] == pytest.approx(h(2 / 5) - 3 / 5 * h(2 / 3))  # in 2 of the 3 posts with rats
+    assert gain[g.vocab["lovely"]] == pytest.approx(-h(2 / 5))  # never in a toxic post
+    assert g.weights(POSTS[0], "toxic") == {"rats": 1.0}
+    alone = g.gain("toxic", leave_out="N0")[g.vocab["rats"]]
+    assert alone == pytest.approx(h(1 / 4) - 2 / 4 * h(1 / 2))
+    assert g.gain("normal") is None  # no post has it: a post without a label is not labelled normal
+
+
+def dense(g: Gain, notes: list[Note], label: str, leave_out: int | None) -> np.ndarray | None:
+    """The gain as the first version of Gain computed it, from a matrix of notes by words."""
+    x = np.zeros((len(notes), len(g.vocab)))
+    for i, n in enumerate(notes):
+        x[i, [g.vocab[w] for w in set(words(n.text)) if w in g.vocab]] = 1
+    y = np.array([label in s for s in g.labels], dtype=float)
+    both, has_w, has_c, n = x.T @ y, x.sum(0), y.sum(), len(y)
+    if leave_out is not None:
+        i = leave_out
+        both, has_w, has_c, n = both - x[i] * y[i], has_w - x[i], has_c - y[i], n - 1
+    if has_c == 0:
+        return None
+    p1, p0 = both / np.maximum(has_w, 1), (has_c - both) / np.maximum(n - has_w, 1)
+    out = entropy(np.array(has_c / n)) - (has_w * entropy(p1) + (n - has_w) * entropy(p0)) / n
+    return np.where(p1 > p0, out, -out)
+
+
+@pytest.mark.parametrize("permute", [None, 4])
+def test_the_counts_are_those_of_a_matrix(permute):
+    """Gain keeps each note's words as a list, not a matrix of notes by words; the gain is the same to the last bit."""
+    rng = random.Random(0)
+    vocabulary = [f"w{i}" for i in range(40)]
+    labels = ["A", "B", "C"]
+    notes = [
+        note(i, " ".join(rng.choices(vocabulary, k=rng.randint(1, 15))), *rng.sample(labels, rng.randint(0, 2)))
+        for i in range(60)
+    ]
+    g = Gain(notes, permute=permute)
+    for label in [*labels, "D"]:
+        for leave_out in (None, 0, 7):
+            got = g.gain(label, None if leave_out is None else f"N{leave_out}")
+            want = dense(g, notes, label, leave_out)
+            assert (got is None and want is None) or np.array_equal(got, want)

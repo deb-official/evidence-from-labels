@@ -1,3 +1,5 @@
+from functools import cache
+
 import pytest
 
 from evidence import score
@@ -60,3 +62,15 @@ def test_no_weights_no_bonus():
     assert score.reward("plant", FEVER, 'Verdict: yes\nEvidence: "fiebre"', None) == 1.0
     with pytest.raises(ValueError, match="unknown arm"):
         score.reward("other", FEVER, 'Verdict: yes\nEvidence: "fiebre"', None)
+
+
+def test_the_description_arm_reads_the_task_s_label_text(corpus, monkeypatch):
+    monkeypatch.setattr(score, "_common", cache(lambda task: frozenset({"the"})))  # a cache, as the fixture clears it
+    review = Note("posR_000.txt", "a positive film , the best", frozenset({"POS"}), {})
+    x = Item(review, "POS", True, task="movies")  # positive: the reviewer likes the film
+    assert score.description_f1(["positive film"], x) == 1.0
+    assert score.description_f1(["positive"], x) == pytest.approx(2 / 3)
+    assert score.description_f1(["the best"], x) == 0.0
+    assert score.reward("description", x, 'Verdict: yes\nEvidence: "positive film"') == 2.0
+    case = Note("S9", "Fiebre y asma; fever.", frozenset({"R50.9"}), {})  # CodiEsp: Spanish and English
+    assert score.description_f1(["Fiebre", "fever"], Item(case, "R50.9", True)) == 1.0

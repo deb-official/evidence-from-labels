@@ -5,9 +5,9 @@
 Writes to the output folder:
     config.json               every setting, the versions and the device
     final_test.json           the summary of its evaluation on every test item, as a trained run's (train.evaluation)
-    replies_test.jsonl.gz     its greedy replies: note id, code, gold, text
-    started_test.jsonl.gz     its greedy quotes after the reply was begun as a yes: note id, code, text
-    samples.jsonl.gz          K sampled replies to each of N training items that have their code: note id, code, texts
+    replies_test.jsonl.gz     its greedy replies: note id, label, gold, text
+    started_test.jsonl.gz     its greedy quotes after the reply was begun as a yes: note id, label, text
+    samples.jsonl.gz          K sampled replies to each of N training items that have their label: note id, label, texts
     done                      written last
 
 The samples are drawn as in training (same prompt, temperature 1). They answer one question before any training:
@@ -29,7 +29,7 @@ from statistics import mean
 
 import numpy as np
 
-from evidence import __version__, code_id, data
+from evidence import __version__, code_id, tasks
 from evidence.evaluate import read_lines, write_lines
 from evidence.items import Item, items
 from evidence.plant import Gain, peak_f1
@@ -39,9 +39,9 @@ from evidence.score import char_f1, gate
 PERMUTATIONS = (11, 12, 13, 14, 15)  # those of the permuted runs (protocol/runs.tsv)
 
 
-def chosen(n: int) -> list[Item]:
-    """n training items that have their code, the same every time."""
-    return random.Random("untrained").sample([x for x in items("train") if x.gold], n)
+def chosen(n: int, task: str = tasks.DEFAULT) -> list[Item]:
+    """n training items that have their label, the same every time."""
+    return random.Random("untrained").sample([x for x in items("train", task=task) if x.gold], n)
 
 
 def ranks(v: Sequence[float]) -> np.ndarray:
@@ -72,18 +72,18 @@ class Agreement:
     best: float  # how often the plant arm's favourite reply scores at least the median human score
 
 
-def agreement(folder: Path) -> Agreement:
+def agreement(folder: Path, task: str = tasks.DEFAULT) -> Agreement:
     """Read samples.jsonl.gz; within each item, compare peak_f1 under each arm's weights with char_f1."""
-    notes = data.load("train")
+    notes = tasks.get(task).load("train")
     real = Gain(notes)
     shuffled = [Gain(notes, permute=s) for s in PERMUTATIONS]
-    known = {(x.note.id, x.code): x for x in items("train") if x.gold}
+    known = {(x.note.id, x.label): x for x in items("train", task=task) if x.gold}
     plant, permuted, best = [], [], []
-    for note_id, code, texts in read_lines(folder / "samples.jsonl.gz"):
-        x = known[note_id, code]
+    for note_id, label, texts in read_lines(folder / "samples.jsonl.gz"):
+        x = known[note_id, label]
         passing = [r for r in map(parse, texts) if gate(r, x)]
         human = [char_f1(r.quotes, x) for r in passing]
-        w = real.weights(x.note, x.code, leave_out=True)
+        w = real.weights(x.note, x.label, leave_out=True)
         if len(passing) < 2 or len(set(human)) < 2 or w is None:
             continue
         q = [peak_f1(r.quotes, w) for r in passing]
@@ -93,7 +93,7 @@ def agreement(folder: Path) -> Agreement:
         best.append(human[top] >= float(np.median(human)))
         rhos = []
         for g in shuffled:
-            wp = g.weights(x.note, x.code, leave_out=True)
+            wp = g.weights(x.note, x.label, leave_out=True)
             r = spearman([peak_f1(p.quotes, wp) for p in passing], human) if wp else None
             rhos.append(0.0 if r is None else r)
         permuted.append(mean(rhos))
@@ -112,6 +112,7 @@ def main(argv: list[str] | None = None) -> None:
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--model", required=True, help="a name from models.py, or a folder")
+    ap.add_argument("--task", default=tasks.DEFAULT, choices=tasks.TASKS, help="the dataset that the items come from")
     ap.add_argument("--seed", type=int, default=0, help="the sampling")
     ap.add_argument("--n", type=int, default=300, help="training items to sample replies to")
     ap.add_argument("--k", type=int, default=8, help="replies per item")
@@ -140,24 +141,24 @@ def main(argv: list[str] | None = None) -> None:
 
     start = time.time()
     generator = torch.Generator(device=policy.device).manual_seed(a.seed)
-    xs, rows = chosen(a.n), []
+    xs, rows = chosen(a.n, a.task), []
     for i in range(0, len(xs), a.prompts):
         batch = xs[i : i + a.prompts]
         replies = policy.sample([policy.render(messages(x)) for x in batch], a.max_new, n=a.k, generator=generator)
-        rows += [[x.note.id, x.code, ts] for x, ts in zip(batch, replies.texts, strict=True)]
+        rows += [[x.note.id, x.label, ts] for x, ts in zip(batch, replies.texts, strict=True)]
     write_lines(a.out / "samples.jsonl.gz", rows)
     print(f"sampled {a.k} replies to {len(xs)} training items in {time.time() - start:.0f} s", flush=True)
 
     start = time.time()
-    xs = list(items(a.split))
-    summ, texts, begun = evaluation(policy, xs, Gain(data.load("train")), a.max_new, a.eval_batch)
+    xs = list(items(a.split, task=a.task))
+    summ, texts, begun = evaluation(policy, xs, Gain(tasks.get(a.task).load("train")), a.max_new, a.eval_batch)
     rec = {"split": a.split, **summ, "seconds": round(time.time() - start, 1)}
     (a.out / f"final_{a.split}.json").write_text(json.dumps(rec, indent=1) + "\n")
-    rows = ([x.note.id, x.code, x.gold, t] for x, t in zip(xs, texts, strict=True))
+    rows = ([x.note.id, x.label, x.gold, t] for x, t in zip(xs, texts, strict=True))
     write_lines(a.out / f"replies_{a.split}.jsonl.gz", rows)
     gold = [x for x in xs if x.gold]
     write_lines(
-        a.out / f"started_{a.split}.jsonl.gz", ([x.note.id, x.code, t] for x, t in zip(gold, begun, strict=True))
+        a.out / f"started_{a.split}.jsonl.gz", ([x.note.id, x.label, t] for x, t in zip(gold, begun, strict=True))
     )
     print(f"{a.split}: " + " ".join(f"{k.replace('_f1', ' F1')} {show(rec[k])}" for k in SHOWN), flush=True)
     (a.out / "done").write_text("")

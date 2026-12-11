@@ -1,69 +1,42 @@
-"""Items: a note and one proposed code. Half of them carry a code of the note, half a code that it lacks.
+"""Items: a note and one proposed label, whose answer is yes when the note has the label and no when it lacks it.
 
-A wrong code is a sibling of a right one: another code of the same 3-character category (A23.0 for A23.9) when the list
-of valid codes has one that the note lacks, else a code of the same block (A2x). The model has to read the note to tell
-them apart, and can't answer from the code alone.
+Which labels are proposed with each note is the task's (tasks/): which of the note's labels can be shown, and how the
+labels that it lacks are drawn. For CodiEsp, each code of the note is followed by a sibling code that the note lacks.
 
-A gold code that the list of valid codes lacks has no text to show the model. These are categories above the codes in
-the list, about 4% of the pairs. They are left out, as positives and as negatives, but they still count as labels when
-the information gain is computed.
+    python -m evidence.items --task movies        how many notes and items each split has, and how long they are
 """
 
 from __future__ import annotations
 
-import collections
-import random
+import argparse
 import re
 from dataclasses import dataclass
 from functools import cache
+from statistics import mean, median
 
-from evidence.data import Note, Span, descriptions, load
+from evidence import plant, tasks
+from evidence.data import SPLITS, Note, Span
 
 
 @dataclass(frozen=True)
 class Item:
     note: Note
-    code: str
-    gold: bool  # the code is one of the note's
+    label: str
+    gold: bool  # the label is one of the note's
+    task: str = tasks.DEFAULT  # where the note comes from, which says how the prompt shows the label (tasks/)
 
     @property
     def mentions(self) -> tuple[tuple[Span, ...], ...]:
-        return self.note.evidence.get(self.code, ())
+        return self.note.evidence.get(self.label, ())
 
 
 @cache
-def _family() -> tuple[dict[str, list[str]], dict[str, list[str]]]:
-    """Valid codes by 3-character category and by block (letter and first digit)."""
-    category, block = collections.defaultdict(list), collections.defaultdict(list)
-    for code in sorted(descriptions()):
-        category[code[:3]].append(code)
-        block[code[:2]].append(code)
-    return category, block
-
-
-def wrong_code(note: Note, code: str, rng: random.Random) -> str | None:
-    category, block = _family()
-    for pool in (category[code[:3]], block[code[:2]]):
-        free = [c for c in pool if c not in note.codes]
-        if free:
-            return rng.choice(free)
-    return None
-
-
-@cache
-def items(split: str, seed: int = 0) -> tuple[Item, ...]:
-    """For every gold code with a text: the code, and a wrong sibling drawn for it."""
-    out = []
-    known = descriptions()
-    for note in load(split):
-        for code in sorted(note.codes):
-            if code not in known:
-                continue
-            out.append(Item(note, code, True))
-            wrong = wrong_code(note, code, random.Random(f"{seed}/{note.id}/{code}"))
-            if wrong is not None:
-                out.append(Item(note, wrong, False))
-    return tuple(out)
+def items(split: str, seed: int = 0, task: str = tasks.DEFAULT) -> tuple[Item, ...]:
+    """Note by note, the labels that the task proposes with it. seed: for the labels that the task draws."""
+    source = tasks.get(task)
+    return tuple(
+        Item(note, label, gold, task) for note in source.load(split) for label, gold in source.proposed(note, seed)
+    )
 
 
 def occurrences(text: str, quote: str) -> list[Span]:
@@ -72,3 +45,39 @@ def occurrences(text: str, quote: str) -> list[Span]:
     if not words:
         return []
     return [m.span() for m in re.finditer(r"\s+".join(map(re.escape, words)), text)]
+
+
+def statistics(split: str, task: str = tasks.DEFAULT) -> dict[str, float | int | None]:
+    """How many notes a split has and how many items whose answer is yes and no; the mean number of words in a note;
+    and the median number of words in the evidence of an item whose answer is yes, which is that of its shortest
+    mention, over the items that have evidence. Words as the information gain counts them (plant.words)."""
+    notes = tasks.get(task).load(split)
+    xs = items(split, task=task)
+    gold = [x for x in xs if x.gold]
+    size = [min(sum(len(plant.words(x.note.text[a:b])) for a, b in m) for m in x.mentions) for x in gold if x.mentions]
+    return {
+        "notes": len(notes),
+        "yes": len(gold),
+        "no": len(xs) - len(gold),
+        "words": mean(len(plant.words(n.text)) for n in notes),
+        "evidence": median(size) if size else None,
+        "without": len(gold) - len(size),
+    }
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--task", default=tasks.DEFAULT, choices=[*tasks.TASKS, "all"])
+    a = ap.parse_args(argv)
+    head = ["notes", "yes items", "no items", "words per note", "evidence words", "yes items without evidence"]
+    print(f"{'task':12s}{'split':7s}" + "".join(f"{h:>{len(h) + 3}s}" for h in head))
+    for task in tasks.TASKS if a.task == "all" else [a.task]:
+        for split in SPLITS:
+            s = statistics(split, task)
+            evidence = "–" if s["evidence"] is None else f"{s['evidence']:g}"
+            shown = [s["notes"], s["yes"], s["no"], f"{s['words']:.1f}", evidence, s["without"]]
+            print(f"{task:12s}{split:7s}" + "".join(f"{x!s:>{len(h) + 3}s}" for x, h in zip(shown, head, strict=True)))
+
+
+if __name__ == "__main__":
+    main()

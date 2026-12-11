@@ -23,12 +23,22 @@ def test_window_takes_the_best_word_and_needs_one():
 
 
 def test_rules(corpus):
-    from evidence.data import load
     from evidence.items import items
+    from evidence.tasks.codiesp import load
 
     rules = baselines.Rules(load("train"))
-    fever = next(x for x in items("dev") if x.code == "R50.9")
+    fever = next(x for x in items("dev") if x.label == "R50.9")
     assert rules.description(fever, 1) == ("Fiebre",)  # the description's word that the note has
     assert rules.random(fever, 1) == rules.random(fever, 1)  # seeded by the item
     (quote,) = rules.information_gain(fever, 1)
     assert re.fullmatch(r"\w+", quote)
+
+
+def test_rules_on_another_task(movies_data):
+    from evidence.items import items
+    from evidence.tasks import movies
+
+    rules = baselines.Rules(movies.load("train"))
+    mess = items("train", task="movies")[0]  # negR_000.txt, NEG: negative: the reviewer dislikes the film
+    assert rules.description(mess, 1) == ("film",)  # the label's words in the review, equally rare: the first
+    assert set(baselines.table("dev", "movies")) == {"information_gain", "description", "random"}

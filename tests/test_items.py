@@ -5,7 +5,7 @@ def test_items(corpus):
     xs = it.items("train")
     gold = [x for x in xs if x.gold]
     wrong = [x for x in xs if not x.gold]
-    assert {(x.note.id, x.code) for x in gold} == {
+    assert {(x.note.id, x.label) for x in gold} == {
         ("S1", "J18.9"),
         ("S1", "R50.9"),
         ("S2", "R50.9"),
@@ -13,9 +13,9 @@ def test_items(corpus):
         ("S4", "S52.509A"),
     }
     for x in wrong:
-        assert x.code not in x.note.codes
+        assert x.label not in x.note.labels
     # a sibling in the same category when there is one; S52.509A has none and no other code of its block exists
-    assert {(x.note.id, x.code) for x in wrong} == {
+    assert {(x.note.id, x.label) for x in wrong} == {
         ("S1", "J18.1"),
         ("S1", "R50.2"),
         ("S2", "R50.2"),

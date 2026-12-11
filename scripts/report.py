@@ -26,12 +26,13 @@ from statistics import mean
 import figures
 import jobs
 
-from evidence import baselines, data, rules, untrained
+from evidence import baselines, rules, untrained
 from evidence.evaluate import read_lines, score, started, summary
 from evidence.items import Item, items, occurrences
 from evidence.plant import Gain, words
 from evidence.prompt import parse
 from evidence.score import char_f1, gate
+from evidence.tasks import codiesp
 
 ROOT = Path(__file__).resolve().parents[1]
 ARMS = {  # the order of the tables, and what each arm rewards the quotes for
@@ -95,9 +96,9 @@ def rescored(folder: Path, xs: tuple[Item, ...], gain: Gain) -> dict:
     """The summary of a folder's test replies, computed again from their text; it must equal the recorded one."""
     rows, begun = read_lines(folder / "replies_test.jsonl.gz"), read_lines(folder / "started_test.jsonl.gz")
     gold = [x for x in xs if x.gold]
-    if [tuple(r[:3]) for r in rows] != [(x.note.id, x.code, x.gold) for x in xs]:
+    if [tuple(r[:3]) for r in rows] != [(x.note.id, x.label, x.gold) for x in xs]:
         raise SystemExit(f"{folder}: the replies are not those of the test items, in order")
-    if [tuple(r[:2]) for r in begun] != [(x.note.id, x.code) for x in gold]:
+    if [tuple(r[:2]) for r in begun] != [(x.note.id, x.label) for x in gold]:
         raise SystemExit(f"{folder}: the begun replies are not those of the test items whose code is right, in order")
     again = summary(score(xs, [r[3] for r in rows], gain), started(gold, [r[2] for r in begun]))
     recorded = json.loads((folder / "final_test.json").read_text())
@@ -113,7 +114,7 @@ class Data:
 
     def __post_init__(self) -> None:
         self.xs = items("test")
-        self.gain = Gain(data.load("train"))
+        self.gain = Gain(codiesp.load("train"))
         self.runs: list[Run] = []
         for r in rules.runs(self.results / "runs"):
             folder = self.results / "runs" / r.name
@@ -219,7 +220,7 @@ def example(d: Data) -> str:
     if not plant:
         return "(no labels-only run yet)"
     texts = [[row[3] for row in read_lines(d.results / "runs" / r.name / "replies_test.jsonl.gz")] for r in plant]
-    described = data.descriptions()
+    described = codiesp.descriptions()
     fallback = None
     for i, x in enumerate(d.xs):
         if not x.gold:
@@ -228,7 +229,7 @@ def example(d: Data) -> str:
         if not all(gate(p, x) and char_f1(p.quotes, x) == 1 for p in parsed):
             continue
         fallback = fallback if fallback is not None else i
-        spanish, _ = described[x.code]
+        spanish, _ = described[x.label]
         if not set(words(" ".join(parsed[0].quotes))) & set(words(spanish)):
             return show(d.xs[i], texts[0][i])
     return show(d.xs[fallback], texts[0][fallback]) if fallback is not None else "(no case meets the rule)"
@@ -256,10 +257,8 @@ def excerpt(text: str, quote: str, most: int = 100) -> str:
 
 
 def show(x: Item, reply: str) -> str:
-    spanish, english = data.descriptions()[x.code]
     case = f"From the case: {excerpt(x.note.text, parse(reply).quotes[0])}"
-    code = f"Proposed code: {x.code}: {spanish}" + (f" ({english})" if english else "")
-    return f"```\n{case}\n{code}\n\n{reply.strip()}\n```"
+    return f"```\n{case}\nProposed code: {codiesp.shown(x.label)}\n\n{reply.strip()}\n```"
 
 
 # -- the files -------------------------------------------------------------------------------------------------------

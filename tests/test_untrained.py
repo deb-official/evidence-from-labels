@@ -29,16 +29,16 @@ class FakeGain:
 
 def test_agreement(corpus, tmp_path, monkeypatch):
     monkeypatch.setattr(untrained, "Gain", FakeGain)
-    x = next(x for x in items("train") if (x.note.id, x.code, x.gold) == ("S1", "R50.9", True))
+    x = next(x for x in items("train") if (x.note.id, x.label, x.gold) == ("S1", "R50.9", True))
     replies = ['Verdict: yes\nEvidence: "fiebre"', 'Verdict: yes\nEvidence: "tos"', "Verdict: no"]
-    write_lines(tmp_path / "samples.jsonl.gz", [[x.note.id, x.code, replies]])
+    write_lines(tmp_path / "samples.jsonl.gz", [[x.note.id, x.label, replies]])
     a = untrained.agreement(tmp_path)
     assert (a.items, a.plant, a.permuted, a.best) == (1, pytest.approx(1), pytest.approx(-1), 1.0)
 
 
 def test_agreement_needs_replies_that_differ(corpus, tmp_path):
     x = next(x for x in items("train") if x.gold)
-    write_lines(tmp_path / "samples.jsonl.gz", [[x.note.id, x.code, ["Verdict: no", "Verdict: no"]]])
+    write_lines(tmp_path / "samples.jsonl.gz", [[x.note.id, x.label, ["Verdict: no", "Verdict: no"]]])
     with pytest.raises(ValueError, match="two passing replies"):
         untrained.agreement(tmp_path)
 

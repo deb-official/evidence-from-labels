@@ -4,7 +4,7 @@ over the whole vocabulary): transformers' generate() with its defaults, against 
 the same greedy replies to the first 64 development items, with transformers' default attention kernel and with the one
 evidence.lm uses (cuDNN's switched off).
 
-    python scripts/bench_sampling.py --model Qwen3-4B          (one GPU, a few minutes)
+    python scripts/bench_sampling.py --model Qwen3-4B          (one GPU, a few minutes; --task for another dataset)
 
 The model is loaded twice: as transformers loads it by default, and as evidence.lm does. Each sampler does one batch to
 warm up, then the same three batches. In bfloat16 the attention kernels round differently, and a greedy reply that
@@ -20,6 +20,7 @@ import torch
 import transformers
 from transformers import AutoModelForCausalLM
 
+from evidence import tasks
 from evidence.items import items
 from evidence.lm import Policy
 from evidence.models import resolve
@@ -62,10 +63,11 @@ def transformers_side(
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--model", default="Qwen3-4B")
+    ap.add_argument("--task", default=tasks.DEFAULT, choices=tasks.TASKS, help="the dataset that the items come from")
     a = ap.parse_args()
     path = resolve(a.model)
     policy = Policy.load(path)
-    train, dev = items("train"), items("dev")
+    train, dev = items("train", task=a.task), items("dev", task=a.task)
     batches = [[policy.render(messages(x)) for x in train[i * 32 : (i + 1) * 32]] for i in range(4)]
     greedy_prompts = [policy.render(messages(x)) for x in dev[:64]]
     print(

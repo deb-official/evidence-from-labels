@@ -6,12 +6,12 @@ import collections
 from collections.abc import Sequence
 from functools import cache
 
-from evidence import data
+from evidence import tasks
 from evidence.items import Item, occurrences
 from evidence.plant import peak_f1, words
 from evidence.prompt import Reply, parse
 
-ARMS = ("codes", "plant", "permuted", "human", "brevity", "description")
+ARMS = ("codes", "plant", "permuted", "human", "brevity", "description")  # codes: the verdict only, in every task
 COMMON = 0.1  # words in at least this share of the training notes are not description words
 
 
@@ -22,18 +22,19 @@ def brevity(quotes: Sequence[str]) -> float:
 
 
 @cache
-def _common() -> frozenset[str]:
-    notes = data.load("train")
+def _common(task: str) -> frozenset[str]:
+    notes = tasks.get(task).load("train")
     df = collections.Counter(w for n in notes for w in set(words(n.text)))
     return frozenset(w for w, k in df.items() if k >= COMMON * len(notes))
 
 
 def description_f1(quotes: Sequence[str], item: Item) -> float | None:
-    """F1 of the quoted words against the words of the code's description (Spanish and English) that the note contains,
-    common words left out. Reads the code's text, not the labels of other notes. None if the note has no such word."""
-    spanish, english = data.descriptions()[item.code]
-    target = (set(words(spanish)) | set(words(english))) & set(words(item.note.text))
-    target -= _common()
+    """F1 of the quoted words against the words of the label's text that the note contains, common words left out (for
+    CodiEsp, the code's Spanish and English description). Reads the label's text, not the labels of other notes. None
+    if the note has no such word."""
+    described = tasks.get(item.task).described(item.label)
+    target = {w for text in described for w in words(text)} & set(words(item.note.text))
+    target -= _common(item.task)
     if not target:
         return None
     quoted = [w for q in quotes for w in words(q)]
@@ -49,7 +50,7 @@ def verbatim(quotes: Sequence[str], text: str) -> bool:
 
 
 def char_f1(quotes: Sequence[str], item: Item) -> float:
-    """Character F1 of the quotes against the human evidence for the item's code, for the mention that they match best.
+    """Character F1 of the quotes against the human evidence for the item's label, for the mention that they match best.
     Each quote in turn is taken at its occurrence that adds most of that mention's characters (the first, on a tie).
     0 if a quote is not in the note."""
     found = [occurrences(item.note.text, q) for q in quotes]
