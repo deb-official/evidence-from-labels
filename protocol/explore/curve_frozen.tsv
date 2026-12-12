@@ -1,0 +1,4 @@
+# Exploration for the ICML version (not confirmatory): no training. The curve of the frozen copy's score (a reward from
+# a model) on 50 items of CodiEsp's development probe, a fixed sample (seed "frozen-curve") of the scored items of
+# curve.tsv, put in the output folder as frozen50.jsonl.gz. The job's GPU time is the cost of a model reward's curve.
+curve_frozen50	curve --task codiesp --split dev --from {runs}/frozen50.jsonl.gz --extra frozen=evidence.frozen:for_curves
