@@ -1,0 +1,16 @@
+# Exploration for the ICML version (not confirmatory): no training. The curves of the settings that no exploratory run
+# has trained on, computed before any training there: ToxicSpans and hotel aspects with Qwen3-4B, and CodiEsp with
+# Llama-3.1-8B-Instruct. For the items of each task's development probe whose label is right, the untrained model's
+# log-probability of every candidate quote, a run of 1 to L words of the note, and 16 replies sampled to each. L covers
+# the human evidence: ToxicSpans' shortest mentions are at most 10 words in 95% of training items; hotel has no training
+# spans, and 95% of its development items' shortest mentions are at most 34 words.
+curve_toxicspans_qwen4b	curve --model Qwen3-4B --task toxicspans --split dev --items probe --L 24 --samples 16
+curve_hotel_qwen4b	curve --model Qwen3-4B --task hotel --split dev --items probe --L 40 --samples 16
+curve_codiesp_llama8b_0of8	curve --model Llama-3.1-8B-Instruct --task codiesp --split dev --items probe --L 24 --samples 16 --shard 0 --shards 8
+curve_codiesp_llama8b_1of8	curve --model Llama-3.1-8B-Instruct --task codiesp --split dev --items probe --L 24 --samples 16 --shard 1 --shards 8
+curve_codiesp_llama8b_2of8	curve --model Llama-3.1-8B-Instruct --task codiesp --split dev --items probe --L 24 --samples 16 --shard 2 --shards 8
+curve_codiesp_llama8b_3of8	curve --model Llama-3.1-8B-Instruct --task codiesp --split dev --items probe --L 24 --samples 16 --shard 3 --shards 8
+curve_codiesp_llama8b_4of8	curve --model Llama-3.1-8B-Instruct --task codiesp --split dev --items probe --L 24 --samples 16 --shard 4 --shards 8
+curve_codiesp_llama8b_5of8	curve --model Llama-3.1-8B-Instruct --task codiesp --split dev --items probe --L 24 --samples 16 --shard 5 --shards 8
+curve_codiesp_llama8b_6of8	curve --model Llama-3.1-8B-Instruct --task codiesp --split dev --items probe --L 24 --samples 16 --shard 6 --shards 8
+curve_codiesp_llama8b_7of8	curve --model Llama-3.1-8B-Instruct --task codiesp --split dev --items probe --L 24 --samples 16 --shard 7 --shards 8
