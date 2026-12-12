@@ -24,7 +24,8 @@ a resumed run uses the same numbers.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import os
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 
 import torch
@@ -112,3 +113,21 @@ class Frozen:
 
     def load(self, state: dict) -> None:
         self.whole = {(note, label): p for note, label, p in state["whole"]}
+
+
+def for_curves(policy: Policy | None = None) -> Callable[[Item, list[str]], list[float]]:
+    """The frozen arm's score of quotes as a reward from a model for the curve module: `python -m evidence.curve
+    --from ... --extra frozen=evidence.frozen:for_curves`. Each candidate quote is scored alone, as a reply that quotes
+    only it, by the model that training starts from. Without a policy, that model is EVIDENCE_FROZEN_MODEL (a name from
+    models.py or a folder; Qwen3-4B by default), read with EVIDENCE_FROZEN_BUDGET tokens per batch (32000 by
+    default)."""
+    if policy is None:
+        from evidence.models import resolve
+
+        policy = Policy.load(resolve(os.environ.get("EVIDENCE_FROZEN_MODEL", "Qwen3-4B")))
+    frozen = Frozen(policy, int(os.environ.get("EVIDENCE_FROZEN_BUDGET", "32000")))
+
+    def score(item: Item, quotes: list[str]) -> list[float]:
+        return [q for q, _, _ in frozen.scores([(item, (quote,)) for quote in quotes])]
+
+    return score

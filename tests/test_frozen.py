@@ -66,3 +66,12 @@ def test_kept_numbers_go_into_a_snapshot_and_back(corpus, policy, tmp_path):
     g = frozen.Frozen(policy)
     g.load(torch.load(tmp_path / "state.pt", weights_only=True))
     assert g.whole == f.whole and len(g.whole) == 1
+
+
+def test_for_curves_scores_each_quote_alone(corpus, policy):
+    """The curve module's reward from the frozen copy is the training arm's score of a reply that quotes only it."""
+    x = next(x for x in items("dev") if x.gold)
+    quotes = ["fiebre", "tos", "fiebre"]
+    got = frozen.for_curves(policy)(x, quotes)
+    want = [q for q, _, _ in frozen.Frozen(policy).scores([(x, (quote,)) for quote in quotes])]
+    assert got == pytest.approx(want, abs=1e-6) and got[0] == got[2] and len(got) == 3
