@@ -2,6 +2,7 @@
 pass/fail-only one, under the held-out settings' names. Every mean is far enough from the others that no call and no
 outcome depends on the noise, so each number below is counted by hand from the means."""
 
+import hashlib
 import json
 import os
 import random
@@ -81,47 +82,84 @@ def hotel(rng):
     return predict.with_pass_fail(predict.add(pred, "bar", items, {"bar": column(BAR, rng)}))
 
 
-def build(seeds=5, correlation_hx=CORRELATION):
+def build(seeds=5, correlation_hx=CORRELATION, short=None):
+    """The settings' files, the tally and the count. short: a (setting, reward) whose runs gave seeds 1 and 2 only."""
     rng = random.Random(1)
     preds = [order_setting(s, rng, correlation_hx if s == HX else CORRELATION) for s in (TQ, TL, HX)] + [hotel(rng)]
     truth = {**TRUTH, HO: {r: v[1] for r, v in HOTEL.items()}}
     outcomes = {(s, r): {k + 1: m + OFFSETS[k] for k in range(seeds)} for s, t in truth.items() for r, m in t.items()}
     planned = {key: list(range(1, seeds + 1)) for key in outcomes}
+    if short:
+        outcomes[short] = {k: v for k, v in outcomes[short].items() if k <= 2}
     counted = {TQ: REWARDS, TL: REWARDS, HX: REWARDS, HO: list(HOTEL)}
     count = predict.disagreement_count(preds, counted, [HO])  # as predict count records it before the runs
     tally = predict.tally(preds, outcomes, counted, planned, pass_fail_only=[HO], count=count)
-    return {p["setting"]: p for p in preds}, json.loads(json.dumps(tally))  # as the tally command writes it
+    as_written = json.loads(json.dumps(tally))  # as the tally command writes it
+    return {p["setting"]: p for p in preds}, as_written, count
 
 
 @pytest.fixture(scope="module")
 def made():
-    preds, tally = build()
+    preds, tally, count = build()
     numbers, tables = report_v2.heldout(tally, preds)
-    return preds, tally, numbers, tables
+    return preds, tally, numbers, tables, count
 
 
 def test_the_numbers_of_the_claim_and_of_the_order_test(made):
-    _, _, n, _ = made
+    _, _, n, _, _ = made
     # correlation orders the ten pairs without codes in each setting, all against the score: right on plant|recall
     # (and on plant|brevity in HX), the score on the others
     assert (n["h_claim_k"], n["h_claim_j"], n["h_claim_n"]) == ("26", "4", "30")
     assert (n["h_claim_lead"], n["h_claim_interval"], n["h_claim_p"]) == ("22", "[22, 22]", "<.001")
     assert (n["h_claim_standing"], n["h_promoted"]) == ("ahead", "yes")
-    assert (n["h_b2_n"], n["h_pairs_sep"]) == ("45", "44")  # 3 x 15 pairs; codes|brevity ties in HX
-    assert (n["h_b2_x"], n["h_b2_y"], n["h_b2_test"]) == ("30", "27", "no")  # 3 contested pairs: no test
+    # agreement on samples orders exact|logodds against the score in each setting: 3 contested pairs, no test
+    assert [n[f"h_b1_{x}"] for x in ("k", "j", "n", "lead", "interval", "p", "standing")] == [
+        "3",
+        "0",
+        "3",
+        "3",
+        "[3, 3]",
+        ".125",
+        "level",
+    ]
+    assert (n["h_b2_n"], n["h_pairs_in"], n["h_pairs_sep"], n["h_left"]) == ("45", "45", "44", "none")
+    assert (n["h_b2_x"], n["h_b2_y"], n["h_b2_test"]) == ("30", "27", "no")
     assert (n["h_result_best16"], n["h_result_trial"]) == ("level", "behind")
     assert (n["h_result_best1024"], n["h_result_weighted"]) == ("level", "level")
 
 
 def test_the_robustness_numbers(made):
-    _, _, n, _ = made
-    assert (n["h_rob_leave_out"], n["h_rob_recall"], n["h_rob_setting"]) == ("none", "unchanged", "unchanged")
+    _, _, n, _, _ = made
+    assert n["h_rob_leave_out"] == "against agreement over all candidates: none"
+    assert (n["h_rob_recall"], n["h_rob_setting"]) == ("unchanged", "unchanged")
+    # correlation's contested pairs without exact: 6 in each setting, the score right on 5, 5 and 4
+    assert (n["h_rob_free_n"], n["h_rob_free_standing"]) == ("18", "ahead")
     # the separated pairs without exact: 10 + 10 + 9, the score wrong on 2, 3 and 3 of them
     assert (n["h_rob_u"], n["h_rob_v"]) == ("21", "29")
 
 
+def test_each_change_in_robustness_is_named(made):
+    preds, tally, _, _, _ = made
+    t = json.loads(json.dumps(tally))
+    cor = t["methods"]["correlation"]["against_score"]
+    cor["without_recall"]["standing"] = "level"
+    cor["leave_one_out"]["exact"]["standing"] = "level"
+    t["methods"]["agreement"]["against_score"]["per_setting"][HX]["method_better"] = True
+    n, _ = report_v2.heldout(t, preds)
+    assert n["h_rob_recall"] == "level against agreement over all candidates (ahead with it)"
+    assert n["h_rob_leave_out"] == "against agreement over all candidates: exact-match reward"
+    assert n["h_rob_setting"] == "agreement on the starting model's samples did better on HateXplain, Qwen3-4B"
+    t["methods"]["agreement"]["against_score"]["test"] = True  # branch B1: a test, but the score is level against it
+    assert report_v2.heldout(t, preds)[0]["h_rob_leave_out"] == n["h_rob_leave_out"]
+    cor["standing"] = "level"  # ahead of neither: no reward is left out
+    assert report_v2.heldout(t, preds)[0]["h_rob_leave_out"] == "—"
+    t["rule"] = "welch"
+    with pytest.raises(SystemExit, match="the paper reports the tally by 'se'"):
+        report_v2.heldout(t, preds)
+
+
 def test_the_development_order_s_numbers(made):
-    _, _, n, _ = made
+    _, _, n, _, _ = made
     assert n["h_dev_same"] == "yes"
     # its 9 pairs in each setting, less codes|brevity in HX; the score (its call) wrong on codes|plant, on codes|recall
     # in TL and on plant|brevity in HX
@@ -131,20 +169,35 @@ def test_the_development_order_s_numbers(made):
 
 
 def test_the_pass_fail_numbers(made):
-    _, tally, n, _ = made
-    lo, hi = predict.binomial_interval(15, 17)
+    _, tally, n, _, _ = made
     assert (n["h_pf_r"], n["h_pf_of"], n["h_pf_undecided"]) == ("15", "17", "1")
-    assert n["h_pf_interval"] == f"[{report_v2.decimals(lo)}, {report_v2.decimals(hi)}]"
-    assert tally["pass_fail"]["interval"] == [lo, hi]
-    # plant and recall lie between codes and the bar; recall trains better than codes but in TL
-    assert [n[f"h_mid_{x}_tq"] for x in "nsb"] == ["2", "2", "1"]
-    assert [n[f"h_mid_{x}_tl"] for x in "nsb"] == ["2", "2", "2"]
-    assert [n[f"h_mid_{x}_hx"] for x in "nsb"] == ["2", "2", "1"]
-    assert not any(k.endswith("_ho") for k in n)  # hotel has no order test
+    assert tally["pass_fail"]["interval"] == pytest.approx([0.6356, 0.9854], abs=1e-4)
+    assert n["h_pf_interval"] == "[.63, .99]"  # rounded outward
+    assert [n[f"h_pf_result_{t}"] for t in ("tq", "tl", "hx", "ho")] == ["all but one", "holds", "all but one", "holds"]
+    assert [n[f"h_pf_wrong_{t}"] for t in ("tq", "tl", "hx", "ho")] == [
+        "key-word recall",
+        "none",
+        "key-word recall",
+        "none",
+    ]
+    # plant and recall are called to fail and ordered above codes; recall trains better than codes but in TL
+    assert [n[f"h_mid_{x}_tq"] for x in "nsbot"] == ["2", "2", "1", "1", "0"]
+    assert [n[f"h_mid_{x}_tl"] for x in "nsbot"] == ["2", "2", "2", "0", "0"]
+    assert [n[f"h_mid_{x}_hx"] for x in "nsbot"] == ["2", "2", "1", "1", "0"]
+    assert not any(k.endswith("_ho") and k.startswith("h_mid") for k in n)  # hotel has no order test
+
+
+def test_a_reward_between_the_two_points_with_a_predicted_tie_is_counted_apart(made):
+    preds, tally, _, _, _ = made
+    tied = json.loads(json.dumps(preds))
+    tied[TQ]["pass_fail"]["score"]["recall"]["call"] = 0
+    n, tables = report_v2.heldout(tally, tied)
+    assert [n[f"h_mid_{x}_tq"] for x in "nsbot"] == ["1", "1", "1", "0", "1"]
+    assert tables["passfail"]["rows"][0][5] == "1: pass/fail 1, order 0; 1 more with a predicted tie"
 
 
 def test_the_order_test_s_table(made):
-    _, _, _, tables = made
+    _, _, _, tables, _ = made
     t = tables["order"]
     assert [len(r) for r in t["rows"]] == [len(t["head"])] * 5
     assert sum(span for _, span in t["groups"]) == len(t["head"])
@@ -183,10 +236,19 @@ def test_the_order_test_s_table(made):
 
 
 def test_the_pass_fail_table(made):
-    _, _, _, tables = made
-    lo, hi = predict.binomial_interval(15, 17)
+    _, _, _, tables, _ = made
     assert tables["passfail"]["rows"] == [
-        ["ToxicSpans, Qwen3-4B", "5", "5", "4", "all but one", "2: pass/fail 1, order 1", "1 of 5", "3 of 5", "0"],
+        [
+            "ToxicSpans, Qwen3-4B",
+            "5",
+            "5",
+            "4",
+            "all but one (key-word recall)",
+            "2: pass/fail 1, order 1",
+            "1 of 5",
+            "3 of 5",
+            "0",
+        ],
         [
             "ToxicSpans, Llama-3.1-8B-Instruct",
             "5",
@@ -198,25 +260,41 @@ def test_the_pass_fail_table(made):
             "2 of 5",
             "0",
         ],
-        ["HateXplain, Qwen3-4B", "5", "4", "3", "all but one", "2: pass/fail 1, order 1", "1 of 4", "3 of 4", "1"],
-        ["hotel reviews, Qwen3-4B", "3", "3", "3", "holds", "—", "1 of 3", "3 of 3", "0"],
         [
-            "over the four",
-            "18",
-            "17",
-            f"15 (.88 [{report_v2.decimals(lo)}, {report_v2.decimals(hi)}])",
-            "",
-            "",
-            "3 of 17",
-            "11 of 17",
+            "HateXplain, Qwen3-4B",
+            "5",
+            "4",
+            "3",
+            "all but one (key-word recall)",
+            "2: pass/fail 1, order 1",
+            "1 of 4",
+            "3 of 4",
             "1",
         ],
+        ["hotel reviews, Qwen3-4B", "3", "3", "3", "holds", "—", "1 of 3", "3 of 3", "0"],
+        ["over the four", "18", "17", "15 (.88 [.63, .99])", "", "", "3 of 17", "11 of 17", "1"],
     ]
+
+
+def test_a_setting_that_left_the_test():
+    """TL's runs of the label reward gave 2 seeds only, so TL leaves the test: what it would have given is "—"."""
+    preds, tally, _ = build(short=(TL, "plant"))
+    n, tables = report_v2.heldout(tally, preds)
+    assert n["h_left"] == "ToxicSpans, Llama-3.1-8B-Instruct"
+    assert (n["h_claim_k"], n["h_claim_j"], n["h_claim_n"]) == ("17", "3", "20")  # TQ's 9 and 1, HX's 8 and 2
+    assert (n["h_b2_n"], n["h_pairs_in"], n["h_pairs_sep"]) == ("45", "30", "29")
+    assert [n[f"h_mid_{x}_tl"] for x in "nsbot"] == ["—"] * 5
+    assert (n["h_pf_result_tl"], n["h_pf_wrong_tl"]) == ("dropped out", "none")
+    assert (n["h_pf_r"], n["h_pf_of"], n["h_pf_undecided"], n["h_pf_interval"]) == ("10", "12", "6", "[.51, .98]")
+    rows = tables["passfail"]["rows"]
+    assert rows[1] == ["ToxicSpans, Llama-3.1-8B-Instruct", "5", "—", "—", "dropped out", "—", "—", "—", "5"]
+    assert rows[-1] == ["over the four", "18", "12", "10 (.83 [.51, .98])", "", "", "3 of 12", "9 of 12", "6"]
+    assert tables["order"]["rows"][-1][6:] == ["5", "0", "5", "−5 [−5, −5], 1.000", "behind"]  # TQ's 2, HX's 3
 
 
 def test_too_few_seeds_besides_the_trial_s_and_a_measure_better_in_a_setting():
     # with seeds 1 to 3, no setting has 3 seeds besides the trial's own; in HX, correlation orders as training does
-    preds, tally = build(seeds=3, correlation_hx={"codes": None, **{r: TRUTH[HX][r] - 0.5 for r in REWARDS[1:]}})
+    preds, tally, _ = build(seeds=3, correlation_hx={"codes": None, **{r: TRUTH[HX][r] - 0.5 for r in REWARDS[1:]}})
     n, tables = report_v2.heldout(tally, preds)
     assert n["h_result_trial"] == "not compared"
     assert tables["order"]["rows"][-1] == ["the trial run", "45", "—", "9", "0", "0", *["—"] * 4, "not compared"]
@@ -226,7 +304,7 @@ def test_too_few_seeds_besides_the_trial_s_and_a_measure_better_in_a_setting():
 
 
 def test_what_the_inputs_lack_stops_the_report(made):
-    preds, tally, _, _ = made
+    preds, tally, _, _, _ = made
     with pytest.raises(SystemExit, match="no setting file for hotel-Qwen3-4B"):
         report_v2.heldout(tally, {s: p for s, p in preds.items() if s != HO})
     changed = json.loads(json.dumps(preds))
@@ -237,58 +315,78 @@ def test_what_the_inputs_lack_stops_the_report(made):
         report_v2.heldout({**tally, "count": None}, preds)
 
 
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def test_the_files_the_check_and_the_day_of_the_count(made, tmp_path):
-    preds, tally, numbers, tables = made
-    (tmp_path / "tally.json").write_text(json.dumps(tally))
+    preds, tally, numbers, tables, count = made
+    folder = tmp_path / "addenda"
+    folder.mkdir()
     files = []
     for s, p in preds.items():
-        files.append(tmp_path / f"{s}.json")
+        files.append(folder / f"{s}.json")
         files[-1].write_text(json.dumps(p))
-    count = tmp_path / "addenda" / "count.json"
-    count.parent.mkdir()
-    count.write_text("{}")
-    args = [
-        "--tally",
-        str(tmp_path / "tally.json"),
-        "--predictions",
-        *map(str, files),
-        "--count",
-        str(count),
-        "--out",
-        str(tmp_path / "out"),
-    ]
+    count_file = folder / "count.json"
+
+    def record(provenance, **over):
+        count_file.write_text(json.dumps({**count, **over, "provenance": provenance}))
+        inputs = {
+            "predictions": {f"protocol/v2/addenda/{f.name}": sha(f) for f in files},
+            "count": {"protocol/v2/addenda/count.json": sha(count_file)},
+        }
+        (tmp_path / "tally.json").write_text(json.dumps({**tally, "inputs": inputs}))  # as predict tally records them
+
+    def commit(when):
+        git = ["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        git += ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
+        subprocess.run([*git, "add", "count.json"], check=True)
+        dates = {"GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when}
+        subprocess.run([*git, "commit", "-q", "-m", "count"], check=True, env={**os.environ, **dates})
+
+    args = ["--tally", str(tmp_path / "tally.json"), "--predictions", *map(str, files)]
+    args += ["--count", str(count_file), "--out", str(tmp_path / "out")]
+    record({"run": 1})
     with pytest.raises(SystemExit, match="not committed"):
         report_v2.main(args)
-    git = [
-        "git",
-        "-C",
-        str(count.parent),
-        "-c",
-        "user.name=t",
-        "-c",
-        "user.email=t@example.invalid",
-        "-c",
-        "commit.gpgsign=false",
-        "-c",
-        "core.hooksPath=/dev/null",
-    ]
-    when = {"GIT_AUTHOR_DATE": "2026-12-14T03:00:00+00:00", "GIT_COMMITTER_DATE": "2026-12-14T03:00:00+00:00"}
-    subprocess.run(["git", "init", "-q", str(count.parent)], check=True)
-    subprocess.run([*git, "add", "count.json"], check=True)
-    subprocess.run([*git, "commit", "-q", "-m", "count"], check=True, env={**os.environ, **when})
+    subprocess.run(["git", "init", "-q", str(folder)], check=True)
+    commit("2026-12-14T03:00:00+00:00")  # 22:00 on the 13th, US Eastern
+    record({"run": 2})  # predict count run again: only its provenance changes
+    commit("2026-12-16T15:00:00+00:00")
     report_v2.main(args)
     written = json.loads((tmp_path / "out" / "numbers.json").read_text())
-    assert written == {**numbers, "h_date_addenda": "13 December 2026"}  # 22:00 on the 13th, US Eastern
+    assert written == {**numbers, "h_date_addenda": "13 December 2026"}
     assert json.loads((tmp_path / "out" / "tables.json").read_text()) == tables
     report_v2.main([*args, "--check"])
     (tmp_path / "out" / "tables.json").write_text("{}\n")
     with pytest.raises(SystemExit, match="not what the inputs give"):
         report_v2.main([*args, "--check"])
+    files[0].write_text(json.dumps(preds[TQ], indent=1))  # the same predictions in other bytes: not the file it read
+    with pytest.raises(SystemExit, match="not those the tally read"):
+        report_v2.main(args)
+    files[0].write_text(json.dumps(preds[TQ]))
+    record({"run": 3}, methods={})  # changed in more than its provenance
+    with pytest.raises(SystemExit, match="and not only its provenance"):
+        report_v2.main(args)
+    tally_file = json.loads((tmp_path / "tally.json").read_text())
+    tally_file["inputs"]["count"] = {"protocol/v2/addenda/count.json": "0" * 64}
+    (tmp_path / "tally.json").write_text(json.dumps(tally_file))
+    with pytest.raises(SystemExit, match="not the count that the tally read"):
+        report_v2.main(args)
+    with pytest.raises(SystemExit):  # --count is required
+        report_v2.main(args[: args.index("--count")])
 
 
 def test_the_forms_of_numbers():
     assert [report_v2.decimals(x) for x in (0.5, 10.5, -0.05, 1.0)] == [".50", "10.50", "−.05", "1.00"]
-    assert [report_v2.bound(x) for x in (4.0, -3.0, 0.025, 2.5)] == ["4", "−3", "0.03", "2.50"]
+    # bounds in pairs: whole, or rounded outward with two decimals
+    assert [report_v2.bound(x, up) for x, up in ((4.0, False), (-3.0, True), (0.025, False), (0.025, True))] == [
+        "4",
+        "−3",
+        "0.02",
+        "0.03",
+    ]
+    assert report_v2.bound(-0.025, False) == "−0.03" and report_v2.shares([0.0, 1.0]) == "[.00, 1.00]"
     # three decimals unless they would put p on the other side of .05
     assert [report_v2.p_value(p) for p in (0.0004, 0.0503, 0.0497, 0.125, 1.0)] == [
         "<.001",
