@@ -10,9 +10,14 @@ A later lock may change a file that an earlier lock names (v2 grew the code with
 too. The earlier lock's copy is then checked as it stands in the commit that added that lock, so the check needs the
 repository's history (not a shallow clone). v2's lock also names the development order's outcomes
 (protocol/v2/development.tsv), from which its fixed calls come, and the selection rule's outcomes
-(protocol/v2/selection/), from which its slates come. v2's addenda go into protocol/v2/addenda/, never into
-the locked predictions; a v2 run that the order of work dropped is named, with the reason, in protocol/v2/not_run.tsv;
-a code id that an amendment allows besides the lock's is named, with the amendment, in the protocol's codes.tsv.
+(protocol/v2/selection/), from which its slates come, and the preview of agreement's count if one was made before
+the lock (protocol/v2/count_preview.json). A JSON file in predictions/ or selection/ that the lock does not name fails
+the check. v2's addenda go into protocol/v2/addenda/, never into the locked predictions; a v2 run that the order of
+work dropped is named, with the reason, in protocol/v2/not_run.tsv; a code id that an amendment allows besides the
+lock's is named, with the amendment, in the protocol's codes.tsv; and a file that an amendment changed after the lock
+is named in the protocol's amended.tsv (its path, its new sha256, the date and the amendment, tab-separated): the
+check accepts it as changed by that amendment, names it, and fails on any other change. In these lists a line that
+begins with # is a comment and a blank line is skipped.
 
 Usage: python scripts/ci/check_lock.py               check every lock
        python scripts/ci/check_lock.py --write v2    make protocol v2's lock (once, before its runs)
@@ -44,6 +49,7 @@ PROTOCOLS = {  # version -> its folder, where its runs' results are committed, t
 AMENDED = b"\n## Changes after the lock\n"
 MADE = ("predictions", "selection")  # folders of a protocol's folder whose JSON files its lock names: the predictions,
 # and the selection rule's outcome for each setting (evidence.pool)
+PREVIEW = "count_preview.json"  # agreement's count made before the lock, if any: a preview, which the lock names
 
 
 def digest(path: str, data: bytes) -> str:
@@ -57,10 +63,12 @@ def to_lock(version: str, root: Path = ROOT) -> list[str]:
     selection rule's outcomes, and the code."""
     folder, _, lists, judges = PROTOCOLS[version]
     made = [sorted(p.relative_to(root).as_posix() for p in (root / folder / d).glob("*.json")) for d in MADE]
+    preview = [f"{folder}/{PREVIEW}"] if (root / folder / PREVIEW).exists() else []
     return [
         f"{folder}/PROTOCOL.md",
         *(f"{folder}/{f}" for f in lists),
         *(f for files in made for f in files),
+        *preview,
         *(f"src/evidence/{f}" for f in (*DECIDES, *judges)),
     ]
 
@@ -90,9 +98,14 @@ def added_in(root: Path, path: Path) -> str:
     return found[-1].decode()
 
 
-def listed(path: Path) -> list[str]:
+def rows(path: Path) -> list[list[str]]:
+    """A list's lines split at tabs; a line that begins with # is a comment, and a blank one is skipped."""
     lines = path.read_text().splitlines() if path.exists() else []
-    return [x.split("\t")[0] for x in lines if x and not x.startswith("#")]
+    return [[f.strip() for f in x.split("\t")] for x in lines if x.strip() and not x.lstrip().startswith("#")]
+
+
+def listed(path: Path) -> list[str]:
+    return [r[0] for r in rows(path)]
 
 
 def made_by(folder: Path) -> str:
@@ -112,10 +125,16 @@ def check(root: Path) -> tuple[list[str], list[str]]:
         folder, results, lists, _ = PROTOCOLS[version]
         lock = json.loads(locks[version].read_text())
         later = set().union(*(named[v] for v in versions[i + 1 :]))
+        amended = {(r[0], r[1]): r[3] if len(r) > 3 else "" for r in rows(root / folder / "amended.tsv") if len(r) > 1}
+        changed = []
         commit, old = None, 0
         for f, want in lock["files"].items():
             here = root / f
-            if here.exists() and digest(f, here.read_bytes()) == want:
+            now = digest(f, here.read_bytes()) if here.exists() else None
+            if now == want:
+                continue
+            if (f, now) in amended:
+                changed.append(f"{f} ({amended[f, now] or 'an amendment'})")
                 continue
             if f not in later:
                 bad.append(f"{f} has changed since the {version} lock")
@@ -124,6 +143,10 @@ def check(root: Path) -> tuple[list[str], list[str]]:
             old += 1
             if digest(f, git(root, "show", f"{commit}:{f}")) != want:
                 bad.append(f"{f}: the copy in {commit[:7]}, the {version} lock's commit, is not the one it names")
+        for d in MADE:
+            for path in sorted((root / folder / d).glob("*.json")):
+                if path.relative_to(root).as_posix() not in lock["files"]:
+                    bad.append(f"{path.relative_to(root).as_posix()} is not named by the {version} lock")
         runs = [r for name in lists if name == "runs.tsv" for r in listed(root / folder / name)]
         skipped = set(listed(root / folder / "not_run.tsv"))
         allowed = {lock["code"], *listed(root / folder / "codes.tsv")}  # ids that amendments allow
@@ -137,8 +160,9 @@ def check(root: Path) -> tuple[list[str], list[str]]:
                 elif made_by(out) not in allowed:
                     bad.append(f"{results}/{r} was made by other code")
         good.append(
-            f"{version} lock of {lock['locked']}: {len(lock['files'])} files unchanged"
+            f"{version} lock of {lock['locked']}: {len(lock['files']) - len(changed)} files unchanged"
             + (f" ({old} of them as in its commit {commit[:7]}, changed since under a later lock)" if old else "")
+            + (f"; changed by amendments: {', '.join(changed)}" if changed else "")
             + f", {len(runs)} runs on the list"
         )
     return bad, good

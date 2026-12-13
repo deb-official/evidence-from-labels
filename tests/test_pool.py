@@ -1,4 +1,5 @@
 import gzip
+import hashlib
 import json
 
 import numpy as np
@@ -153,9 +154,15 @@ def test_the_preferred_sets_on_the_corpus(corpus):
 def test_the_command_line(corpus, tmp_path, capsys):
     pref, out = tmp_path / "pref.json.gz", tmp_path / "slate.json"
     pool.main(["preferred", "--task", "codiesp", "--L", "3", "--out", str(pref)])
-    assert json.loads(gzip.decompress(pref.read_bytes()))["task"] == "codiesp"
+    made = json.loads(gzip.decompress(pref.read_bytes()))
+    assert made["task"] == "codiesp"
+    first = pref.read_bytes()
+    pool.main(["preferred", "--task", "codiesp", "--L", "3", "--out", str(pref)])
+    assert pref.read_bytes() == first  # no time in the gzip header: a rebuild gives the same bytes
+    items = [[r["note"], r["label"]] for r in made["rows"]]
     pred = tmp_path / "pred.json"
-    pred.write_text(json.dumps(predictions({}, {}, setting="codiesp-Qwen3-4B")))
+    same = {"task": "codiesp", "L": 3, "items": items}
+    pred.write_text(json.dumps(predictions({}, {}, setting="codiesp-Qwen3-4B") | same))
     pool.main(
         [
             "select",
@@ -173,11 +180,18 @@ def test_the_command_line(corpus, tmp_path, capsys):
     )
     got = json.loads(out.read_text())
     assert (got["setting"], got["task"], got["L"], got["code"]) == ("codiesp-Qwen3-4B", "codiesp", 3, code_id())
+    assert got["arguments"] == {"core": CORE, "pool": POOL, "exempt": ["codes"], "report_only": ["frozen"], "size": 10}
+    assert got["preferred"]["sha256_json"] == hashlib.sha256(gzip.decompress(first)).hexdigest()
     assert got["slate"][: len(CORE)] == CORE and len(got["slate"]) <= pool.SIZE
     assert not set(got["dropped"]) & set(got["slate"]) and not set(got["dropped"]) & set(CORE)
     assert set(got["slate"]) | set(got["dropped"]) | set(got["left_out"]) == set(CORE + POOL)
     assert "slate (" in capsys.readouterr().out
-    pred.write_text(json.dumps(predictions({}, {}, setting="hatexplain-Qwen3-4B")))
+    args = ["select", "--preferred", str(pref), "--predictions", str(pred), "--core", "codes", "--pool", "plant"]
+    for wrong, match in (({"L": 4}, "at L 4"), ({"items": items[1:]}, "not the predictions' items")):
+        pred.write_text(json.dumps(predictions({}, {}, setting="codiesp-Qwen3-4B") | same | wrong))
+        with pytest.raises(SystemExit, match=match):
+            pool.main([*args, "--out", str(out)])
+    pred.write_text(json.dumps(predictions({}, {}, setting="hatexplain-Qwen3-4B") | same))
     with pytest.raises(ValueError, match="not named codiesp-MODEL"):
         pool.main(
             [
@@ -194,3 +208,15 @@ def test_the_command_line(corpus, tmp_path, capsys):
                 str(out),
             ]
         )
+
+
+def test_a_pair_the_score_cannot_call_adds_nothing_to_the_fill():
+    pred = predictions({"codes|a": 1, "codes|b": -1}, {"codes|a": -1, "codes|b": 1, "codes|c": 1})  # no score on c
+    got = pool.select(
+        rows(2, codes=[None] * 4, a=[[0]] * 4, b=[[1]] * 4, c=[[0], [1], [0], [1]]),
+        pred,
+        ["codes"],
+        ["a", "b", "c"],
+        size=3,
+    )
+    assert got["fill"][0]["gains"] == {"a": 1, "b": 1, "c": 0} and "codes|c" not in got["differ"]

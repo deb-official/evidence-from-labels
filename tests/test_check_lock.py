@@ -59,6 +59,25 @@ def test_a_later_lock_may_change_what_an_earlier_one_names(tmp_path, capsys):
     assert lock.main([], tmp_path) == 1 and "results/runs/r1 was made by other code" in capsys.readouterr().out
     put(tmp_path, {"protocol/codes.tsv": "# code\tdate\tamendment\nc9\t2027-01-02\tamendment 1\n"})
     assert lock.main([], tmp_path) == 0  # an id that an amendment allows
+    put(tmp_path, {"protocol/v2/predictions/s.json": "{}"})
+    assert lock.main([], tmp_path) == 1 and "predictions/s.json is not named by the v2 lock" in capsys.readouterr().out
+    (tmp_path / "protocol/v2/predictions/s.json").unlink()
+    (tmp_path / "src/evidence/train.py").write_text("3")  # a fix after the v2 lock
+    assert lock.main([], tmp_path) == 1 and "train.py has changed since the v2 lock" in capsys.readouterr().out
+    new = lock.digest("src/evidence/train.py", b"3")
+    put(
+        tmp_path,
+        {
+            "protocol/v2/amended.tsv": "# path\tsha256\tdate\tamendment\n"
+            f"src/evidence/train.py\t{new}\t2027-01-02\tamendment 1\n"
+        },
+    )
+    assert (
+        lock.main([], tmp_path) == 0
+        and "changed by amendments: src/evidence/train.py (amendment 1)" in capsys.readouterr().out
+    )
+    (tmp_path / "src/evidence/train.py").write_text("4")  # a change that no amendment names
+    assert lock.main([], tmp_path) == 1 and "train.py has changed since the v2 lock" in capsys.readouterr().out
 
 
 def test_a_new_lock_names_the_protocol_its_lists_predictions_and_code(tmp_path):
@@ -72,3 +91,8 @@ def test_a_new_lock_names_the_protocol_its_lists_predictions_and_code(tmp_path):
     put(tmp_path, {"protocol/v2/selection/toxicspans-Qwen3-4B.json": "{}"})
     names = lock.to_lock("v2", tmp_path)
     assert names[4:6] == [f"protocol/v2/{d}/toxicspans-Qwen3-4B.json" for d in ("predictions", "selection")]
+    assert "protocol/v2/count_preview.json" not in names
+    put(tmp_path, {"protocol/v2/count_preview.json": "{}"})  # a preview of agreement's count, made before the lock
+    assert lock.to_lock("v2", tmp_path)[6] == "protocol/v2/count_preview.json"
+    put(tmp_path, {"protocol/v2/codes.tsv": "c1\tdate\n   \n  # indented\n"})
+    assert lock.listed(tmp_path / "protocol/v2/codes.tsv") == ["c1"]  # as predict.read_codes reads it

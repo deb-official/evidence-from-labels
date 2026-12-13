@@ -20,14 +20,16 @@ protocol's order:
    on at least 9 items in 10, the later-listed reward is dropped.
 3. If more than SIZE rewards remain, the core is kept and the others are added one at a time. Each time the one added
    is the one that adds the most pairs that the score and the equal-weight correlation call differently in the
-   setting's predictions (a pair that the correlation cannot call does not count), ties broken by the listed order,
-   until SIZE rewards.
+   setting's predictions (a pair that the correlation or the score cannot call does not count), ties broken by the
+   listed order, until SIZE rewards.
 The exempt rewards (answer only, the comparison reward of H2) and the core are never dropped. The report-only rewards
 (the frozen copy) are in the core: their statistics, which need the model and come in their addendum, are reported if
 the file has them and change nothing (no reward is dropped for having their preferred sets, and the fill counts none
-of their pairs). Written: every statistic, each reward dropped and why, each pair with the same preferred sets on at
-least 9 items in 10, each step of the fill with every candidate's gain, the slate, and the slate's pairs that the two
-call differently.
+of their pairs). Written: the arguments (the lists, in their order, which breaks the fill's ties, and the size), every
+statistic, each reward dropped and why, each pair with the same preferred sets on at least 9 items in 10, each step of
+the fill with every candidate's gain, the slate, and the slate's pairs that the two call differently. select stops
+unless the preferred sets are those of the predictions' task, L and items. The file of preferred sets is written with
+no time in its gzip header, and select records the SHA-256 of its JSON, so a rebuild gives the same hash.
 """
 
 from __future__ import annotations
@@ -162,8 +164,8 @@ def select(
     def differs(a: str, b: str) -> bool:
         if a in report_only or b in report_only:
             return False
-        c = pair_call(corr, a, b)
-        return c is not None and c != pair_call(score, a, b)
+        c, d = pair_call(corr, a, b), pair_call(score, a, b)
+        return c is not None and d is not None and c != d
 
     steps = []
     if len(left) > size:
@@ -208,13 +210,18 @@ def main(argv: list[str] | None = None) -> None:
     a = ap.parse_args(argv)
     if a.command == "preferred":
         got = preferred(a.task, a.L, curve.extras(a.extra))
-        with gzip.open(a.out, "wt", encoding="utf-8") as f:
-            json.dump(got, f)
+        a.out.write_bytes(gzip.compress(json.dumps(got).encode(), mtime=0))  # no time in the header: the same bytes
         print(f"{a.task}: {got['items']} items -> {a.out}; left out: {got['left'] or 'none'}")
         return
-    raw, praw = a.preferred.read_bytes(), a.predictions.read_bytes()
-    d, pred = json.loads(gzip.decompress(raw)), json.loads(praw)
+    raw, praw = gzip.decompress(a.preferred.read_bytes()), a.predictions.read_bytes()
+    d, pred = json.loads(raw), json.loads(praw)
     model_of(pred["setting"], d["task"])  # the predictions are those of a setting of the file's task
+    if d["task"] != pred["task"] or d["L"] != pred["L"]:
+        raise SystemExit(
+            f"the preferred sets are of {d['task']} at L {d['L']}, the predictions of {pred['task']} at L {pred['L']}"
+        )
+    if [[r["note"], r["label"]] for r in d["rows"]] != pred["items"]:
+        raise SystemExit("the preferred sets' items are not the predictions' items")
     names = [[r for r in x.split(",") if r] for x in (a.core, a.pool, a.exempt, a.report_only)]
     got = select(d["rows"], pred, *names, size=a.size)
     got = {
@@ -222,7 +229,8 @@ def main(argv: list[str] | None = None) -> None:
         "task": d["task"],
         "L": d["L"],
         "code": code_id(),
-        "preferred": {"file": a.preferred.name, "sha256": hashlib.sha256(raw).hexdigest(), "code": d["code"]},
+        "arguments": dict(zip(("core", "pool", "exempt", "report_only"), names, strict=True)) | {"size": a.size},
+        "preferred": {"file": a.preferred.name, "sha256_json": hashlib.sha256(raw).hexdigest(), "code": d["code"]},
         "predictions": {"file": a.predictions.name, "sha256": hashlib.sha256(praw).hexdigest()},
         "left": d["left"],
         **got,

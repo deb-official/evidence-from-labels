@@ -56,7 +56,7 @@ from evidence import __version__, code_id, score, tasks
 from evidence.data import SPLITS
 from evidence.items import Item, items
 from evidence.lm import Policy, repeat_rows
-from evidence.plant import PEAK, WORD, best_sentence, words
+from evidence.plant import PEAK, WORD, best_sentence, peak_of, soft_f1, words
 from evidence.prompt import STARTED, messages, parse
 from evidence.score import char_f1, verbatim
 from evidence.untrained import PERMUTATIONS
@@ -268,18 +268,15 @@ def averaged(curves: Sequence[Curve]) -> Curve:
 
 
 def peak(weights: dict[str, float] | None, quoted: Sequence[Sequence[str]]) -> np.ndarray:
-    """plant.peak_f1 of each quote alone, from its words; 0 for every quote without weights, as in training."""
+    """plant.peak_f1 of each quote alone, from its words; 0 for every quote without weights, as in training. It is
+    computed by plant's own functions (peak_of, soft_f1), which sum over sets of words in sorted order, so it is the
+    same to the last bit in every process and as the reward in training."""
     out = np.zeros(len(quoted))
     if not weights:
         return out
-    top = {w: x for w, x in weights.items() if x >= PEAK}
-    whole = sum(top.values())
+    top = peak_of(weights)
     for i, ws in enumerate(quoted):
-        if ws:
-            precision = sum(weights.get(w, 0.0) for w in ws) / len(ws)
-            recall = sum(top[w] for w in set(ws) if w in top) / whole
-            if precision + recall:
-                out[i] = 2 * precision * recall / (precision + recall)
+        out[i] = soft_f1(list(ws), weights, top)
     return out
 
 
