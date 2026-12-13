@@ -10,8 +10,10 @@
     python -m evidence.predict trial --predictions FILE --runs REWARD=DIR [REWARD=DIR ...]
     python -m evidence.predict development --predictions FILE --outcomes FILE
     python -m evidence.predict add --predictions FILE --values FILE
+    python -m evidence.predict count --predictions FILE [FILE ...] --counted [SETTING=]a,b,c \
+        [--pass-fail-only SETTING] --out FILE
     python -m evidence.predict tally --predictions FILE [FILE ...] --outcomes FILE --counted [SETTING=]a,b,c \
-        [--rule se|welch] --out FILE
+        --planned FILE [--pass-fail-only SETTING] [--count FILE] [--rule se|welch] --out FILE
 
 A method gives each reward a value on each item of a setting's development probe, or none (None) where it has no
 value there. Its number for a reward is the mean of its values; the difference of two rewards is the mean, over the
@@ -47,11 +49,20 @@ reply's quotes together, as training scores a reply, for rerank16 and agreement;
 first N probe items (hotel's 50, where the frozen copy's model-free values are computed), and none elsewhere.
 
 bar adds the pass bar: the starting model's greedy quote F1 per item (the replies begun as a yes in a run's update-0
-evaluation, evals/step_0000.jsonl.gz). trial adds the one-seed trial run: per reward, the same quote F1 at update
+evaluation, evals/step_0000.jsonl.gz). Every command that saves a predictions file with a bar records its pass/fail
+calls in it ("pass_fail": the score's, and each agreement baseline's; pass_fail_calls), in the addendum before the
+setting's first training run. A recorded call never changes: a reward or baseline added later gets its own, and a
+command that would change one stops. trial adds the one-seed trial run: per reward, the same quote F1 at update
 TRIAL_STEP of that reward's seed-TRIAL_SEED run. development adds the development order: fixed calls from
 development's outcomes (each reward's runs' values, by the outcome rule; a tie is a call), with no values, so that the
 tally's bootstrap holds them; none for a reward development did not train. add puts any other method's values in
 (a JSON file with "method", "items" and "values"); it replaces a method whole.
+
+count records, once, before the first counted training run, the counted pairs over the settings that give pairs that
+each method of NO_TEST_BELOW (agreement) and the score both call (a tie is a call) and call differently: the pairs,
+their count, whether the comparison is a test (at least MIN_PAIRS), and the counted lists it used; it stops if its
+file holds another count. The tally takes the file (--count) and stops if its lists name a setting or reward the tally
+does not count, or if the predictions now give other pairs on those lists.
 
 tally reads the predictions files (one per setting), the outcomes (a TSV: setting, reward, seed, value; the value is
 the run's test quote F1 after STEPS updates) and the planned runs (a run list, protocol/v2/runs.tsv: its training runs
@@ -67,25 +78,31 @@ Disagreement pairs of the score and a method: the pairs not dropped that both ca
 call differently. Against the trial run, both are judged on the means of the seeds other than TRIAL_SEED, in the
 settings with at least MIN_SEEDS of them.
 
-For each method against the score: the disagreement pairs, how many each gets right, the difference with its
-bootstrap interval, an exact one-sided sign test over the pairs where exactly one of the two is right, and the standing:
-"ahead" when the score is right on more of at least MIN_PAIRS pairs, the interval lies above 0 and the sign test's p is
-at most SIGN_ALPHA; "behind" when the interval lies below 0; else "level". Each method of PROMOTE_AGAINST is a test
-unless it is in NO_TEST_BELOW and calls fewer than MIN_PAIRS of the counted pairs differently from the score in the
-predictions (before any outcome). The score is promoted when it is ahead of every method that is a test, and not
-behind any that is not. Reported beside it, for those methods: the verdict with each counted reward left out in turn
-(without the MIN_PAIRS minimum); on the pairs of rewards that need no human marks (MARKS; with it); and per setting,
-how many of its disagreement pairs each gets right. The bootstrap draws items per task for the calls and seeds per
-cell (each generator seeded by its own name, so the order of the files does not matter); in each draw a call is the
-sign of the resampled difference, and predicted ties, fixed calls, dropped pairs and pairs without a call keep their
-status from the full data. Descriptive, per setting: Kendall's tau-b of each method's numbers against the outcome
-means, over the rewards it gives a number (with their count); and, for settings of one task, the pairs decided in
-opposite directions (two or more: the orders differ). Given a "bar" method: the pass/fail calls against answer only
-(BASELINE) in every setting, the pass/fail-only ones included; H2 per setting (with fewer than H2_DECIDED decided
-rewards, no test; else it holds when the score is right on every decided reward, is right on all but one when wrong on
-one, and fails when wrong on two or more); right of decided over all settings with its exact binomial interval, and
-the undecided; and the agreement baselines' own record (a predicted pass when the interval of their mean lies above 0,
-a fail when below), reported.
+For each method against the score: the disagreement pairs, how many each gets right, the difference with its bootstrap
+interval, an exact one-sided sign test over the pairs where exactly one of the two is right, and the standing: "ahead"
+when the score is right on more of at least MIN_PAIRS pairs, the interval lies above 0 and the sign test's p is at most
+SIGN_ALPHA; "behind" when the interval lies below 0; else "level". Each method of PROMOTE_AGAINST is a test unless it is
+in NO_TEST_BELOW and its recorded count (count) is below MIN_PAIRS. Every setting that gives pairs must have each method
+of PROMOTE_AGAINST; the methods of the tally are those that all of them have. The score is promoted when it is ahead of
+every method that is a test, and not behind any that is not. Reported beside it, for those methods: the verdict with
+each counted reward left out in turn (without the MIN_PAIRS minimum); on the pairs of rewards that need no human marks
+(MARKS; with it); and per setting, how many of its disagreement pairs each gets right. The bootstrap draws items per
+task for the calls and seeds per cell (each generator seeded by its own name, so the order of the files does not
+matter); in each draw a call is the sign of the resampled difference, and predicted ties, fixed calls, dropped pairs and
+pairs without a call keep their status from the full data. For the starting-model version (start), the swap test: true
+when it is ahead of the score by the same standard, the two exchanged. Per counted pair: its outcome, each method's
+call, and whether it was right (none when the pair is dropped or the method makes no call). With the frozen copy
+counted, its outcome against its predicted place: it contradicts the place when, in a setting that gives pairs, its
+pass/fail call is wrong on a decided outcome, or when the score is wrong (a tie, or no call, is wrong) on more than half
+of the frozen copy's decided pairs over those settings. Descriptive, per setting: Kendall's tau-b of each method's
+numbers against the outcome means, over the rewards it gives a number (with their count); and, for settings of one task,
+the pairs decided in opposite directions (two or more: the orders differ). Given a "bar" method: the recorded pass/fail
+calls against answer only (BASELINE) in every setting, the pass/fail-only ones included (the tally stops if they are
+missing, or if the data now give other calls); H2 per setting (with fewer than H2_DECIDED decided rewards, no test; else
+it holds when the score is right on every decided reward, is right on all but one when wrong on one, and fails when
+wrong on two or more); right of decided over all settings with its exact binomial interval, and the undecided; and the
+agreement baselines' own record (a predicted pass when the interval of their mean lies above 0, a fail when below),
+reported.
 """
 
 from __future__ import annotations
@@ -246,7 +263,7 @@ def predictions(
         "setting": setting,
         "task": task,
         "L": L,
-        "provenance": {"code": code_id(), "summaries": dict(summaries or {})},
+        "provenance": {"code": code_id(), "numpy": np.__version__, "summaries": dict(summaries or {})},
         "items": items,
         "methods": {m: {"values": v, **method_calls(v, idx)} for m, v in methods.items()},
     }
@@ -726,6 +743,30 @@ def seeds_used(outcomes: Cells, counted: dict[str, list[str]], planned: Planned)
     return used, report
 
 
+def disagreement_count(
+    preds: Sequence[dict], counted: dict[str, list[str]], pass_fail_only: Sequence[str] = ()
+) -> dict:
+    """For each method of NO_TEST_BELOW, before any outcome: the counted pairs, over the settings that give pairs, that
+    it and the score both call (a predicted tie is a call) and call differently; their count; and whether its
+    comparison is a test (at least MIN_PAIRS). Recorded once (`predict count`), after every addendum and before the
+    first counted training run; the tally stops if its own count differs."""
+    by_setting = {p["setting"]: p for p in preds}
+    settings = sorted(s for s in by_setting if s not in pass_fail_only)
+    out = {}
+    for m in NO_TEST_BELOW:
+        pairs = []
+        for s in settings:
+            methods = by_setting[s]["methods"]
+            if m not in methods:
+                raise ValueError(f"{s}: no {m} to count")
+            for a, b in itertools.combinations(counted[s], 2):
+                c, d = pair_call(methods[m]["pairs"], a, b), pair_call(methods["score"]["pairs"], a, b)
+                if c is not None and d is not None and c != d:
+                    pairs.append(f"{s}:{a}|{b}")
+        out[m] = {"pairs": pairs, "count": len(pairs), "test": len(pairs) >= MIN_PAIRS}
+    return {"methods": out, "counted": {s: list(counted[s]) for s in settings}}
+
+
 def tally(
     preds: Sequence[dict],
     outcomes: Cells,
@@ -733,17 +774,34 @@ def tally(
     planned: Planned,
     rule: str = "se",
     pass_fail_only: Sequence[str] = (),
+    count: dict | None = None,
 ) -> dict:
-    """counted: per setting, the counted rewards (no reference reward). pass_fail_only: settings that give no pairs."""
+    """counted: per setting, the counted rewards (no reference reward). pass_fail_only: settings that give no pairs.
+    count: the count of predicted disagreement pairs as recorded before the runs (disagreement_count); needed when a
+    method of NO_TEST_BELOW is in the predictions, and it must be what the predictions give."""
     by_setting = {p["setting"]: p for p in preds}
     if len(by_setting) != len(preds):
         raise ValueError("two predictions files for one setting")
     if unknown := set(pass_fail_only) - set(by_setting):
         raise ValueError(f"pass/fail-only settings without predictions: {', '.join(sorted(unknown))}")
     settings = sorted(s for s in by_setting if s not in pass_fail_only)
-    methods = sorted(m for m in set.intersection(*(set(p["methods"]) for p in preds)) if m != "bar")
+    if not settings:
+        raise ValueError("no setting gives pairs")
+    methods = sorted(m for m in set.intersection(*(set(by_setting[s]["methods"]) for s in settings)) if m != "bar")
     if "score" not in methods:
         raise ValueError("every predictions file needs the score")
+    if lacking := sorted({m for s in settings for m in PROMOTE_AGAINST if m not in by_setting[s]["methods"]}):
+        raise ValueError(f"a setting that gives pairs lacks {', '.join(lacking)}")
+    if testable := [m for m in NO_TEST_BELOW if m in methods]:
+        if count is None:
+            raise ValueError("give the count of predicted disagreement pairs recorded before the runs (predict count)")
+        lists = count["counted"]
+        if set(lists) != set(settings) or any(set(lists[s]) - set(counted[s]) for s in settings):
+            raise ValueError("the recorded count has other settings, or rewards that are not counted")
+        now = disagreement_count(preds, lists, pass_fail_only)
+        for m in testable:
+            if count["methods"].get(m) != now["methods"][m]:
+                raise ValueError(f"{m}: the predicted disagreement pairs are not those recorded before the runs")
 
     def decided(cells: Cells) -> dict[Pair, int]:
         return {
@@ -837,8 +895,11 @@ def tally(
             }
 
         got = {"disagreement_pairs": [f"{s}:{a}|{b}" for s, a, b in differ], **verdict(differ)}
+        if m == "start":  # the swap test: the starting-model version ahead of the score, by the same standard
+            flipped = [-got["interval"][1], -got["interval"][0]]
+            got["swap"] = standing(got["method_right"], got["score_right"], len(differ), flipped)["standing"] == "ahead"
         if m in PROMOTE_AGAINST:
-            test = m not in NO_TEST_BELOW or result["methods"][m]["predicted_disagreements"] >= MIN_PAIRS
+            test = m not in NO_TEST_BELOW or count["methods"][m]["test"]
             got["test"] = test
             got["promoted"] = got["standing"] == "ahead" if test else got["standing"] != "behind"
             rewards = sorted({r for s in settings for r in counted[s]})
@@ -869,6 +930,7 @@ def tally(
             result["methods"][m]["against_score"] = versus(m, outs, cells, "")
     against = [result["methods"][m]["against_score"] for m in PROMOTE_AGAINST if m in result["methods"]]
     result["promoted"] = len(against) == len(PROMOTE_AGAINST) and all(v["promoted"] for v in against)
+    result["count"] = None if not testable else {"counted": count["counted"], "methods": count["methods"]}
 
     # descriptive
     means = {k: float(np.mean(list(v.values()))) for k, v in cells.items()}
@@ -896,23 +958,80 @@ def tally(
         opposite = [f"{a}|{b}" for (s, a, b), o in outs.items() if s == s1 and o != 0 and decided_in(s2, a, b) == -o]
         result["orders_differ"][f"{s1}|{s2}"] = {"opposite": opposite, "differ": len(opposite) >= 2}
     result["pass_fail"] = pass_fail(preds, used, counted, rule)
+
+    # every counted pair: its outcome, each method's call and whether it was right (a predicted tie is wrong)
+    result["pair_record"] = [
+        {
+            "setting": s,
+            "pair": f"{a}|{b}",
+            "outcome": o,
+            "calls": {m: calls[m][s, a, b] for m in methods},
+            "right": {m: None if o == 0 or calls[m][s, a, b] is None else calls[m][s, a, b] == o for m in methods},
+        }
+        for (s, a, b), o in outs.items()
+    ]
+    if any("frozen" in counted[s] for s in settings):  # the frozen copy's outcome against its predicted place
+        decided_frozen = [(k, o) for k, o in outs.items() if o != 0 and "frozen" in k[1:]]
+        score_wrong = sum(calls["score"][k] != o for k, o in decided_frozen)  # a tie, or no call, is wrong
+        bar_wrong = [
+            s
+            for s in settings
+            if result["pass_fail"]["settings"].get(s, {}).get("rewards", {}).get("frozen", {}).get("right") is False
+        ]
+        result["frozen"] = {
+            "decided_pairs": len(decided_frozen),
+            "score_wrong": score_wrong,
+            "pass_fail_wrong_in": bar_wrong,
+            "contradicts": bool(bar_wrong) or 2 * score_wrong > len(decided_frozen),
+        }
     return result
 
 
+def pass_fail_calls(pred: dict) -> dict:
+    """A setting's predicted pass/fail calls, recorded in its addendum before its first training run (each command
+    that saves predictions with a bar records them):
+    for each reward but answer only, the score's call on (its values, the bar), +1 a pass, -1 a fail, 0 a predicted tie
+    (wrong whatever happens); and for each agreement baseline the predictions have, its call on (its values, 0). Paired
+    item-bootstrap intervals, drawn as SEED/<task>/bar."""
+    if "bar" not in pred["methods"]:
+        raise ValueError(f"{pred['setting']}: no bar (predict bar first)")
+    bar = next(iter(pred["methods"]["bar"]["values"].values()))
+    idx = draws(len(pred["items"]), f"{SEED}/{task_of(pred)}/bar")
+    zeros: Values = [0.0] * len(pred["items"])
+    out = {"score": {r: call(v, bar, idx) for r, v in pred["methods"]["score"]["values"].items() if r != BASELINE}}
+    for m in PROMOTE_AGAINST:
+        if m in pred["methods"]:
+            out[m] = {r: call(v, zeros, idx) for r, v in (pred["methods"][m].get("values") or {}).items()}
+    return out
+
+
+def with_pass_fail(pred: dict) -> dict:
+    """The predictions with their pass/fail calls recorded (pass_fail_calls). A recorded call never changes: a reward
+    or baseline added later gets its own call, and an error comes if one already recorded would now be different."""
+    now = pass_fail_calls(pred)
+    for m, rows in (pred.get("pass_fail") or {}).items():
+        for r, c in rows.items():
+            if now.get(m, {}).get(r) != c:
+                raise ValueError(f"{pred['setting']}: {m}'s recorded pass/fail call for {r} would change")
+    return {**pred, "pass_fail": now}
+
+
 def pass_fail(preds: Sequence[dict], cells: Cells, counted: dict[str, list[str]], rule: str = "se") -> dict:
-    """Per setting with a "bar" method: each reward's predicted pass (+1), fail (-1) or tie (0, wrong), from the paired
-    item-bootstrap interval of its score less the bar, and its outcome against answer only (0: dropped); H2's verdict;
-    and the agreement baselines' record. Over all settings: right of decided, with its exact interval. cells: the
-    values that the tallies use (seeds_used); a setting without them has no decided reward."""
+    """Per setting with a "bar" method: each reward's predicted pass (+1), fail (-1) or tie (0, wrong), as its addendum
+    recorded it (with_pass_fail; an error if the data now give other calls), and its outcome against answer only (0:
+    dropped); H2's verdict; and the agreement baselines' record. Over all settings: right of decided, with its exact
+    interval. cells: the values that the tallies use (seeds_used); a setting without them has no decided reward."""
     out: dict = {"settings": {}}
     total_right = total_of = total_undecided = 0
     for p in preds:
         s = p["setting"]
         if "bar" not in p["methods"]:
             continue
-        bar = next(iter(p["methods"]["bar"]["values"].values()))
-        idx = draws(len(p["items"]), f"{SEED}/{task_of(p)}/bar")
-        zeros: Values = [0.0] * len(p["items"])
+        if "pass_fail" not in p:
+            raise ValueError(f"{s}: no recorded pass/fail calls (predict bar records them, in the addendum)")
+        if p["pass_fail"] != pass_fail_calls(p):
+            raise ValueError(f"{s}: the pass/fail calls are not those the addendum recorded")
+        recorded = p["pass_fail"]
         base = cells.get((s, BASELINE), {})
         rows, theirs = {}, {m: {} for m in PROMOTE_AGAINST if m in p["methods"]}
         for r in counted[s]:
@@ -920,15 +1039,14 @@ def pass_fail(preds: Sequence[dict], cells: Cells, counted: dict[str, list[str]]
             if r == BASELINE or not cell or not base:
                 continue
             happened = outcome(list(cell.values()), list(base.values()), rule)
-            predicted = call(p["methods"]["score"]["values"][r], bar, idx)["call"]
+            predicted = recorded["score"][r]["call"]
             rows[r] = {
                 "predicted": predicted,
                 "outcome": happened,
                 "right": None if happened == 0 else predicted == happened,
             }
             for m in theirs:
-                v = (p["methods"][m].get("values") or {}).get(r)
-                c = None if v is None else call(v, zeros, idx)["call"]
+                c = recorded[m][r]["call"] if r in recorded[m] else None
                 theirs[m][r] = {"predicted": c, "right": None if happened == 0 or c is None else c == happened}
         judged = [v["right"] for v in rows.values() if v["right"] is not None]
         wrong = [r for r, v in rows.items() if v["right"] is False]
@@ -1004,7 +1122,7 @@ def main(argv: list[str] | None = None) -> None:
     m.add_argument("--rewards", required=True, help="the rewards, joined by commas")
     m.add_argument("--extra", nargs="*", default=[], help="rewards from a model: NAME=MODULE:FACTORY[:ARG]")
     m.add_argument("--extra-items", type=int, help="score the rewards from a model on the first N probe items only")
-    b = sub.add_parser("bar", help="the pass bar, from a run's update-0 evaluation")
+    b = sub.add_parser("bar", help="the pass bar, from a run's update-0 evaluation, and the pass/fail calls")
     b.add_argument("--predictions", type=Path, required=True)
     b.add_argument("--run", type=Path, required=True)
     t = sub.add_parser("trial", help="the one-seed trial run, from each reward's seed-1 run at update 50")
@@ -1016,17 +1134,26 @@ def main(argv: list[str] | None = None) -> None:
     d = sub.add_parser("add", help="another method's values (replacing a method of that name whole)")
     d.add_argument("--predictions", type=Path, required=True)
     d.add_argument("--values", type=Path, required=True)
+    k = sub.add_parser("count", help="the predicted disagreement pairs that decide whether agreement is a test")
+    k.add_argument("--predictions", type=Path, nargs="+", required=True)
+    k.add_argument("--counted", action="append", required=True, help="a,b,c for every setting, or SETTING=a,b,c")
+    k.add_argument("--pass-fail-only", action="append", default=[], help="a setting tested on pass/fail only")
+    k.add_argument("--out", type=Path, required=True, help="written once: an error if it holds another count")
     y = sub.add_parser("tally", help="the predictions against the outcomes")
     y.add_argument("--predictions", type=Path, nargs="+", required=True)
     y.add_argument("--outcomes", type=Path, required=True)
     y.add_argument("--counted", action="append", required=True, help="a,b,c for every setting, or SETTING=a,b,c")
     y.add_argument("--planned", type=Path, required=True, help="the run list (protocol/v2/runs.tsv)")
     y.add_argument("--pass-fail-only", action="append", default=[], help="a setting tested on pass/fail only")
+    y.add_argument("--count", type=Path, help="the count as recorded before the runs (predict count)")
     y.add_argument("--rule", choices=("se", "welch"), default="se")
     y.add_argument("--out", type=Path, required=True)
     a = ap.parse_args(argv)
 
     def save(pred: dict, what: str) -> None:
+        if "bar" in pred["methods"]:
+            pred = with_pass_fail(pred)
+            what += f"; pass/fail calls of {', '.join(pred['pass_fail'])}"
         a.predictions.write_text(json.dumps(pred, indent=1) + "\n")
         print(f"{pred['setting']}: {what}")
 
@@ -1036,10 +1163,29 @@ def main(argv: list[str] | None = None) -> None:
         a.out.write_text(json.dumps(predictions(a.setting, a.task, items, methods, digests, a.L), indent=1) + "\n")
         print(f"{a.setting}: {len(items)} items, {len(rewards)} rewards -> {a.out}")
         return
+    if a.command == "count":
+        preds = [json.loads(p.read_text()) for p in a.predictions]
+        counted = counted_lists(a.counted, [p["setting"] for p in preds])
+        got = {
+            "provenance": {
+                "code": code_id(),
+                "predictions": {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in a.predictions},
+            },
+            **disagreement_count(preds, counted, a.pass_fail_only),
+        }
+        if a.out.exists() and json.loads(a.out.read_text())["methods"] != got["methods"]:
+            raise SystemExit(f"{a.out} holds another count: it is recorded once")
+        a.out.write_text(json.dumps(got, indent=1) + "\n")
+        for m, v in got["methods"].items():
+            print(
+                f"{m}: {v['count']} predicted disagreement pairs with the score: {'a test' if v['test'] else 'no test'}"
+            )
+        return
     if a.command == "tally":
         preds = [json.loads(p.read_text()) for p in a.predictions]
         counted = counted_lists(a.counted, [p["setting"] for p in preds])
-        got = tally(preds, read_outcomes(a.outcomes), counted, planned_runs(a.planned), a.rule, a.pass_fail_only)
+        count = json.loads(a.count.read_text()) if a.count else None
+        got = tally(preds, read_outcomes(a.outcomes), counted, planned_runs(a.planned), a.rule, a.pass_fail_only, count)
         a.out.write_text(json.dumps(got, indent=1) + "\n")
         for name, row in got["methods"].items():
             vs = row.get("against_score")

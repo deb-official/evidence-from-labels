@@ -157,19 +157,25 @@ REVERSED = dict(zip(REWARDS, [0.3, 0.4, 0.5, 0.6, 0.7, 0.8], strict=True))  # wr
 
 def toy_setting(name, rng, truth, baseline_order, n=80, task="toy"):
     """Predictions where the score's numbers follow the truth and the baseline's follow its own order."""
-    score_ = {r: noisy(truth[r], n, rng, 0.02) for r in REWARDS}
-    base = {r: noisy(baseline_order[r], n, rng, 0.02) for r in REWARDS}
+    score_ = {r: noisy(truth[r], n, rng, 0.02) for r in truth}
+    base = {r: noisy(baseline_order[r], n, rng, 0.02) for r in truth}
     items = [[f"i{i}", "x"] for i in range(n)]
     return predict.predictions(name, task, items, {"score": score_, "correlation": base, "agreement": base})
 
 
 def outcome_cells(truth, rng, k=5, sd=0.005, settings=("s1", "s2")):
-    return {(s, r): seeds(noisy(truth[r], k, rng, sd)) for s in settings for r in REWARDS}
+    return {(s, r): seeds(noisy(truth[r], k, rng, sd)) for s in settings for r in truth}
 
 
 def planned(cells, k=5):
     """Every cell planned with seeds 1 to k."""
     return {key: list(range(1, k + 1)) for key in cells}
+
+
+def tally(preds, outcomes, counted, plan, pass_fail_only=(), **kw):
+    """The tally, with agreement's count recorded first, as `predict count` does before the runs."""
+    count = predict.disagreement_count(preds, counted, pass_fail_only)
+    return predict.tally(preds, outcomes, counted, plan, pass_fail_only=pass_fail_only, count=count, **kw)
 
 
 def test_the_planned_runs(tmp_path):
@@ -223,7 +229,7 @@ def test_the_tally_counts_disagreement_pairs_and_promotes(tmp_path):
     rng = random.Random(2)
     preds = [toy_setting("s1", rng, TRUTH, REVERSED), toy_setting("s2", rng, TRUTH, REVERSED)]
     outcomes = outcome_cells(TRUTH, rng)
-    got = predict.tally(preds, outcomes, {"s1": REWARDS, "s2": REWARDS}, planned(outcomes))
+    got = tally(preds, outcomes, {"s1": REWARDS, "s2": REWARDS}, planned(outcomes))
     assert got["pairs"] == 30 and got["dropped"] == 0
     assert got["seeds"] == {s: {"complete": True, "k": None, "in_tally": True} for s in ("s1", "s2")}
     assert got["methods"]["score"]["right"] == 30
@@ -255,7 +261,7 @@ def test_leaving_a_reward_out_drops_the_minimum():
     few = dict(TRUTH, r0=0.25)  # the baseline puts r0 last: wrong on its 5 pairs in each setting
     preds = [toy_setting("s1", rng, TRUTH, few), toy_setting("s2", rng, TRUTH, few)]
     outcomes = outcome_cells(TRUTH, rng)
-    vs = predict.tally(preds, outcomes, {"s1": REWARDS, "s2": REWARDS}, planned(outcomes))["methods"]["correlation"]
+    vs = tally(preds, outcomes, {"s1": REWARDS, "s2": REWARDS}, planned(outcomes))["methods"]["correlation"]
     vs = vs["against_score"]
     assert (vs["pairs"], vs["score_right"], vs["standing"]) == (10, 10, "level")  # 10 < 12
     assert vs["leave_one_out"]["r5"]["pairs"] == 8 and vs["leave_one_out"]["r5"]["standing"] == "ahead"
@@ -267,26 +273,28 @@ def test_too_few_disagreement_pairs_do_not_promote_and_agreement_can_be_no_test(
     one_swap = dict(TRUTH, r0=0.65)  # the baseline puts r0 below r1: wrong on 1 pair per setting
     preds = [toy_setting("s1", rng, TRUTH, one_swap), toy_setting("s2", rng, TRUTH, one_swap)]
     outcomes = outcome_cells(TRUTH, rng)
-    got = predict.tally(preds, outcomes, {"s1": REWARDS, "s2": REWARDS}, planned(outcomes))
+    got = tally(preds, outcomes, {"s1": REWARDS, "s2": REWARDS}, planned(outcomes))
     vs = got["methods"]["correlation"]["against_score"]
     assert len(vs["disagreement_pairs"]) == 2 and vs["score_right"] == 2 and not vs["promoted"]
     assert vs["standing"] == "level" and vs["test"] and not got["promoted"]
     agreement = got["methods"]["agreement"]
     assert agreement["predicted_disagreements"] == 2  # fewer than 12: no test, so not being behind is enough
     assert not agreement["against_score"]["test"] and agreement["against_score"]["promoted"]
+    assert got["count"]["methods"]["agreement"] == {"pairs": ["s1:r0|r1", "s2:r0|r1"], "count": 2, "test": False}
 
 
 def test_the_tally_takes_the_bar_missing_pairs_and_short_settings():
     rng = random.Random(6)
     preds = [toy_setting("s1", rng, TRUTH, REVERSED), toy_setting("s2", rng, TRUTH, REVERSED)]
     items = preds[0]["items"]
-    preds = [predict.add(p, "bar", items, {"bar": noisy(0.5, len(items), rng, 0.02)}) for p in preds]
     agreement = preds[0]["methods"]["agreement"]["values"]
     preds[0] = predict.add(preds[0], "agreement", items, {r: agreement[r] for r in REWARDS[:-1]})  # no r5
+    bar = {"bar": noisy(0.5, len(items), rng, 0.02)}
+    preds = [predict.with_pass_fail(predict.add(p, "bar", items, bar)) for p in preds]
     outcomes = outcome_cells(TRUTH, rng)
     plan = planned(outcomes)
     outcomes["s2", "r4"] = {1: 0.4, 2: 0.41}  # two finished seeds: s2's tally would use 2, so s2 leaves it
-    got = predict.tally(preds, outcomes, {"s1": REWARDS, "s2": REWARDS}, plan)
+    got = tally(preds, outcomes, {"s1": REWARDS, "s2": REWARDS}, plan)
     assert "bar" not in got["methods"] and got["seeds"]["s2"] == {"complete": False, "k": 2, "in_tally": False}
     assert got["pairs"] == 15
     pairs = got["methods"]["agreement"]["against_score"]["disagreement_pairs"]
@@ -299,8 +307,14 @@ def test_a_pass_fail_only_setting_gives_no_pairs():
     preds = [toy_setting(s, rng, TRUTH, REVERSED) for s in ("s1", "s2", "hotel")]
     outcomes = outcome_cells(TRUTH, rng, settings=("s1", "s2", "hotel"))
     counted = dict.fromkeys(("s1", "s2", "hotel"), REWARDS)
-    got = predict.tally(preds, outcomes, counted, planned(outcomes), pass_fail_only=["hotel"])
+    got = tally(preds, outcomes, counted, planned(outcomes), pass_fail_only=["hotel"])
     assert got["pairs"] == 30 and "hotel" not in got["tau"] and "hotel" in got["seeds"]
+    assert list(got["count"]["counted"]) == ["s1", "s2"]  # hotel gives no pairs, so none in the count
+    del preds[2]["methods"]["agreement"]  # a file that gives no pairs takes no baseline from the others
+    assert tally(preds, outcomes, counted, planned(outcomes), pass_fail_only=["hotel"])["methods"]["agreement"]
+    del preds[1]["methods"]["agreement"]  # one that gives pairs must have every baseline of promotion
+    with pytest.raises(ValueError, match="lacks agreement"):
+        predict.tally(preds, outcomes, counted, planned(outcomes), pass_fail_only=["hotel"])
     with pytest.raises(ValueError, match="without predictions: elsewhere"):
         predict.tally(preds, outcomes, counted, planned(outcomes), pass_fail_only=["elsewhere"])
 
@@ -315,7 +329,7 @@ def test_the_trial_run_is_judged_without_its_seed():
         for s in ("s1", "s2")
         for r in REWARDS
     }
-    got = predict.tally(preds, outcomes, {"s1": REWARDS, "s2": REWARDS}, planned(outcomes, 4))
+    got = tally(preds, outcomes, {"s1": REWARDS, "s2": REWARDS}, planned(outcomes, 4))
     assert got["dropped"] == got["pairs"] == 30  # with seed 1, every pair is an outcome tie
     trial = got["methods"]["trial"]
     assert trial["settings"] == ["s1", "s2"]  # 3 seeds besides seed 1 in each
@@ -323,7 +337,7 @@ def test_the_trial_run_is_judged_without_its_seed():
     assert trial["against_score"]["method_right"] == 0
     assert got["methods"]["correlation"]["against_score"]["pairs"] == 0
     three = {k: {seed: v for seed, v in c.items() if seed < 4} for k, c in outcomes.items()}
-    got = predict.tally(preds, three, {"s1": REWARDS, "s2": REWARDS}, planned(three, 3))
+    got = tally(preds, three, {"s1": REWARDS, "s2": REWARDS}, planned(three, 3))
     assert got["methods"]["trial"]["settings"] == [] and got["methods"]["trial"]["against_score"]["pairs"] == 0
 
 
@@ -336,10 +350,89 @@ def test_the_development_order_is_held_in_every_draw():
     dev = preds[0]["methods"]["development"]
     assert dev["fixed"] and dev["values"] is None and dev["pairs"]["r0|r1"]["call"] == -1
     outcomes = outcome_cells(TRUTH, rng)
-    got = predict.tally(preds, outcomes, {"s1": REWARDS, "s2": REWARDS}, planned(outcomes))
+    got = tally(preds, outcomes, {"s1": REWARDS, "s2": REWARDS}, planned(outcomes))
     vs = got["methods"]["development"]["against_score"]
     assert vs["disagreement_pairs"] == ["s1:r0|r1", "s2:r0|r1"]  # it makes no call on rewards it did not train
     assert vs["score_right"] == 2 and vs["interval"] == [2.0, 2.0]  # its calls are held in every draw
+
+
+def test_agreement_s_count_is_recorded_once():
+    rng = random.Random(10)
+    one_swap = dict(TRUTH, r0=0.65)
+    preds = [toy_setting("s1", rng, TRUTH, one_swap), toy_setting("s2", rng, TRUTH, one_swap)]
+    outcomes = outcome_cells(TRUTH, rng)
+    counted = {"s1": REWARDS, "s2": REWARDS}
+    count = predict.disagreement_count(preds, counted)
+    assert count["methods"]["agreement"] == {"pairs": ["s1:r0|r1", "s2:r0|r1"], "count": 2, "test": False}
+    with pytest.raises(ValueError, match="predict count"):
+        predict.tally(preds, outcomes, counted, planned(outcomes))
+    wrong = {**count, "methods": {"agreement": {"pairs": [], "count": 0, "test": False}}}
+    with pytest.raises(ValueError, match="not those recorded before the runs"):
+        predict.tally(preds, outcomes, counted, planned(outcomes), count=wrong)
+    without = predict.disagreement_count(
+        preds, dict.fromkeys(counted, tuple(REWARDS[1:]))
+    )  # a reward left out of the count
+    assert without["methods"]["agreement"]["count"] == 0
+    got = predict.tally(preds, outcomes, counted, planned(outcomes), count=without)
+    assert (
+        got["methods"]["agreement"]["predicted_disagreements"] == 2
+        and not got["methods"]["agreement"]["against_score"]["test"]
+    )
+    with pytest.raises(ValueError, match="rewards that are not counted"):
+        predict.tally(preds, outcomes, dict.fromkeys(counted, tuple(REWARDS[:-1])), planned(outcomes), count=count)
+
+
+def test_the_count_and_the_pass_fail_calls_from_the_command_line(tmp_path):
+    rng = random.Random(12)
+    preds = [toy_setting(s, rng, TRUTH, dict(TRUTH, r0=0.65)) for s in ("s1", "s2")]
+    files = [tmp_path / f"{p['setting']}.json" for p in preds]
+    for f, p in zip(files, preds, strict=True):
+        f.write_text(json.dumps(p))
+    out = tmp_path / "count.json"
+    args = ["count", "--predictions", *map(str, files), "--out", str(out)]
+    predict.main([*args, "--counted", ",".join(REWARDS)])
+    got = json.loads(out.read_text())
+    assert got["methods"]["agreement"]["count"] == 2 and set(got["provenance"]["predictions"]) == {"s1.json", "s2.json"}
+    predict.main([*args, "--counted", ",".join(REWARDS)])  # the same count again: no change
+    with pytest.raises(SystemExit, match="recorded once"):
+        predict.main([*args, "--counted", ",".join(REWARDS[1:])])
+    items = preds[0]["items"]
+    bar = tmp_path / "bar.json"
+    bar.write_text(json.dumps({"method": "bar", "items": items, "values": {"bar": [0.5] * len(items)}}))
+    predict.main(["add", "--predictions", str(files[0]), "--values", str(bar)])
+    assert json.loads(files[0].read_text())["pass_fail"]["score"]["r0"]["call"] == 1  # recorded as it was saved
+
+
+def test_the_swap_test_the_pair_record_and_the_frozen_copy():
+    rng = random.Random(11)
+    preds = [toy_setting(s, rng, REVERSED, TRUTH) for s in ("s1", "s2")]  # the score wrong on every pair
+    preds = [predict.add(p, "start", p["items"], p["methods"]["correlation"]["values"]) for p in preds]
+    outcomes = outcome_cells(TRUTH, rng)
+    got = tally(preds, outcomes, {"s1": REWARDS, "s2": REWARDS}, planned(outcomes))
+    start = got["methods"]["start"]["against_score"]
+    assert start["standing"] == "behind" and start["swap"]  # the starting-model version ahead of the score
+    assert len(got["pair_record"]) == 30 and "frozen" not in got
+    first = got["pair_record"][0]
+    assert (first["setting"], first["pair"], first["outcome"]) == ("s1", "r0|r1", 1)
+    assert first["calls"]["score"] == -1 and first["right"] == {
+        "agreement": True,
+        "correlation": True,
+        "score": False,
+        "start": True,
+    }
+
+    truth = {"codes": 0.3, "plant": 0.7, "frozen": 0.5, "brevity": 0.4}
+    outcomes = outcome_cells(truth, rng)
+    counted = {s: list(truth) for s in ("s1", "s2")}
+    top = [toy_setting(s, rng, dict(truth, frozen=0.8), truth) for s in ("s1", "s2")]  # wrong on frozen|plant only
+    frozen = tally(top, outcomes, counted, planned(outcomes))["frozen"]
+    assert frozen == {"decided_pairs": 6, "score_wrong": 2, "pass_fail_wrong_in": [], "contradicts": False}
+    low = [toy_setting(s, rng, dict(truth, frozen=0.2), truth) for s in ("s1", "s2")]  # wrong on frozen|codes, |brevity
+    assert tally(low, outcomes, counted, planned(outcomes))["frozen"]["contradicts"]
+    bar = {"bar": noisy(0.9, len(top[0]["items"]), rng, 0.02)}  # the frozen copy predicted to fail; it passes
+    top[0] = predict.with_pass_fail(predict.add(top[0], "bar", top[0]["items"], bar))
+    frozen = tally(top, outcomes, counted, planned(outcomes))["frozen"]
+    assert frozen["pass_fail_wrong_in"] == ["s1"] and frozen["contradicts"]
 
 
 def test_pass_fail_against_answer_only():
@@ -363,6 +456,9 @@ def test_pass_fail_against_answer_only():
     p = predict.predictions("s", "toy", items, {"score": score_, "correlation": correlation})
     p = predict.add(p, "bar", items, {"bar": noisy(0.3, n, rng, 0.02)})
     counted = {"s": ["codes", "good", "bad", "edge", "good2"]}
+    with pytest.raises(ValueError, match="no recorded pass/fail calls"):
+        predict.pass_fail([p], {}, counted)
+    p = predict.with_pass_fail(p)
     passed, failed, tied = seeds([0.8, 0.81, 0.79]), seeds([0.2, 0.21, 0.19]), seeds([0.5, 0.52, 0.48])
     cells = {
         ("s", "codes"): seeds([0.5, 0.51, 0.49]),
@@ -387,6 +483,16 @@ def test_pass_fail_against_answer_only():
     assert (s["of"], s["h2"]) == (3, "fails")
     s = predict.pass_fail([p], {**cells, ("s", "good2"): tied}, counted)["settings"]["s"]
     assert (s["of"], s["undecided"], s["h2"]) == (2, 2, "no test")  # fewer than 3 decided
+    assert predict.pass_fail([p], {}, counted)["settings"]["s"]["rewards"] == {}  # the calls need no outcome
+    assert p["pass_fail"]["score"]["good"]["call"] == 1 and "codes" not in p["pass_fail"]["score"]
+    assert predict.with_pass_fail(p) == p  # recording again changes nothing
+    moved = predict.add(p, "bar", items, {"bar": noisy(0.65, n, rng, 0.02)})  # a new bar keeps the old record
+    with pytest.raises(ValueError, match="not those the addendum recorded"):
+        predict.pass_fail([moved], cells, counted)
+    with pytest.raises(ValueError, match="score's recorded pass/fail call for good would change"):
+        predict.with_pass_fail(moved)
+    more = predict.add_reward(p, "score", "late", items, noisy(0.5, n, rng, 0.02))  # a reward added after the bar
+    assert predict.with_pass_fail(more)["pass_fail"]["score"]["late"]["call"] == 1
 
 
 def test_the_pass_bar_and_the_trial_run_from_runs(corpus, tmp_path):
