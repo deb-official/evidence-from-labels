@@ -22,7 +22,7 @@ from functools import cache
 from pathlib import Path
 
 from evidence.data import Note, fetched, folder, joined, pieces, sha256
-from evidence.plant import Gain
+from evidence.plant import STATISTICS, Gain
 
 NAME = "movies"
 SYSTEM = (
@@ -95,6 +95,6 @@ def proposed(note: Note, seed: int) -> Iterator[tuple[str, bool]]:
         yield OTHER[label], False
 
 
-def statistic(permute: int | None = None) -> Gain:
-    """PLANT's statistic over the training notes."""
-    return Gain(load("train"), permute)
+def statistic(permute: int | None = None, kind: str = "gain") -> Gain:
+    """PLANT's statistic over the training notes (kind: plant.STATISTICS)."""
+    return STATISTICS[kind](load("train"), permute)

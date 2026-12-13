@@ -40,7 +40,7 @@ from functools import cache
 from pathlib import Path
 
 from evidence.data import SPLITS, Note, fetched, folder, pieces, sha256
-from evidence.plant import Gain
+from evidence.plant import STATISTICS
 
 NAME = "hotel"
 SYSTEM = (
@@ -169,15 +169,15 @@ class ByAspect:
     """PLANT's statistic for each aspect apart, over its labelled reviews (labelled): a label's gain compares the
     reviews of its aspect that have it with those that have the other label."""
 
-    def __init__(self, permute: int | None = None, root: Path | None = None):
-        self.gains = {a.lower(): Gain(labelled(a, root), permute) for a in ASPECTS}
+    def __init__(self, permute: int | None = None, root: Path | None = None, kind: str = "gain"):
+        self.gains = {a.lower(): STATISTICS[kind](labelled(a, root), permute) for a in ASPECTS}
 
     def weights(self, note: Note, label: str, leave_out: bool = False) -> dict[str, float] | None:
         return self.gains[label.split(":")[0]].weights(note, label, leave_out)
 
 
-def statistic(permute: int | None = None) -> ByAspect:
-    return ByAspect(permute)
+def statistic(permute: int | None = None, kind: str = "gain") -> ByAspect:
+    return ByAspect(permute, kind=kind)
 
 
 def shown(label: str) -> str:

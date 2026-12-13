@@ -11,7 +11,7 @@ import pytest
 
 from evidence import plant
 from evidence.data import Note
-from evidence.plant import Gain, entropy, norm, peak_f1, words
+from evidence.plant import STATISTICS, Gain, LogOdds, Ratio, best_sentence, entropy, norm, peak_f1, sentences, words
 
 
 def note(i: int, text: str, *codes: str) -> Note:
@@ -180,3 +180,70 @@ def test_the_counts_kept_change_nothing(monkeypatch):
     for label, got in first.items():
         assert np.array_equal(got, again.gain(label, "N4")) and np.array_equal(g.gain(label), again.gain(label))
     assert len(g.kept) == 2
+
+
+# -- the other statistics, and sentences -------------------------------------------------------------------------------
+
+
+def test_log_odds_is_the_z_score_with_an_informative_prior():
+    """Monroe, Colaresi and Quinn's log-odds ratio with the prior of all the notes, over its standard error; the counts
+    are presences in notes. For R50 in NOTES: fiebre is in its 3 notes and in none of the others; tos in 1 and 2; dolor
+    in 1 and 3. Presences: 5 with the label, 5 without, 10 in all, which is the prior's total."""
+    g = LogOdds(NOTES)
+    z = g.gain("R50")
+    fiebre = (math.log((3 + 3) / (5 + 10 - 3 - 3)) - math.log((0 + 3) / (5 + 10 - 0 - 3))) / math.sqrt(1 / 6 + 1 / 3)
+    tos = (math.log((1 + 3) / (5 + 10 - 1 - 3)) - math.log((2 + 3) / (5 + 10 - 2 - 3))) / math.sqrt(1 / 4 + 1 / 5)
+    assert z[g.vocab["fiebre"]] == pytest.approx(fiebre) and fiebre > 0
+    assert z[g.vocab["tos"]] == pytest.approx(tos) and tos < 0
+    assert z[g.vocab["dolor"]] < 0
+    assert g.weights(NOTES[0], "R50") == {"fiebre": 1.0}  # only the words that make the label more likely
+    assert g.gain("Z00", leave_out="N5") is None
+    alone = LogOdds(NOTES[1:]).gain("R50")  # here the notes left have the same vocabulary
+    out = g.gain("R50", leave_out="N0")
+    assert set(LogOdds(NOTES[1:]).vocab) == set(g.vocab)
+    for w, j in LogOdds(NOTES[1:]).vocab.items():
+        assert out[g.vocab[w]] == pytest.approx(alone[j])
+
+
+def test_the_ratio_weighs_one_for_the_words_whose_ratio_reaches_five():
+    r = Ratio(NOTES)
+    fiebre = r.gain("R50")[r.vocab["fiebre"]]  # in the 3 notes with R50, in none of the 3 others: a ratio of 4
+    assert fiebre == pytest.approx(math.log((4 / 5) / (1 / 5)) - math.log(plant.RATIO))
+    assert r.weights(NOTES[0], "R50") is None  # no word reaches 5
+    many = [note(i, "fiebre tos", "R50") for i in range(4)] + [note(i, "tos dolor") for i in range(4, 10)]
+    r = Ratio(many)
+    assert r.weights(many[0], "R50") == {"fiebre": 1.0}  # (5/6) / (1/8); tos: (5/6) / (7/8)
+    assert r.weights(many[0], "R50", leave_out=True) == {"fiebre": 1.0}  # (4/5) / (1/8)
+    assert r.weights(many[4], "R50") is None
+
+
+def test_the_statistics_by_name():
+    assert {"gain": Gain, "logodds": LogOdds, "ratio": Ratio} == STATISTICS
+    rng = random.Random(1)
+    vocabulary = [f"w{i}" for i in range(30)]
+    notes = [note(i, " ".join(rng.choices(vocabulary, k=rng.randint(1, 12))), *rng.sample("ABC", 1)) for i in range(80)]
+    for kind, make in STATISTICS.items():
+        g = make(notes)
+        assert np.array_equal(g.tallies("A", "N3")[0], Gain(notes).tallies("A", "N3")[0])  # the same counts
+        for n in notes:
+            w = g.weights(n, "A", leave_out=True)
+            assert w is None or (max(w.values()) == 1.0 and all(0 < x <= 1 for x in w.values())), kind
+
+
+def test_sentences():
+    text = "Fiebre alta. Tos seca!\n\nAsma conocida? sí\n  Neumonía basal derecha, 38.5 ºC.\n— \n«»"
+    got = [text[s:e] for s, e in sentences(text)]
+    assert got == ["Fiebre alta.", "Tos seca!", "Asma conocida?", "sí", "Neumonía basal derecha, 38.5 ºC."]
+    assert sentences("") == [] and sentences(" — \n ") == []
+
+
+def test_the_best_sentence_is_the_one_the_weights_prefer():
+    text = "Tos seca y fiebre alta. Asma conocida; fiebre de nuevo."
+    w = {"fiebre": 1.0, "tos": 0.3}  # peak: fiebre, in both sentences; tos adds to the first one's precision
+    s, e = best_sentence(text, w)
+    assert text[s:e] == "Tos seca y fiebre alta."
+    assert peak_f1([text[s:e]], w) > peak_f1(["Asma conocida; fiebre de nuevo."], w)
+    s, e = best_sentence("Fiebre. Fiebre.", w)
+    assert (s, e) == (0, 7)  # the first on a tie
+    assert best_sentence("Nada aquí. Tampoco.", w) == (0, 10)  # every sentence scores 0: the first
+    assert best_sentence("", w) is None

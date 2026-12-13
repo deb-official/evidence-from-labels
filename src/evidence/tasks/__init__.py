@@ -50,9 +50,10 @@ class Task(Protocol):
         """The labels proposed with the note, in order, each with whether the note has it: one item each."""
         ...
 
-    def statistic(self, permute: int | None = None) -> Statistic:
+    def statistic(self, permute: int | None = None, kind: str = "gain") -> Statistic:
         """PLANT's statistic (plant.Gain), over the labelled notes that the task names: its training notes, or a larger
-        set of labelled documents. permute: a seed, for the control that shuffles the labels among the notes."""
+        set of labelled documents. permute: a seed, for the control that shuffles the labels among the notes.
+        kind: which statistic of plant.STATISTICS (the information gain, the log-odds ratio, Rusert's ratio)."""
         ...
 
 

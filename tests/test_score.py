@@ -4,7 +4,7 @@ from functools import cache
 
 import pytest
 
-from evidence import score
+from evidence import plant, score
 from evidence.data import Note
 from evidence.items import Item
 from evidence.plant import words
@@ -62,6 +62,23 @@ def test_gate():
         ("silver", FEVER, 'Verdict: yes\nEvidence: "fiebre alta"', 1.0 + 2 * 6 / 17),
         ("frozen", WRONG, "Verdict: no", 1.0),  # a right no has no quotes to score
         ("frozen", FEVER, 'Verdict: yes\nEvidence: "gripe"', 0.0),
+        ("logodds", FEVER, 'Verdict: yes\nEvidence: "fiebre alta"', 1.0 + 2 / 3),  # plant, with the weights it is given
+        ("ratio", FEVER, 'Verdict: yes\nEvidence: "fiebre alta"', 1.0 + 2 / 3),
+        ("mix25", FEVER, 'Verdict: yes\nEvidence: "fiebre alta"', 1.0 + 0.75 * 2 / 3 + 0.25 / 2),
+        ("mix50", FEVER, 'Verdict: yes\nEvidence: "fiebre"', 2.0),
+        ("mix50", FEVER, 'Verdict: yes\nEvidence: "gripe"', 0.0),
+        ("lead", FEVER, 'Verdict: yes\nEvidence: "Tos seca"', 2.0),  # at the start of the note
+        ("lead", FEVER, 'Verdict: yes\nEvidence: "fiebre"', 2.0 - 11 / len(TEXT)),  # where it first occurs
+        ("lead", FEVER, 'Verdict: yes\nEvidence: "Tos" | "fiebre de nuevo"', 1.0 + (1 + 1 - 39 / len(TEXT)) / 2),
+        ("lead", WRONG, "Verdict: no", 1.0),
+        (
+            "sentence",
+            FEVER,
+            'Verdict: yes\nEvidence: "Tos seca y fiebre alta."',
+            2.0,
+        ),  # the sentence the weights prefer
+        ("sentence", FEVER, 'Verdict: yes\nEvidence: "fiebre alta"', 1.0 + 2 * 11 / (11 + 23)),
+        ("sentence", FEVER, 'Verdict: yes\nEvidence: "fiebre de nuevo"', 1.0),  # in the other sentence
     ],
 )
 def test_reward(arm, item, text, want):
@@ -71,6 +88,9 @@ def test_reward(arm, item, text, want):
 
 def test_no_weights_no_bonus():
     assert score.reward("plant", FEVER, 'Verdict: yes\nEvidence: "fiebre"', None) == 1.0
+    for arm in ("logodds", "ratio", "sentence"):
+        assert score.reward(arm, FEVER, 'Verdict: yes\nEvidence: "fiebre"', None) == 1.0
+    assert score.reward("mix25", FEVER, 'Verdict: yes\nEvidence: "fiebre"', None) == 1.25  # brevity alone
     with pytest.raises(ValueError, match="unknown arm"):
         score.reward("other", FEVER, 'Verdict: yes\nEvidence: "fiebre"', None)
 
@@ -172,3 +192,31 @@ def test_silver_evidence(tmp_path):
             score.read_silver(path)
     with pytest.raises(ValueError, match="past the end"):
         score.silvered(FEVER, {("S1", "R50.9"): (((50, 99),),)})
+
+
+def test_lead_reads_where_a_quote_first_occurs_as_words():
+    text = "fiebres y fiebre; tos"
+    assert score.first_place(text, "fiebre") == 10  # not inside "fiebres"
+    assert score.first_place(text, "iebre") == 1  # no run of words: where it first occurs at all
+    assert score.first_place(text, "fiebre;  tos") == 10  # white space matches any white space
+    assert score.first_place(text, "gripe") == -1
+    assert score.lead(["fiebre"], text) == pytest.approx(1 - 10 / len(text))
+    assert score.lead(["fiebres", "tos"], text) == pytest.approx((1 + 1 - 18 / len(text)) / 2)
+    assert score.lead(["fiebre", "gripe"], text) == 0.0  # a quote that is not in the note spoils the rest
+    assert score.lead([], text) == 0.0
+
+
+def test_the_sentence_arm_scores_against_one_sentence():
+    w = {"fiebre": 1.0, "tos": 0.3}
+    assert score.sentence_f1(["Tos seca y fiebre alta."], FEVER, w) == 1.0
+    assert score.sentence_f1(["Tos seca", "fiebre alta."], FEVER, w) == pytest.approx(
+        2 * 20 / (20 + 23)
+    )  # " y " missed
+    assert score.sentence_f1(["Asma conocida"], FEVER, w) == 0.0
+    assert score.sentence_f1(["Tos seca y fiebre alta."], FEVER, None) == 0.0
+    assert score.sentence_f1(["Tos seca y fiebre alta."], WRONG, w) == 1.0  # it reads no annotation
+
+
+def test_the_arms_that_read_label_weights():
+    assert set(score.STATISTIC_OF) <= set(score.ARMS) and set(score.MIX) <= set(score.STATISTIC_OF)
+    assert set(score.STATISTIC_OF.values()) <= set(plant.STATISTICS)

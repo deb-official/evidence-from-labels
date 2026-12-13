@@ -42,7 +42,7 @@ from functools import cache
 from pathlib import Path
 
 from evidence.data import SPLITS, Note, Span, fetched, folder, sha256
-from evidence.plant import Gain
+from evidence.plant import STATISTICS, Gain
 
 NAME = "toxicspans"
 SYSTEM = (
@@ -267,9 +267,9 @@ def corpus(root: Path | None = None) -> tuple[Note, ...]:
     )
 
 
-def statistic(permute: int | None = None) -> Gain:
-    """PLANT's statistic over the label corpus (corpus), not over the training notes."""
-    return Gain(corpus(), permute)
+def statistic(permute: int | None = None, kind: str = "gain") -> Gain:
+    """PLANT's statistic over the label corpus (corpus), not over the training notes (kind: plant.STATISTICS)."""
+    return STATISTICS[kind](corpus(), permute)
 
 
 def shown(label: str) -> str:

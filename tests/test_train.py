@@ -4,7 +4,7 @@ import random
 import pytest
 import torch
 
-from evidence import grpo, train
+from evidence import grpo, plant, train
 from evidence.evaluate import read_lines, score, started, summary
 from evidence.frozen import Frozen
 from evidence.items import items
@@ -82,9 +82,16 @@ def scripted(monkeypatch):
         ("annotated", ["--annotated", "2"]),
         ("frozen", []),
         ("silver", ["--silver", "SILVER"]),
+        ("logodds", []),
+        ("ratio", []),
+        ("mix25", []),
+        ("mix50", []),
+        ("lead", []),
+        ("sentence", []),
     ],
 )
-def test_the_new_arms_train(corpus, tokenizer_dir, tmp_path, scripted, arm, more):
+def test_the_new_arms_train(corpus, tokenizer_dir, tmp_path, scripted, monkeypatch, arm, more):
+    monkeypatch.setattr(plant, "RATIO", 1.2)  # with four training notes, no word's ratio reaches 5
     fever = next(n for n in codiesp.load("train") if n.id == "S1").text.index("fiebre")
     silver = tmp_path / "silver.jsonl"
     silver.write_text(json.dumps({"note": "S1", "label": "R50.9", "spans": [[fever, fever + 6]]}) + "\n")

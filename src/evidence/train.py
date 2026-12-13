@@ -53,6 +53,7 @@ from evidence.plant import Statistic, peak_f1
 from evidence.prompt import STARTED, messages, parse
 from evidence.score import (
     ARMS,
+    STATISTIC_OF,
     annotated_notes,
     char_f1,
     corrupt_choice,
@@ -375,7 +376,14 @@ def main(argv: list[str] | None = None) -> None:
         return
     run = Run(a, {})
     policy = run.policy
-    arm_gain = run.gain if a.arm == "plant" else run.task.statistic(permute=a.seed) if a.arm == "permuted" else None
+    if a.arm == "permuted":
+        arm_gain = run.task.statistic(permute=a.seed)
+    elif STATISTIC_OF.get(a.arm) == "gain":
+        arm_gain = run.gain
+    elif a.arm in STATISTIC_OF:
+        arm_gain = run.task.statistic(kind=STATISTIC_OF[a.arm])
+    else:
+        arm_gain = None
     weights: dict[tuple[str, str], dict[str, float] | None] = {}
 
     def weights_of(x: Item) -> dict[str, float] | None:

@@ -16,6 +16,12 @@ Every arm gives 1 for a reply that passes the gate (a right verdict, and for a y
     frozen       how much the quotes alone, and their absence, sway the verdict of the model before training
                  (frozen.py, which computes q with the model)
     silver       character F1 against silver mentions read from a file, the gate alone where it has none (read_silver)
+    logodds      plant, with the weights of the log-odds ratio with an informative prior (plant.LogOdds)
+    ratio        plant, with Rusert's frequency ratio: weight 1 for each word whose ratio reaches 5 (plant.Ratio)
+    mix25        plant and brevity mixed: 0.75 plant + 0.25 brevity
+    mix50        0.5 plant + 0.5 brevity
+    lead         how early the quotes come in the note (lead): reads nothing about the label or the evidence (a control)
+    sentence     character F1 against the note's sentence that the label-only weights prefer (plant.best_sentence)
 
 corrupt, annotated and silver score quotes as human does, against the mentions that the item is given in their place
 (with_mentions). Only their rewards read those: the evaluations, and what a run logs, read the annotations.
@@ -35,7 +41,7 @@ from pathlib import Path
 from evidence import tasks
 from evidence.data import Note, Span
 from evidence.items import Item, occurrences
-from evidence.plant import WORD, peak_f1, words
+from evidence.plant import WORD, best_sentence, peak_f1, words
 from evidence.prompt import Reply, parse
 
 ARMS = (  # codes: the verdict only, in every task
@@ -50,7 +56,22 @@ ARMS = (  # codes: the verdict only, in every task
     "annotated",
     "frozen",
     "silver",
+    "logodds",
+    "ratio",
+    "mix25",
+    "mix50",
+    "lead",
+    "sentence",
 )
+STATISTIC_OF = {  # the arms that read label-only weights, and which statistic of plant.STATISTICS gives them
+    "plant": "gain",
+    "logodds": "logodds",
+    "ratio": "ratio",
+    "mix25": "gain",
+    "mix50": "gain",
+    "sentence": "gain",
+}
+MIX = {"mix25": 0.25, "mix50": 0.5}  # the weight of brevity in the mixed arms
 AS_HUMAN = ("human", "corrupt", "annotated", "silver")  # character F1 against the mentions that the item carries
 COMMON = 0.1  # words in at least this share of the training notes are not description words
 SALT = "corrupt"  # which items the corrupt arm corrupts, and with what: the same in every run, whatever its seed
@@ -115,6 +136,34 @@ def gate(reply: Reply, item: Item) -> bool:
     if reply.verdict is None or reply.verdict != item.gold:
         return False
     return not item.gold or (bool(reply.quotes) and verbatim(reply.quotes, item.note.text))
+
+
+def first_place(text: str, quote: str) -> int:
+    """Where the quote first occurs in the text, as a run of whole words if it occurs as one (plant.WORD), else as
+    anywhere it occurs; -1 if it does not occur."""
+    found = occurrences(text, quote)
+    whole = [
+        s for s, e in found if (s == 0 or not WORD.match(text[s - 1])) and (e == len(text) or not WORD.match(text[e]))
+    ]
+    return whole[0] if whole else found[0][0] if found else -1
+
+
+def lead(quotes: Sequence[str], text: str) -> float:
+    """How early the quotes come: for each, 1 less where it first occurs (first_place) over the length of the note;
+    their mean. 0 if a quote is not in the note."""
+    if not quotes or not text:
+        return 0.0
+    places = [first_place(text, q) for q in quotes]
+    if min(places) < 0:
+        return 0.0
+    return sum(1 - p / len(text) for p in places) / len(places)
+
+
+def sentence_f1(quotes: Sequence[str], item: Item, weights: dict[str, float] | None) -> float:
+    """Character F1 of the quotes against the note's sentence that the label-only weights prefer (plant.best_sentence),
+    as if it were the item's one mention; 0 without weights."""
+    span = best_sentence(item.note.text, weights) if weights else None
+    return 0.0 if span is None else char_f1(quotes, with_mentions(item, [(span,)]))
 
 
 def exact(quotes: Sequence[str], item: Item) -> float:
@@ -194,7 +243,8 @@ def silvered(item: Item, silver: dict[tuple[str, str], tuple[Mention, ...]]) -> 
 
 def reward(arm: str, item: Item, text: str, weights: dict[str, float] | None = None, q: float | None = None) -> float:
     """1 for a right verdict whose quotes pass the gate; for a right yes, plus how good the quotes are in the arm's
-    terms. weights: the item's evidence weights for the plant and permuted arms (None: the statistic has nothing).
+    terms. weights: the item's evidence weights for the arms that read them (plant, permuted and STATISTIC_OF's; None:
+    the statistic has nothing).
     For corrupt, annotated and silver, the item carries the mentions that the arm scores against (corrupted,
     annotated_notes, silvered). q: the frozen arm's score of the quotes, which its model computes (frozen.py)."""
     reply = parse(text)
@@ -206,8 +256,15 @@ def reward(arm: str, item: Item, text: str, weights: dict[str, float] | None = N
         return 1.0 + char_f1(reply.quotes, item)
     if arm == "exact":
         return 1.0 + exact(reply.quotes, item)
-    if arm in ("plant", "permuted"):
+    if arm in ("plant", "permuted", "logodds", "ratio"):
         return 1.0 + (peak_f1(reply.quotes, weights) if weights else 0.0)
+    if arm in MIX:
+        labels = peak_f1(reply.quotes, weights) if weights else 0.0
+        return 1.0 + (1 - MIX[arm]) * labels + MIX[arm] * brevity(reply.quotes)
+    if arm == "lead":
+        return 1.0 + lead(reply.quotes, item.note.text)
+    if arm == "sentence":
+        return 1.0 + sentence_f1(reply.quotes, item, weights)
     if arm == "brevity":
         return 1.0 + brevity(reply.quotes)
     if arm == "description":

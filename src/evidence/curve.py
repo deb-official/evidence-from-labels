@@ -56,7 +56,7 @@ from evidence import __version__, code_id, score, tasks
 from evidence.data import SPLITS
 from evidence.items import Item, items
 from evidence.lm import Policy, repeat_rows
-from evidence.plant import PEAK, WORD, words
+from evidence.plant import PEAK, WORD, best_sentence, words
 from evidence.prompt import STARTED, messages, parse
 from evidence.score import char_f1, verbatim
 from evidence.untrained import PERMUTATIONS
@@ -66,7 +66,21 @@ TIE = 1e-12  # rewards closer than this to the best are tied with it; a reward t
 TAUS = (0.0, 0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 20.0, 40.0, math.inf)
 CAPS = (1, 2, 4, 8, 16, 24)
 PROBE = 1000  # the development items that train.py evaluates along the way (its --eval-n)
-REWARDS = ("human", "plant", "permuted", "brevity", "description", "exact", "codes")
+REWARDS = (
+    "human",
+    "plant",
+    "permuted",
+    "brevity",
+    "description",
+    "exact",
+    "codes",
+    "logodds",
+    "ratio",
+    "mix25",
+    "mix50",
+    "lead",
+    "sentence",
+)
 
 Scorer = Callable[[Item, list[str]], Sequence[float]]  # a reward from a model: the scores of a batch of quotes
 
@@ -291,8 +305,10 @@ class Rewards:
     when it is counted there, as in training. permuted: the same with the statistic's labels shuffled, once for each
     permutation of the permuted runs (untrained.PERMUTATIONS); its curve is the mean of their curves. brevity and
     description: those of score.py. exact: 1 for a quote whose character F1 is 1, else 0. codes: 1 for every quote,
-    as the verdict-only reward. Those of the training arms are score.reward of a reply that passes the gate, less
-    the 1 that every such reply gets.
+    as the verdict-only reward. logodds and ratio: plant with the weights of the other statistics (plant.LogOdds,
+    plant.Ratio). mix25 and mix50: plant and brevity mixed (score.MIX). lead: score.lead, from where each candidate
+    first occurs as a run of words. sentence: score.sentence_f1. Those of the training arms are score.reward of a
+    reply that passes the gate, less the 1 that every such reply gets.
 
     extra: rewards from a model, by name. Each is called with an item and a batch of quotes (all the item's
     candidates) and gives a score for each."""
@@ -301,6 +317,7 @@ class Rewards:
         source = tasks.get(task)
         self.gain = source.statistic()
         self.shuffled = [source.statistic(permute=p) for p in PERMUTATIONS]
+        self.others = {kind: source.statistic(kind=kind) for kind in ("logodds", "ratio")}
         self.leave_out = split == "train"
         self.extra = dict(extra or {})
         if clash := set(self.extra) & set(REWARDS):
@@ -310,18 +327,36 @@ class Rewards:
     def names(self) -> tuple[str, ...]:
         return (*REWARDS, *self.extra)
 
-    def __call__(self, item: Item, quotes: Sequence[str]) -> dict[str, list[np.ndarray]]:
-        """Each reward's scores of the quotes: one array, or one for each permutation."""
+    def __call__(
+        self, item: Item, quotes: Sequence[str], starts: Sequence[int] | None = None
+    ) -> dict[str, list[np.ndarray]]:
+        """Each reward's scores of the quotes: one array, or one for each permutation. starts: where each quote first
+        occurs as a run of words, if known (the candidates' first runs); else it is looked up (score.first_place)."""
         s = np.array([char_f1([q], item) for q in quotes])
         quoted = [words(q) for q in quotes]
+        weights = self.gain.weights(item.note, item.label, self.leave_out)
+        plant = peak(weights, quoted)
+        brevity = np.array([1.0 / len(ws) if ws else 0.0 for ws in quoted])
+        text = item.note.text
+        if starts is None:
+            starts = [score.first_place(text, q) for q in quotes]
+        span = best_sentence(text, weights) if weights else None
+        target = None if span is None else score.with_mentions(item, [(span,)])
         out = {
             "human": [s],
-            "plant": [peak(self.gain.weights(item.note, item.label, self.leave_out), quoted)],
+            "plant": [plant],
             "permuted": [peak(g.weights(item.note, item.label, self.leave_out), quoted) for g in self.shuffled],
-            "brevity": [np.array([1.0 / len(ws) if ws else 0.0 for ws in quoted])],
+            "brevity": [brevity],
             "description": [description(item, quoted)],
             "exact": [(s == 1.0).astype(float)],
             "codes": [np.ones(len(quotes))],
+            **{
+                kind: [peak(g.weights(item.note, item.label, self.leave_out), quoted)]
+                for kind, g in self.others.items()
+            },
+            **{arm: [(1 - share) * plant + share * brevity] for arm, share in score.MIX.items()},
+            "lead": [np.array([1 - p / len(text) if p >= 0 else 0.0 for p in starts])],
+            "sentence": [np.zeros(len(quotes)) if target is None else np.array([char_f1([q], target) for q in quotes])],
         }
         for name, scorer in self.extra.items():
             got = np.asarray(scorer(item, list(quotes)), dtype=float)
@@ -449,14 +484,17 @@ def read_item(item: Item, line: dict, rewards: Rewards, caps: Sequence[int], tau
     if len(line["spans"]) != len(line["logp"]):
         raise SystemExit(f"{item.note.id} {item.label}: spans and logp differ in length")
     kept: dict[str, float] = {}  # quote -> logp, at its first run (older files have every run)
+    first: dict[str, int] = {}  # quote -> where its first run starts
     for (s, e), v in zip(line["spans"], line["logp"], strict=True):
         if s not in starts or e not in ends:
             raise SystemExit(f"{item.note.id}: a span is not a run of the note's words (another version of the data?)")
-        kept.setdefault(" ".join(text[s:e].split()), v)
+        quote = " ".join(text[s:e].split())
+        kept.setdefault(quote, v)
+        first.setdefault(quote, s)
     if not kept:
         return "without candidates"
     quotes = list(kept)
-    scores = rewards(item, quotes)
+    scores = rewards(item, quotes, [first[q] for q in quotes])
     s = scores["human"][0]
     if s.max() == 0:
         return "no candidate overlaps the evidence"

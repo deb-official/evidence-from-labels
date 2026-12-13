@@ -1,3 +1,4 @@
+import collections
 import functools
 import gzip
 import json
@@ -9,11 +10,11 @@ import pytest
 import torch
 from transformers import AutoConfig
 
-from evidence import curve, score
+from evidence import curve, plant, score
 from evidence.data import Note
 from evidence.evaluate import read_lines
 from evidence.items import Item, items
-from evidence.plant import Gain, peak_f1
+from evidence.plant import STATISTICS, Gain, peak_f1
 from evidence.prompt import STARTED
 from evidence.tasks import codiesp
 
@@ -212,6 +213,39 @@ def test_rewards(corpus):
             assert got["codes"][0].tolist() == [1.0] * len(quotes)
             w = gain.weights(x.note, x.label, leave_out=split == "train")  # as training reads its own notes
             assert got["plant"][0].tolist() == [peak_f1([q], w) if w else 0.0 for q in quotes]
+
+
+def test_the_training_arms_rewards_are_those_of_score(corpus, monkeypatch):
+    """For every candidate, each reward that a training arm has is score.reward of a reply that quotes it, less 1. (Not
+    codes: a constant, which prefers every candidate alike whatever it is.)"""
+    monkeypatch.setattr(plant, "RATIO", 1.2)  # with four training notes, no word's ratio reaches 5
+    notes = codiesp.load("train")
+    statistics = {kind: make(notes) for kind, make in STATISTICS.items()}
+    arms = ("human", "plant", "brevity", "exact", *score.STATISTIC_OF, "lead")
+    assert set(arms) <= set(curve.REWARDS)
+    scored = collections.Counter()
+    for split in ("train", "dev"):
+        rewards = curve.Rewards("codiesp", split)
+        for x in (x for x in items(split) if x.gold):
+            found = curve.candidates(x.note.text, 4)
+            quotes = [q for _, _, q in found]
+            got = rewards(x, quotes)
+            given = rewards(x, quotes, [s for s, _, _ in found])  # with the first runs' starts, as read_item gives them
+            assert all(np.array_equal(a, b) for k in got for a, b in zip(got[k], given[k], strict=True))
+            for arm in arms:
+                g = statistics[score.STATISTIC_OF.get(arm, "gain")]
+                w = g.weights(x.note, x.label, leave_out=split == "train")
+                want = [score.reward(arm, x, f'Verdict: yes\nEvidence: "{q}"', w) - 1 for q in quotes]
+                assert got[arm][0] == pytest.approx(want, abs=1e-12), arm
+                scored[arm] += bool(got[arm][0].any())
+    assert min(scored[arm] for arm in arms) >= 2, scored  # no reward is 0 everywhere
+
+
+def test_a_candidate_s_first_run_is_where_it_first_occurs_as_words():
+    """read_item takes where a quote first occurs from its first run in the file; lead in training looks it up."""
+    for text in (TEXT, "fiebres y fiebre; tos y fiebre", "a a a. b a a"):
+        found = curve.candidates(text, 3)
+        assert [s for s, _, _ in found] == [score.first_place(text, q) for _, _, q in found]
 
 
 def test_a_reward_from_a_model(corpus):
