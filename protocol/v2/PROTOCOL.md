@@ -14,8 +14,8 @@ and are recomputed at the lock with the final code. Dates and times are US Easte
   (protocol/v2/development.tsv, section 6);
 - the analysis code: predict.py, measures.py, audit.py, pool.py (which applies the selection rule) and curve.py (which
   defines the candidates, the preferred set and P), with src/evidence/__init__.py, which lists the files behind the code
-  id and holds the version number that every v2 run records, 0.2.0 (a later change of it is an amendment line, like any
-  change of code);
+  id and holds the locked code's version number, 0.2.0, which the runs made with it record (a later change of it is an
+  amendment line, like any change of code);
 - no training result.
 
 Its record, protocol/v2/lock.json, holds the SHA-256 of each of those files and of the code that decides what a run
@@ -651,12 +651,12 @@ one addendum (section 4). The passes are the lines of protocol/v2/addendum.tsv; 
         --extra frozen=evidence.predict:frozen_copy:<S's model>                (on a GPU; hotel: --extra-items 50)
 
 `predict bar` stops unless the run is S's start run as its line in addendum.tsv gives it: under that line's name,
-finished, and made with every argument of the line (not with the small random model of CI's tests, not with another
-number of evaluation items) by the lock's code id or one that codes.tsv allows. `predict model` stops unless the
-per-item files are the shards 0 to n-1 of one n, with 16 samples per item in bfloat16, of S's model (not the small
-random one) and task, on the dev probe at S's L; it records their code id and does not require the lock's, so that
-passes made before the lock serve (section 7). The passes' folders are kept apart from the training runs':
-results/v2/runs/ holds only the runs of runs.tsv.
+finished, and made with the line's arguments (those that change memory use only may differ, as in section 5; the small
+random model of CI's tests, or another number of evaluation items, may not) by the lock's code id or one that codes.tsv
+allows. `predict model` stops unless the per-item files are the shards 0 to n-1 of one n, with 16 samples per item in
+bfloat16, of S's model (not the small random one) and task, on the dev probe at S's L; it records their code id and does
+not require the lock's, so that passes made before the lock serve (section 7). The passes' folders are kept apart from
+the training runs': results/v2/runs/ holds only the runs of runs.tsv.
 
 *3. The count, once, when the four addenda files are complete and before the first counted training run*
 (section 7):
@@ -692,11 +692,13 @@ then:
 
 `predict trial` takes each counted reward's seed-1 run of 150 updates from the run list, and stops unless each has
 finished, did not fail, and was made as its line says by an allowed code id. The tally stops unless every counted
-setting's file has the trial run, the starting-model version, both forms of reranking and the development order,
-besides the two agreement baselines, and unless the first four have a number for every counted reward. It gives the
-SHA-256 of every file it read: the addenda files, the outcomes, the count, the run list and the locked files.
+setting's file has the trial run, the starting-model version, both forms of reranking and the development order, besides
+the two agreement baselines, and unless the first four have a number for every counted reward; and unless each file
+names the start run of its bar and, in a counted setting, the trial run of each counted reward, as predict bar and
+predict trial record them. It gives the SHA-256 of every file it read: lock.json, the addenda files, the outcomes, the
+count, the run list and the locked files.
 
-If the frozen copy is outside H1, "frozen," is taken out of each of the four --counted lists, here and in the count.
+If the frozen copy is outside H1, it is taken out of each of the four --counted lists, here and in the count.
 
 *5. CodiEsp with Llama, if it runs.* Before its first training run, with its six rewards (section 4; its file is
 begun by `predict calls`, not copied):
@@ -710,8 +712,8 @@ begun by `predict calls`, not copied):
         --run <its start run> --planned protocol/v2/addendum.tsv --lock protocol/v2/lock.json \
         --codes protocol/v2/codes.tsv
 
-After its runs, its descriptive record, by the seeds rule of section 11 and H2's outcome and verdict, with the
-SHA-256 of every file it read and its runs' code ids:
+After its runs, its descriptive record, by the seeds rule of section 11 and H2's outcome and verdict, with the SHA-256
+of every file it read and its runs' code ids (it stops unless the file names the start run of its bar):
 
     python -m evidence.predict pass-fail --predictions protocol/v2/addenda/codiesp-Llama-3.1-8B-Instruct.json \
         --outcomes results/v2/outcomes.tsv --planned protocol/v2/runs.tsv --lock protocol/v2/lock.json \
@@ -746,14 +748,14 @@ marks in each counted setting; shuffled labels and the marked-subset arm on Toxi
 has started is finished, or reported as incomplete with every finished run.
 
 No tally is computed before every counted cell is complete, and the tally that decides is the one computed on the
-decision day, committed with its inputs' SHA-256 (the outcomes file, the addenda files, the count, the run list and the
-locked files it read; tally.json gives each). If counted cells are incomplete on Sun 2027-01-03, the decision moves from
-Fri 2027-01-08 to the day they finish, at the latest Thu 2027-01-14. Then each counted setting's tally uses seeds 1 to k
-in every counted cell of that setting, the same seeds in each, k the largest number finished in every one of them.
-Hotel's pass/fail record is computed once: when every hotel cell is complete, or, if they are not complete at the
-decision, with seeds 1 to k finished in every hotel cell at the decision. A setting with k below 3 leaves the tally and
-is reported. If none reaches 3, H1 is not tested, and the paper says so. (predict.tally applies this rule from the run
-list.)
+decision day, committed with its inputs' SHA-256 (lock.json, the outcomes file, the addenda files, the count, the run
+list and the locked files it read; tally.json gives each). If counted cells are incomplete on Sun 2027-01-03, the
+decision moves from Fri 2027-01-08 to the day they finish, at the latest Thu 2027-01-14. Then each counted setting's
+tally uses seeds 1 to k in every counted cell of that setting, the same seeds in each, k the largest number finished in
+every one of them. Hotel's pass/fail record is computed once: when every hotel cell is complete, or, if they are not
+complete at the decision, with seeds 1 to k finished in every hotel cell at the decision. A setting with k below 3
+leaves the tally and is reported. If none reaches 3, H1 is not tested, and the paper says so. (predict.tally applies
+this rule from the run list.)
 
 ## Changes after the lock
 
