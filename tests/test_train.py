@@ -88,6 +88,7 @@ def scripted(monkeypatch):
         ("mix50", []),
         ("lead", []),
         ("sentence", []),
+        ("recall", []),
     ],
 )
 def test_the_new_arms_train(corpus, tokenizer_dir, tmp_path, scripted, monkeypatch, arm, more):

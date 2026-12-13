@@ -247,3 +247,11 @@ def test_the_best_sentence_is_the_one_the_weights_prefer():
     assert (s, e) == (0, 7)  # the first on a tie
     assert best_sentence("Nada aquí. Tampoco.", w) == (0, 10)  # every sentence scores 0: the first
     assert best_sentence("", w) is None
+
+
+def test_peak_recall_reads_only_what_the_quotes_hold():
+    w = {"fiebre": 1.0, "alta": 0.6, "tos": 0.3}  # peak: fiebre and alta
+    assert plant.peak_recall(["fiebre"], w) == pytest.approx(1 / 1.6)
+    assert plant.peak_recall(["fiebre alta y tos desde hace tres días"], w) == 1.0  # length costs nothing
+    assert plant.peak_recall(["alta", "fiebre"], w) == 1.0
+    assert plant.peak_recall(["tos"], w) == 0.0 and plant.peak_recall([], w) == 0.0

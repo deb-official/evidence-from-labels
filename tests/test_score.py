@@ -79,6 +79,8 @@ def test_gate():
         ),  # the sentence the weights prefer
         ("sentence", FEVER, 'Verdict: yes\nEvidence: "fiebre alta"', 1.0 + 2 * 11 / (11 + 23)),
         ("sentence", FEVER, 'Verdict: yes\nEvidence: "fiebre de nuevo"', 1.0),  # in the other sentence
+        ("recall", FEVER, 'Verdict: yes\nEvidence: "Tos seca y fiebre alta."', 2.0),  # holds the peak: length is free
+        ("recall", FEVER, 'Verdict: yes\nEvidence: "Tos seca"', 1.0),  # tos is not in the peak
     ],
 )
 def test_reward(arm, item, text, want):
@@ -88,7 +90,7 @@ def test_reward(arm, item, text, want):
 
 def test_no_weights_no_bonus():
     assert score.reward("plant", FEVER, 'Verdict: yes\nEvidence: "fiebre"', None) == 1.0
-    for arm in ("logodds", "ratio", "sentence"):
+    for arm in ("logodds", "ratio", "sentence", "recall"):
         assert score.reward(arm, FEVER, 'Verdict: yes\nEvidence: "fiebre"', None) == 1.0
     assert score.reward("mix25", FEVER, 'Verdict: yes\nEvidence: "fiebre"', None) == 1.25  # brevity alone
     with pytest.raises(ValueError, match="unknown arm"):

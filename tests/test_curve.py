@@ -191,6 +191,7 @@ def test_fast_rewards_are_those_of_score_and_plant(corpus, monkeypatch):
         for w in (gain.weights(x.note, x.label), held_out, {"fiebre": 1.0, "alta": 0.6, "tos": 0.3}):
             want = [peak_f1([q], w) if w else 0.0 for q in quotes]
             assert curve.peak(w, quoted).tolist() == want
+            assert curve.recall(w, quoted).tolist() == [plant.peak_recall([q], w) if w else 0.0 for q in quotes]
         want = [score.description_f1([q], x) or 0.0 for q in quotes]
         assert curve.description(x, quoted).tolist() == want
         checked += any(want)

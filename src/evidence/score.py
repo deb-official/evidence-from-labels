@@ -22,6 +22,8 @@ Every arm gives 1 for a reply that passes the gate (a right verdict, and for a y
     mix50        0.5 plant + 0.5 brevity
     lead         how early the quotes come in the note (lead): reads nothing about the label or the evidence (a control)
     sentence     character F1 against the note's sentence that the label-only weights prefer (plant.best_sentence)
+    recall       the recall of plant alone: the share of the peak's weight that the quotes hold, whatever their length
+                 (plant.peak_recall), as a check that the evidence contains the key words
 
 corrupt, annotated and silver score quotes as human does, against the mentions that the item is given in their place
 (with_mentions). Only their rewards read those: the evaluations, and what a run logs, read the annotations.
@@ -41,7 +43,7 @@ from pathlib import Path
 from evidence import tasks
 from evidence.data import Note, Span
 from evidence.items import Item, occurrences
-from evidence.plant import WORD, best_sentence, peak_f1, words
+from evidence.plant import WORD, best_sentence, peak_f1, peak_recall, words
 from evidence.prompt import Reply, parse
 
 ARMS = (  # codes: the verdict only, in every task
@@ -62,6 +64,7 @@ ARMS = (  # codes: the verdict only, in every task
     "mix50",
     "lead",
     "sentence",
+    "recall",
 )
 STATISTIC_OF = {  # the arms that read label-only weights, and which statistic of plant.STATISTICS gives them
     "plant": "gain",
@@ -70,6 +73,7 @@ STATISTIC_OF = {  # the arms that read label-only weights, and which statistic o
     "mix25": "gain",
     "mix50": "gain",
     "sentence": "gain",
+    "recall": "gain",
 }
 MIX = {"mix25": 0.25, "mix50": 0.5}  # the weight of brevity in the mixed arms
 AS_HUMAN = ("human", "corrupt", "annotated", "silver")  # character F1 against the mentions that the item carries
@@ -265,6 +269,8 @@ def reward(arm: str, item: Item, text: str, weights: dict[str, float] | None = N
         return 1.0 + lead(reply.quotes, item.note.text)
     if arm == "sentence":
         return 1.0 + sentence_f1(reply.quotes, item, weights)
+    if arm == "recall":
+        return 1.0 + (peak_recall(reply.quotes, weights) if weights else 0.0)
     if arm == "brevity":
         return 1.0 + brevity(reply.quotes)
     if arm == "description":

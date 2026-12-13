@@ -207,6 +207,13 @@ def peak_f1(quotes: Sequence[str], weights: dict[str, float]) -> float:
     return soft_f1([w for q in quotes for w in words(q)], weights, peak_of(weights))
 
 
+def peak_recall(quotes: Sequence[str], weights: dict[str, float]) -> float:
+    """The recall of peak_f1 alone: the weight of the peak's words that the quotes hold, over the weight of the whole
+    peak. Every quote that holds all the peak's words scores 1, however long it is. Sums in sorted order, as peak_f1."""
+    top, total = peak_of(weights)
+    return sum(top[w] for w in sorted({w for q in quotes for w in words(q)}) if w in top) / total
+
+
 def peak_of(weights: dict[str, float]) -> tuple[dict[str, float], float]:
     """The peak's words with their weights, and the peak's total weight."""
     peak = {w: x for w, x in weights.items() if x >= PEAK}

@@ -80,6 +80,7 @@ REWARDS = (
     "mix50",
     "lead",
     "sentence",
+    "recall",
 )
 
 Scorer = Callable[[Item, list[str]], Sequence[float]]  # a reward from a model: the scores of a batch of quotes
@@ -280,6 +281,18 @@ def peak(weights: dict[str, float] | None, quoted: Sequence[Sequence[str]]) -> n
     return out
 
 
+def recall(weights: dict[str, float] | None, quoted: Sequence[Sequence[str]]) -> np.ndarray:
+    """plant.peak_recall of each quote alone, from its words; 0 for every quote without weights, as in training."""
+    out = np.zeros(len(quoted))
+    if not weights:
+        return out
+    top = {w: x for w, x in weights.items() if x >= PEAK}
+    whole = sum(top[w] for w in sorted(top))
+    for i, ws in enumerate(quoted):
+        out[i] = sum(top[w] for w in sorted(set(ws)) if w in top) / whole
+    return out
+
+
 def description(item: Item, quoted: Sequence[Sequence[str]]) -> np.ndarray:
     """score.description_f1 of each quote alone, from its words, and 0 where that is None, as in training. The label's
     words in the note are found once for all the quotes."""
@@ -307,8 +320,8 @@ class Rewards:
     description: those of score.py. exact: 1 for a quote whose character F1 is 1, else 0. codes: 1 for every quote,
     as the verdict-only reward. logodds and ratio: plant with the weights of the other statistics (plant.LogOdds,
     plant.Ratio). mix25 and mix50: plant and brevity mixed (score.MIX). lead: score.lead, from where each candidate
-    first occurs as a run of words. sentence: score.sentence_f1. Those of the training arms are score.reward of a
-    reply that passes the gate, less the 1 that every such reply gets.
+    first occurs as a run of words. sentence: score.sentence_f1. recall: plant's recall alone (score.py). Those of the
+    training arms are score.reward of a reply that passes the gate, less the 1 that every such reply gets.
 
     extra: rewards from a model, by name. Each is called with an item and a batch of quotes (all the item's
     candidates) and gives a score for each."""
@@ -357,6 +370,7 @@ class Rewards:
             **{arm: [(1 - share) * plant + share * brevity] for arm, share in score.MIX.items()},
             "lead": [np.array([1 - p / len(text) if p >= 0 else 0.0 for p in starts])],
             "sentence": [np.zeros(len(quotes)) if target is None else np.array([char_f1([q], target) for q in quotes])],
+            "recall": [recall(weights, quoted)],
         }
         for name, scorer in self.extra.items():
             got = np.asarray(scorer(item, list(quotes)), dtype=float)
