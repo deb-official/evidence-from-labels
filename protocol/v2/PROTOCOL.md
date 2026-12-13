@@ -5,6 +5,29 @@ every text that cites it: "fixed before the runs", never "pre-registered". Value
 code at the lock and written into this file then; values marked "today" were computed on 2026-12-12 or 2026-12-13
 and are recomputed at the lock with the final code. Dates and times are US Eastern.
 
+**Names in the fixed wordings.** A wording that this file fixes may use, in place of a name of this file, the paper's
+name for it in the table below. Nothing else in the wording changes, every other name stays as this file has it, and the
+paper prints the table.
+
+| this file | the paper |
+| --- | --- |
+| answer only; answer-only training; the answer-only baseline | the verdict-only reward; training with the verdict-only reward |
+| the equal-weight correlation | agreement over all candidates |
+| agreement on current outputs | agreement on the starting model's samples |
+| the agreement baselines; the baseline | the agreement measures; the measure, named |
+| development (the study and its runs) | the exploratory study |
+| the development order | the order seen in the exploratory study |
+| reranking | best of 16 samples; best of 1,024 in closed form |
+| the starting-model version; the model-free score | the weighted score; the score |
+| item; held-out data | example; a held-out setting |
+| decided (a pair, a reward) | separated |
+| disagreement pair | contested pair |
+| counted (a setting, a reward, a pair) | of the order test |
+| the tally; left the tally | the order test; left the test |
+| no test (in a setting) | not tested |
+| labels; sentence-level labels; label recall | the label reward; the key-sentence reward; key-word recall |
+| exact match; half-corrupted spans; description; the frozen copy | the exact-match reward; half-corrupted marks; description overlap; the frozen-copy reward |
+
 **How it is fixed.** The lock is one commit in the code repository. It holds:
 - this file;
 - the predictions computed without a model (protocol/v2/predictions/<setting>.json, section 9);
@@ -461,10 +484,15 @@ reranking and the starting-model version.
 - **The other baselines set the wording.**
   - *Trial run.* Ahead: "more accurate than a one-seed trial run, without a GPU". Level: "as accurate as a trial run,
     without a GPU". Behind: "less accurate than a one-seed trial run; its advantage is cost". Against the trial run,
-    both are judged on the means of seeds other than seed 1, in the settings with at least 3 of them.
-  - *Development order.* Level or behind: "on rewards shared with development, the order replicated; the development
-    order predicts those pairs too", with the record: of the pairs development decided that the held-out runs also
-    decide, how many each of the two calls right. Ahead: say on which pairs.
+    both are judged on the means of seeds other than seed 1, in the settings with at least 3 of them. If no pair there
+    is decided and called by both (no counted setting has 3 such seeds, for example), the text says the score was "not
+    compared with a trial run", and section 10's line on the trial run does not apply.
+  - *Development order.* Where the two make the same call on every pair development decided: "on the pairs that
+    development decided, the development order makes the same calls as the score; of the y such pairs that the held-out
+    runs also decide, both call x right" (with y = 0: "the held-out runs decide none of them"), and "the order
+    replicated" only if x = y and y > 0. Where they differ on some such pair: level or behind, the record (of the pairs
+    development decided that the held-out runs also decide, how many each of the two calls right); ahead, say on which
+    pairs.
     - The pairs on which the development order makes no call (a reward new to development, or a pair development did
       not decide) are reported apart.
     - [lock; today:] the score and the development order make the same call on every pair development decided,
@@ -507,6 +535,12 @@ reranking and the starting-model version.
     | no test after its runs | "on long hotel reviews, too few rewards separated from answer-only training to test it" |
 
     Section 10's sentence on hotel's labels or sentence-level labels is added in the text, beside it.
+
+    Its first half follows the counted settings that stay in the tally (section 11). With ToxicSpans only: "Held out, it
+    is tested on toxic English posts with evidence of a few words". With HateXplain only: "Held out, it is tested on
+    toxic English posts with evidence up to much of the post". With none: "Held out, too few runs finished to test it on
+    toxic English posts", and hotel's first ending then reads "on long hotel reviews, it is tested only for pass or
+    fail".
   - *Promotion fails:* no part of the paper says that the score predicts the order of training better than the
     agreement baselines. The abstract gives the tally against each baseline whose comparison is a test and names the
     condition that failed.
