@@ -10,6 +10,8 @@
     python -m evidence.predict trial --predictions FILE --runs REWARD=DIR [REWARD=DIR ...]
     python -m evidence.predict development --predictions FILE --outcomes FILE
     python -m evidence.predict add --predictions FILE --values FILE
+    python -m evidence.predict outcomes --planned protocol/v2/runs.tsv --runs results/v2/runs \
+        [--not-run protocol/v2/not_run.tsv] --out FILE
     python -m evidence.predict count --predictions FILE [FILE ...] --counted [SETTING=]a,b,c \
         [--pass-fail-only SETTING] --out FILE
     python -m evidence.predict tally --predictions FILE [FILE ...] --outcomes FILE --counted [SETTING=]a,b,c \
@@ -30,7 +32,9 @@ the code id, and two methods that need no model:
     correlation  the equal-weight correlation: an item's value is the Pearson correlation of the reward and the human
                  score over the candidates, none where the reward does not vary (its preferred set is every candidate)
 add-reward merges one more reward into both, from its model-free summary (the frozen copy's, scored with each
-setting's model), by item: none on an item the summary lacks; the other rewards' values and calls do not change.
+setting's model), by item: none on an item the summary lacks; the other rewards' values and calls do not change. A
+setting is named TASK-MODEL (setting_of); a reward from a model that a summary's head names (extra, from curve
+--extra NAME=MODULE:FACTORY:MODEL) must have been scored with the setting's model, which the provenance records.
 
 model puts the starting model's methods in a predictions file (the addendum), from the curve module's per-item files
 of a run with the model (curve --model ...: each candidate's log-probability and 16 sampled replies):
@@ -46,7 +50,9 @@ corrupt arm at share curve.CORRUPT would give it on the item, and the shuffled r
 permutations. A reward from a model (the frozen copy with the setting's model: --extra
 frozen=evidence.predict:frozen_copy:MODEL) scores each candidate alone for start and rerank1024, and each valid sampled
 reply's quotes together, as training scores a reply, for rerank16 and agreement; with --extra-items N, only on the
-first N probe items (hotel's 50, where the frozen copy's model-free values are computed), and none elsewhere.
+first N probe items (hotel's 50, where the frozen copy's model-free values are computed), and none elsewhere. The
+config beside each per-item file (config_<i>of<n>.json) must give the setting's model and task, dev's probe and the
+predictions' L, and each --extra must name the setting's model; the configs and the extras go in the provenance.
 
 bar adds the pass bar: the starting model's greedy quote F1 per item (the replies begun as a yes in a run's update-0
 evaluation, evals/step_0000.jsonl.gz). Every command that saves a predictions file with a bar records its pass/fail
@@ -57,6 +63,11 @@ TRIAL_STEP of that reward's seed-TRIAL_SEED run. development adds the developmen
 development's outcomes (each reward's runs' values, by the outcome rule; a tie is a call), with no values, so that the
 tally's bootstrap holds them; none for a reward development did not train. add puts any other method's values in
 (a JSON file with "method", "items" and "values"); it replaces a method whole.
+
+outcomes writes the tally's outcomes file from a run list's training runs of STEPS updates: for each finished run
+(its folder has a "done" file), checked to have been made by this code with the run list's arguments, its setting,
+reward, seed and test quote F1 (measures.run_measures), and its name; it lists the runs not finished, less those that
+the order of work dropped (--not-run).
 
 count records, once, before the first counted training run, the counted pairs over the settings that give pairs that
 each method of NO_TEST_BELOW (agreement) and the score both call (a tie is a call) and call differently: the pairs,
@@ -200,6 +211,34 @@ def task_of(pred: dict) -> str:
     return pred.get("task") or pred["setting"].split("-")[0]
 
 
+def model_of(setting: str, task: str) -> str:
+    """The model of a setting, which setting_of names TASK-MODEL."""
+    if not setting.startswith(f"{task}-"):
+        raise ValueError(f"the setting {setting} is not named {task}-MODEL")
+    return setting.removeprefix(f"{task}-")
+
+
+def scored_by(extra: Sequence[str], reward: str) -> str | None:
+    """The model that scored a reward from a model, from its --extra NAME=MODULE:FACTORY:MODEL (curve.extras); None
+    when no spec names the reward, and an error when its spec names no model."""
+    for spec in extra:
+        name, _, target = spec.partition("=")
+        if name == reward:
+            model = target.partition(":")[2].partition(":")[2]
+            if not model:
+                raise ValueError(f"--extra {spec!r} does not name the model that scores {reward}")
+            return model
+    return None
+
+
+def check_scorer(d: dict, reward: str, model: str, where: str) -> str | None:
+    """A summary's reward from a model (its head's extra) must have been scored with the setting's model."""
+    got = scored_by(d.get("extra", []), reward)
+    if got is not None and got != model:
+        raise ValueError(f"{where}: {reward} was scored with {got}, not the setting's model {model}")
+    return got
+
+
 def pair_call(pairs: dict, a: str, b: str) -> int | None:
     """A method's call on (a, b), whichever order the pair was listed in; None when it has no such pair."""
     if f"{a}|{b}" in pairs:
@@ -233,14 +272,17 @@ def summary_values(d: dict, keys: Sequence[Sequence[str]]) -> tuple[Values, Valu
 
 
 def from_summaries(
-    root: Path, L: int, rewards: Sequence[str]
+    root: Path, L: int, rewards: Sequence[str], model: str | None = None
 ) -> tuple[list[list[str]], dict[str, dict[str, Values]], dict[str, str]]:
     """The items, the two model-free methods' values, and the summaries' SHA-256. Only the items that every reward's
-    summary has are kept, in the first summary's order."""
+    summary has are kept, in the first summary's order. model: the setting's, which must have scored any reward from
+    a model."""
     got, digests = {}, {}
     for r in rewards:
         path = root / f"{r}_L{L}.json"
         got[r], digests[path.name] = read_summary(path, L)
+        if model is not None:
+            check_scorer(got[r], r, model, path.name)
     first = [(x["note"], x["label"]) for x in got[rewards[0]]["per_item"]]
     have = [{(x["note"], x["label"]) for x in got[r]["per_item"]} for r in rewards]
     keys = [k for k in first if all(k in h for h in have)]
@@ -298,10 +340,13 @@ def add_reward(pred: dict, method: str, reward: str, items: Sequence[Sequence[st
 def add_summary(pred: dict, path: Path) -> dict:
     """One more reward in both model-free methods, from its model-free summary at the predictions' L."""
     d, digest = read_summary(path, pred["L"])
+    model = check_scorer(d, d["reward"], model_of(pred["setting"], task_of(pred)), path.name)
     ends, corr = summary_values(d, pred["items"])
     out = add_reward(pred, "score", d["reward"], pred["items"], ends)
     out = add_reward(out, "correlation", d["reward"], pred["items"], corr)
     out["provenance"] = {**pred["provenance"], "summaries": {**pred["provenance"]["summaries"], path.name: digest}}
+    if model is not None:
+        out["provenance"]["scored_by"] = {**pred["provenance"].get("scored_by", {}), d["reward"]: model}
     return out
 
 
@@ -376,15 +421,17 @@ class FrozenCopy:
 
 
 def frozen_copy(model: str = "", policy=None) -> FrozenCopy:
-    """The frozen copy for --extra frozen=evidence.predict:frozen_copy:MODEL, MODEL a name from models.py or a folder.
-    Without a model or a policy, the model is read as frozen.for_curves reads it (EVIDENCE_FROZEN_MODEL; Qwen3-4B by
-    default); the tokens per batch always are (EVIDENCE_FROZEN_BUDGET, 32000 by default)."""
+    """The frozen copy for --extra frozen=evidence.predict:frozen_copy:MODEL, MODEL a name from models.py: the setting's
+    model, which must be named (a policy instead, in the tests). The tokens per batch are read as frozen.for_curves
+    reads them (EVIDENCE_FROZEN_BUDGET, 32000 by default)."""
     from evidence.frozen import Frozen
     from evidence.lm import Policy
     from evidence.models import resolve
 
     if policy is None:
-        policy = Policy.load(resolve(model or os.environ.get("EVIDENCE_FROZEN_MODEL", "Qwen3-4B")))
+        if not model:
+            raise ValueError("name the frozen copy's model: --extra frozen=evidence.predict:frozen_copy:MODEL")
+        policy = Policy.load(resolve(model))
     return FrozenCopy(Frozen(policy, int(os.environ.get("EVIDENCE_FROZEN_BUDGET", "32000"))))
 
 
@@ -484,6 +531,25 @@ def model_values(
     for m in MODEL_METHODS:
         names = [r for r in rewards if any(r in v[m] for v in got.values())]
         out[m] = {r: [got[k[0], k[1]][m].get(r) if (k[0], k[1]) in got else None for k in keys] for r in names}
+    return out
+
+
+def per_item_configs(pred: dict, files: Sequence[Path]) -> dict[str, dict]:
+    """The config beside each per-item file of curve --model (config_<i>of<n>.json beside candidates_<i>of<n>.jsonl.gz),
+    checked against the predictions: the setting's model and task, dev's probe, and the predictions' L."""
+    task = task_of(pred)
+    want = {"model": model_of(pred["setting"], task), "task": task, "split": "dev", "items": "probe", "L": pred["L"]}
+    out = {}
+    for f in files:
+        tag = f.name.removeprefix("candidates_").removesuffix(".jsonl.gz")
+        path = f.with_name(f"config_{tag}.json")
+        if not path.exists():
+            raise ValueError(f"{f}: no {path.name} beside it")
+        cfg = json.loads(path.read_text())
+        for key, value in want.items():
+            if cfg.get(key) != value:
+                raise ValueError(f"{path}: {key} is {cfg.get(key)!r}, not {value!r}")
+        out[f.name] = {k: cfg.get(k) for k in ("model", "revision", "dtype", "samples", "code")}
     return out
 
 
@@ -691,12 +757,12 @@ def setting_of(a: argparse.Namespace) -> str:
     return f"{a.task}-{a.model}"
 
 
-def planned_runs(path: Path) -> Planned:
-    """(setting, reward) -> the seeds of a run list's training runs of STEPS updates. A run list has one run per line:
+def training_runs(path: Path) -> list[tuple[str, argparse.Namespace]]:
+    """A run list's training runs of STEPS updates: each one's name and arguments. A run list has one run per line:
     its name, a tab, and the module with its arguments (slurm/runs.sbatch); lines of other modules are not read."""
     from evidence import train  # the training module, for its arguments only
 
-    out: Planned = {}
+    out = []
     for line in path.read_text().splitlines():
         if not line or line.startswith("#"):
             continue
@@ -706,13 +772,57 @@ def planned_runs(path: Path) -> Planned:
             continue
         ap = train.arguments()
         a = train.checked(ap, ap.parse_args([*argv, "--out", name]))
-        if a.steps != STEPS:
-            continue
+        if a.steps == STEPS:
+            out.append((name, a))
+    return out
+
+
+def planned_runs(path: Path) -> Planned:
+    """(setting, reward) -> the seeds of a run list's training runs of STEPS updates (training_runs)."""
+    out: Planned = {}
+    for _, a in training_runs(path):
         seeds = out.setdefault((setting_of(a), reward_of(a)), [])
         if a.seed in seeds:
             raise ValueError(f"{path}: {setting_of(a)}, {reward_of(a)}, seed {a.seed} is planned twice")
         seeds.append(a.seed)
     return {k: sorted(v) for k, v in out.items()}
+
+
+def as_config(v):
+    """An argument as train.py writes it in a run's config.json."""
+    return (
+        sorted(v) if isinstance(v, set) else str(v) if isinstance(v, Path) else list(v) if isinstance(v, tuple) else v
+    )
+
+
+def run_outcomes(planned: Path, runs: Path, skipped: Sequence[str] = ()) -> tuple[list[dict], list[str]]:
+    """The outcome of each finished training run of STEPS updates in a run list (training_runs), from its folder in
+    runs: its setting, reward, seed and test quote F1 (measures.run_measures' quote_f1, over the yes items with marks).
+    A run is finished when its folder has a "done" file; it must then have been made by this code (the code id), with
+    the run list's arguments. Also returned: the runs not finished, less those named in skipped (dropped by the order
+    of work, with their reason, in not_run.tsv)."""
+    from evidence import measures
+
+    rows, missing, xs = [], [], {}
+    for name, a in training_runs(planned):
+        folder = runs / name
+        if not (folder / "done").exists():
+            if name not in skipped:
+                missing.append(name)
+            continue
+        config = json.loads((folder / "config.json").read_text())
+        if config.get("code") != code_id():
+            raise ValueError(f"{folder}: made by code {config.get('code')}, not this code ({code_id()})")
+        for key, value in vars(a).items():
+            if key != "out" and config.get(key) != as_config(value):
+                raise ValueError(f"{folder}: {key} is {config.get(key)!r}, not the run list's {as_config(value)!r}")
+        if a.task not in xs:
+            xs[a.task] = measures.yes_items("test", a.task)
+        got = measures.run_measures(folder, "test", a.task, xs[a.task], None)
+        rows.append(
+            {"setting": setting_of(a), "reward": reward_of(a), "seed": a.seed, "value": got["quote_f1"], "run": name}
+        )
+    return rows, missing
 
 
 def seeds_used(outcomes: Cells, counted: dict[str, list[str]], planned: Planned) -> tuple[Cells, dict[str, dict]]:
@@ -1134,6 +1244,11 @@ def main(argv: list[str] | None = None) -> None:
     d = sub.add_parser("add", help="another method's values (replacing a method of that name whole)")
     d.add_argument("--predictions", type=Path, required=True)
     d.add_argument("--values", type=Path, required=True)
+    o = sub.add_parser("outcomes", help="the outcomes file of the tally, from the finished runs of a run list")
+    o.add_argument("--planned", type=Path, required=True, help="the run list (protocol/v2/runs.tsv)")
+    o.add_argument("--runs", type=Path, required=True, help="the folder of the runs (results/v2/runs)")
+    o.add_argument("--not-run", type=Path, help="the runs the order of work dropped (protocol/v2/not_run.tsv)")
+    o.add_argument("--out", type=Path, required=True)
     k = sub.add_parser("count", help="the predicted disagreement pairs that decide whether agreement is a test")
     k.add_argument("--predictions", type=Path, nargs="+", required=True)
     k.add_argument("--counted", action="append", required=True, help="a,b,c for every setting, or SETTING=a,b,c")
@@ -1159,9 +1274,23 @@ def main(argv: list[str] | None = None) -> None:
 
     if a.command == "calls":
         rewards = a.rewards.split(",")
-        items, methods, digests = from_summaries(a.summaries, a.L, rewards)
+        items, methods, digests = from_summaries(a.summaries, a.L, rewards, model_of(a.setting, a.task))
         a.out.write_text(json.dumps(predictions(a.setting, a.task, items, methods, digests, a.L), indent=1) + "\n")
         print(f"{a.setting}: {len(items)} items, {len(rewards)} rewards -> {a.out}")
+        return
+    if a.command == "outcomes":
+        skipped = []
+        if a.not_run is not None:
+            skipped = [line.split("\t")[0] for line in a.not_run.read_text().splitlines() if line and line[0] != "#"]
+        rows, missing = run_outcomes(a.planned, a.runs, skipped)
+        with a.out.open("w", newline="") as f:
+            w = csv.DictWriter(f, ["setting", "reward", "seed", "value", "run"], delimiter="\t", lineterminator="\n")
+            w.writeheader()
+            w.writerows(rows)
+        print(
+            f"{len(rows)} finished runs -> {a.out}; not finished: {len(missing)}"
+            + (f" ({', '.join(missing[:5])}{', ...' if len(missing) > 5 else ''})" if missing else "")
+        )
         return
     if a.command == "count":
         preds = [json.loads(p.read_text()) for p in a.predictions]
@@ -1207,10 +1336,17 @@ def main(argv: list[str] | None = None) -> None:
         files = curve.matching(a.files)
         if not files:
             raise SystemExit(f"no files match {a.files}")
+        model = model_of(pred["setting"], task_of(pred))
+        configs = per_item_configs(pred, files)
+        for spec in a.extra:
+            name = spec.partition("=")[0]
+            if scored_by(a.extra, name) != model:
+                raise SystemExit(f"--extra {spec!r}: score {name} with the setting's model, {model}")
         extra = curve.extras(a.extra)
         got = model_values(task_of(pred), files, a.rewards.split(","), pred["items"], extra, a.extra_items)
         for method, values in got.items():
             pred = add(pred, method, pred["items"], values)
+        pred["provenance"] = {**pred["provenance"], "model_files": configs, "model_extra": list(a.extra)}
         save(pred, f"added {', '.join(MODEL_METHODS)} from {len(files)} files")
     elif a.command == "bar":
         save(add(pred, "bar", pred["items"], {"bar": started_values(a.run, 0, task_of(pred), pred["items"])}), "bar")

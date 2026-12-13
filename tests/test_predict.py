@@ -6,7 +6,7 @@ import random
 import numpy as np
 import pytest
 
-from evidence import code_id, curve, predict, score
+from evidence import code_id, curve, measures, predict, score
 from evidence.evaluate import write_lines
 from evidence.prompt import STARTED, parse
 
@@ -70,14 +70,23 @@ def test_predictions_from_the_curve_summaries(tmp_path):
     assert methods["correlation"]["codes"] == [None] * 59  # it never varies: no correlation
     assert methods["correlation"]["plant"] == [0.5] * 59
     assert set(digests) == {"plant_L24.json", "codes_L24.json"}
-    p = predict.predictions("toy", "codiesp", items, methods, digests, 24)
+    p = predict.predictions("codiesp-Qwen3-4B", "codiesp", items, methods, digests, 24)
     assert p["task"] == "codiesp" and p["L"] == 24 and p["provenance"]["code"] == code_id()
     assert p["methods"]["score"]["pairs"]["plant|codes"]["call"] == 1
     assert p["methods"]["correlation"]["pairs"]["plant|codes"]["call"] is None
     out = tmp_path / "pred.json"
-    args = ["--setting", "toy", "--task", "codiesp", "--summaries", str(tmp_path), "--L", "24"]
+    args = ["--setting", "codiesp-Qwen3-4B", "--task", "codiesp", "--summaries", str(tmp_path), "--L", "24"]
     predict.main(["calls", *args, "--rewards", "plant,codes", "--out", str(out)])
     assert json.loads(out.read_text()) == json.loads(json.dumps(p))
+    with pytest.raises(ValueError, match="not named codiesp-MODEL"):
+        predict.main(["calls", *args[2:], "--setting", "toy", "--rewards", "plant,codes", "--out", str(out)])
+    frozen = summary(
+        "frozen", [(n, 0.4, 0.1, 1) for n in notes], extra=["frozen=evidence.predict:frozen_copy:Qwen3-4B"]
+    )
+    (tmp_path / "frozen_L24.json").write_text(json.dumps(frozen))
+    assert predict.from_summaries(tmp_path, 24, ["plant", "frozen"], "Qwen3-4B")[0] == [[n, "x"] for n in notes]
+    with pytest.raises(ValueError, match="frozen was scored with Qwen3-4B, not the setting's model Llama"):
+        predict.from_summaries(tmp_path, 24, ["plant", "frozen"], "Llama-3.1-8B-Instruct")
     for bad, match in ((summary("plant", [], weights="pi0"), "uniform"), (summary("plant", [], L=32), "L")):
         (tmp_path / "plant_L24.json").write_text(json.dumps(bad))
         with pytest.raises(ValueError, match=match):  # weighed by a model, or at another cap: refused
@@ -97,7 +106,7 @@ def test_adding_one_reward_changes_no_other_call(tmp_path):
     rng = random.Random(5)
     items = [[f"n{i}", "x"] for i in range(60)]
     p = predict.predictions(
-        "toy", "toy", items, {"score": {"a": noisy(0.5, 60, rng), "b": noisy(0.45, 60, rng)}}, {}, 24
+        "toy-Qwen3-4B", "toy", items, {"score": {"a": noisy(0.5, 60, rng), "b": noisy(0.45, 60, rng)}}, {}, 24
     )
     got = predict.add_reward(p, "score", "c", [*items[:50], ["elsewhere", "x"]], noisy(0.9, 51, rng))
     assert got["methods"]["score"]["pairs"]["a|b"] == p["methods"]["score"]["pairs"]["a|b"]
@@ -111,7 +120,29 @@ def test_adding_one_reward_changes_no_other_call(tmp_path):
     assert both["methods"]["score"]["values"]["frozen"] == [0.3] * 50 + [None] * 10
     assert both["methods"]["correlation"]["values"]["frozen"] == [0.2] * 50 + [None] * 10
     assert both["methods"]["score"]["pairs"]["a|b"] == p["methods"]["score"]["pairs"]["a|b"]
-    assert "frozen_L24.json" in both["provenance"]["summaries"]
+    assert "frozen_L24.json" in both["provenance"]["summaries"] and "scored_by" not in both["provenance"]
+    rows = [(f"n{i}", 0.3, 0.2, 1) for i in range(50)]
+    for model in ("Qwen3-4B", "Llama-3.1-8B-Instruct"):  # the frozen copy, scored with a model named on its line
+        path.write_text(json.dumps(summary("frozen", rows, extra=[f"frozen=evidence.predict:frozen_copy:{model}"])))
+        if model == "Qwen3-4B":
+            assert predict.add_summary(p, path)["provenance"]["scored_by"] == {"frozen": "Qwen3-4B"}
+        else:
+            with pytest.raises(
+                ValueError, match=r"scored with Llama-3\.1-8B-Instruct, not the setting's model Qwen3-4B"
+            ):
+                predict.add_summary(p, path)
+
+
+def test_the_model_of_a_setting_and_of_a_reward_from_a_model():
+    assert predict.model_of("toxicspans-Llama-3.1-8B-Instruct", "toxicspans") == "Llama-3.1-8B-Instruct"
+    with pytest.raises(ValueError, match="not named codiesp-MODEL"):
+        predict.model_of("toy", "codiesp")
+    extra = ["frozen=evidence.predict:frozen_copy:Qwen3-4B", "judge=judge:make"]
+    assert predict.scored_by(extra, "frozen") == "Qwen3-4B" and predict.scored_by(extra, "codes") is None
+    with pytest.raises(ValueError, match="does not name the model"):
+        predict.scored_by(extra, "judge")
+    with pytest.raises(ValueError, match="name the frozen copy's model"):
+        predict.frozen_copy()
 
 
 def test_outcome_rules_and_kendall():
@@ -601,6 +632,52 @@ def test_the_starting_model_s_methods(corpus, tmp_path):
         assert some[m]["frozen"] == [v if k in first else None for k, v in zip(keys, got[m]["frozen"], strict=True)]
         assert some[m]["human"] == got[m]["human"]
     assert [i for i, v in enumerate(some["start"]["frozen"]) if v is not None] == scored[:1] and len(scored) > 1
+
+    pred = predict.predictions("codiesp-Qwen3-4B", "codiesp", keys, {"score": got["start"]}, {}, 4)
+    with pytest.raises(ValueError, match=r"no config_0of1\.json beside it"):
+        predict.per_item_configs(pred, [path])
+    cfg = {"model": "Qwen3-4B", "task": "codiesp", "split": "dev", "items": "probe", "L": 4, "samples": 16, "code": "c"}
+    (tmp_path / "config_0of1.json").write_text(json.dumps(cfg))
+    assert predict.per_item_configs(pred, [path])["candidates_0of1.jsonl.gz"]["samples"] == 16
+    pf = tmp_path / "pred.json"
+    pf.write_text(json.dumps(pred))
+    model = ["model", "--predictions", str(pf), "--files", str(path), "--rewards", ",".join(names)]
+    with pytest.raises(SystemExit, match="score frozen with the setting's model, Qwen3-4B"):
+        predict.main([*model, "--extra", "frozen=evidence.predict:frozen_copy:Llama-3.1-8B-Instruct"])
+    for key, value in (("model", "Llama-3.1-8B-Instruct"), ("L", 24), ("items", "50")):
+        (tmp_path / "config_0of1.json").write_text(json.dumps({**cfg, key: value}))
+        with pytest.raises(ValueError, match=f"{key} is"):
+            predict.per_item_configs(pred, [path])
+
+
+def test_the_outcomes_from_the_runs(corpus, tmp_path):
+    common = "--model Qwen3-4B --task codiesp --arm plant --steps 150 --lr 5e-5 --final test"
+    planned = tmp_path / "runs.tsv"
+    lines = [f"plant_s{k}\ttrain {common} --seed {k}\n" for k in (1, 2, 3)]
+    planned.write_text("".join(lines) + "sft_s1\tsft --model Qwen3-4B --source best --seed 1\n")
+    runs = tmp_path / "runs"
+    (name, a), *_ = predict.training_runs(planned)
+    config = {k: predict.as_config(v) for k, v in vars(a).items() if k != "out"} | {"code": code_id()}
+    folder = runs / name
+    folder.mkdir(parents=True)
+    (folder / "config.json").write_text(json.dumps(config))
+    said = {("T1", "J45.909"): ' "Tos y fiebre"', ("T1", "R50.9"): ' "fiebre"'}
+    write_lines(folder / "started_test.jsonl.gz", [[n, label, t] for (n, label), t in said.items()])
+    (folder / "done").write_text("")
+    (runs / "plant_s2").mkdir()  # begun, not finished
+    rows, missing = predict.run_outcomes(planned, runs, skipped=["plant_s3"])
+    want = measures.run_measures(folder, "test", "codiesp", measures.yes_items("test", "codiesp"), None)["quote_f1"]
+    assert rows == [{"setting": "codiesp-Qwen3-4B", "reward": "plant", "seed": 1, "value": want, "run": "plant_s1"}]
+    assert missing == ["plant_s2"]
+    out = tmp_path / "outcomes.tsv"
+    predict.main(["outcomes", "--planned", str(planned), "--runs", str(runs), "--out", str(out)])
+    assert predict.read_outcomes(out) == {("codiesp-Qwen3-4B", "plant"): {1: want}}
+    (folder / "config.json").write_text(json.dumps({**config, "seed": 2}))
+    with pytest.raises(ValueError, match="seed is 2, not the run list's 1"):
+        predict.run_outcomes(planned, runs)
+    (folder / "config.json").write_text(json.dumps({**config, "code": "0" * 16}))
+    with pytest.raises(ValueError, match="made by code 0000000000000000"):
+        predict.run_outcomes(planned, runs)
 
 
 def test_the_frozen_copy_scores_a_reply_as_training_does(corpus, policy):
