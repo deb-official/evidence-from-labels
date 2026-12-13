@@ -57,6 +57,8 @@ def test_a_later_lock_may_change_what_an_earlier_one_names(tmp_path, capsys):
     assert lock.main([], tmp_path) == 0  # a run the order of work dropped, with its reason
     put(tmp_path, {"results/runs/r1/config.json": json.dumps({"code": "c9"})})
     assert lock.main([], tmp_path) == 1 and "results/runs/r1 was made by other code" in capsys.readouterr().out
+    put(tmp_path, {"protocol/codes.tsv": "# code\tdate\tamendment\nc9\t2027-01-02\tamendment 1\n"})
+    assert lock.main([], tmp_path) == 0  # an id that an amendment allows
 
 
 def test_a_new_lock_names_the_protocol_its_lists_predictions_and_code(tmp_path):

@@ -320,7 +320,8 @@ def test_the_tally_takes_the_bar_missing_pairs_and_short_settings():
     preds = [toy_setting("s1", rng, TRUTH, REVERSED), toy_setting("s2", rng, TRUTH, REVERSED)]
     items = preds[0]["items"]
     agreement = preds[0]["methods"]["agreement"]["values"]
-    preds[0] = predict.add(preds[0], "agreement", items, {r: agreement[r] for r in REWARDS[:-1]})  # no r5
+    few = agreement["r5"][:20] + [None] * (len(items) - 20)  # r5 on 20 items: too few to call a pair with it
+    preds[0] = predict.add(preds[0], "agreement", items, {**agreement, "r5": few})
     bar = {"bar": noisy(0.5, len(items), rng, 0.02)}
     preds = [predict.with_pass_fail(predict.add(p, "bar", items, bar)) for p in preds]
     outcomes = outcome_cells(TRUTH, rng)
@@ -415,6 +416,101 @@ def test_agreement_s_count_is_recorded_once():
     assert not got["methods"]["agreement"]["against_score"]["test"] and got["count"]["methods"] == without["methods"]
 
 
+def test_the_tally_keeps_the_locked_predictions():
+    rng = random.Random(13)
+    preds = [toy_setting("s1", rng, TRUTH, REVERSED), toy_setting("s2", rng, TRUTH, REVERSED)]
+    locked = {p["setting"]: json.loads(json.dumps(p)) for p in preds}  # the files as the lock holds them
+    outcomes = outcome_cells(TRUTH, rng)
+    counted = {"s1": REWARDS, "s2": REWARDS}
+    items = preds[0]["items"]
+    later = predict.add_reward(preds[0], "score", "late", items, noisy(0.5, len(items), rng, 0.02))  # an addendum
+    later = predict.add_reward(later, "correlation", "late", items, noisy(0.1, len(items), rng, 0.02))
+    later = predict.add(later, "start", items, preds[0]["methods"]["score"]["values"])
+    predict.check_locked(later, locked["s1"])  # what the addenda add is not compared
+    assert tally([later, preds[1]], outcomes, counted, planned(outcomes), locked=locked)["promoted"]
+    moved = json.loads(json.dumps(preds[0]))
+    moved["methods"]["score"]["values"]["r0"][0] += 0.01
+    with pytest.raises(ValueError, match="s1: score's values of r0 are not the locked ones"):
+        tally([moved, preds[1]], outcomes, counted, planned(outcomes), locked=locked)
+    flipped = json.loads(json.dumps(preds[0]))
+    flipped["methods"]["correlation"]["pairs"]["r0|r1"]["call"] *= -1
+    with pytest.raises(ValueError, match=r"correlation's call on r0\|r1 is not the locked one"):
+        predict.check_locked(flipped, locked["s1"])
+    ordered = predict.development(preds[0], {"r0": [0.8, 0.81], "r1": [0.6, 0.61]})  # an order the lock lacks
+    with pytest.raises(ValueError, match="the development order is not the locked one"):
+        predict.check_locked(ordered, locked["s1"])
+    with pytest.raises(ValueError, match="the items are not the locked ones"):
+        predict.check_locked({**preds[0], "items": items[1:]}, locked["s1"])
+    with pytest.raises(ValueError, match="the locked file is that of s2"):
+        predict.check_locked(preds[0], locked["s2"])
+    with pytest.raises(ValueError, match="s2: no locked predictions"):
+        tally(preds, outcomes, counted, planned(outcomes), locked={"s1": locked["s1"]})
+
+
+def test_the_count_records_every_list_and_stops_without_a_pass():
+    rng = random.Random(14)
+    preds = [toy_setting(s, rng, TRUTH, REVERSED) for s in ("s1", "s2", "hotel")]
+    outcomes = outcome_cells(TRUTH, rng, settings=("s1", "s2", "hotel"))
+    counted = dict.fromkeys(("s1", "s2", "hotel"), REWARDS)
+    count = predict.disagreement_count(preds, counted, ["hotel"])
+    assert count["pass_fail_only"] == {"hotel": REWARDS} and list(count["counted"]) == ["s1", "s2"]
+    fewer = {**counted, "hotel": REWARDS[:-1]}  # a reward left out of hotel's list after the count
+    with pytest.raises(ValueError, match="not those the tally counts"):
+        predict.tally(preds, outcomes, fewer, planned(outcomes), pass_fail_only=["hotel"], count=count)
+    preview = {**count, "preview": True}
+    with pytest.raises(ValueError, match="a preview, which decides nothing"):
+        predict.tally(preds, outcomes, counted, planned(outcomes), pass_fail_only=["hotel"], count=preview)
+    items = preds[0]["items"]
+    agreement = preds[0]["methods"]["agreement"]["values"]
+    no_r5 = predict.add(preds[0], "agreement", items, {r: v for r, v in agreement.items() if r != "r5"})
+    with pytest.raises(ValueError, match="s1: agreement has no values for r5"):  # its pass is missing
+        predict.disagreement_count([no_r5, *preds[1:]], counted, ["hotel"])
+    with_codes = {"s1": [*REWARDS, "codes"], "s2": REWARDS}  # answer only needs no values: it never varies
+    assert predict.disagreement_count(preds[:2], with_codes)["methods"]["agreement"]["count"] == 30
+    bar = {"bar": noisy(0.5, len(items), rng, 0.02)}
+    one = predict.with_pass_fail(predict.add(preds[0], "bar", items, bar))
+    with pytest.raises(ValueError, match="no bar for s2, hotel"):  # a setting without its bar would say nothing
+        predict.pass_fail([one, *preds[1:]], {}, counted)
+
+
+def test_the_arguments_that_change_memory_use_only():
+    from evidence import train
+
+    marked = sorted(a.dest for a in train.arguments()._actions if (a.help or "").endswith("(memory only)"))
+    assert marked == sorted(predict.MEMORY_ONLY)
+
+
+def test_the_order_at_450_updates(tmp_path):
+    common = "--model Qwen3-4B --task toxicspans --steps 450 --lr 5e-5 --final test"
+    planned = tmp_path / "runs.tsv"
+    arms = ("plant", "brevity", "codes")
+    lines = [f"{arm}450_s{k}\ttrain {common} --arm {arm} --seed {k}\n" for arm in arms for k in (1, 2, 3)]
+    short = "plant_s1\ttrain --model Qwen3-4B --task toxicspans --arm plant --seed 1 --final test\n"
+    planned.write_text("".join(lines) + short)
+    runs = tmp_path / "runs"
+    at = {"plant": (0.60, 0.50), "brevity": (0.40, 0.55), "codes": (0.30, 0.31)}  # labels and brevity swap
+    for name, a in predict.listed_runs(planned):
+        if a.steps != 450 or name == "codes450_s3":  # answer only's third seed has not finished
+            continue
+        folder = runs / name
+        folder.mkdir(parents=True)
+        config = {k: predict.as_config(v) for k, v in vars(a).items() if k != "out"} | {"code": code_id()}
+        (folder / "config.json").write_text(json.dumps(config))
+        values = zip((150, 450), at[a.arm], strict=True)
+        evals = [{"step": k, "split": "dev", "quote_f1": v + 0.001 * a.seed} for k, v in values]
+        (folder / "evals.jsonl").write_text("".join(json.dumps(e) + "\n" for e in evals))
+        (folder / "done").write_text("")
+    got = predict.long_order(planned, runs)
+    s = got["settings"]["toxicspans-Qwen3-4B"]
+    assert got["not_finished"] == ["codes450_s3"] and s["rewards"]["plant"]["seeds"] == [1, 2]
+    assert s["rewards"]["plant"]["at_150"] == pytest.approx([0.601, 0.602])
+    assert s["pairs"]["brevity|plant"] == {"at_150": -1, "at_450": 1} and s["opposite"] == ["brevity|plant"]
+    assert s["pairs"]["codes|plant"] == {"at_150": -1, "at_450": -1} and got["differs"]
+    out = tmp_path / "long.json"
+    predict.main(["long-order", "--planned", str(planned), "--runs", str(runs), "--out", str(out)])
+    assert json.loads(out.read_text())["differs"]
+
+
 def test_every_tally_is_also_given_without_label_recall():
     rng = random.Random(13)
     truth = {"codes": 0.3, "plant": 0.7, "recall": 0.5, "brevity": 0.4}
@@ -477,14 +573,32 @@ def test_the_count_and_the_pass_fail_calls_from_the_command_line(tmp_path):
     files = [tmp_path / f"{p['setting']}.json" for p in preds]
     for f, p in zip(files, preds, strict=True):
         f.write_text(json.dumps(p))
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    for p in preds:
+        (locked / f"{p['setting']}.json").write_text(json.dumps(p))
     out = tmp_path / "count.json"
-    args = ["count", "--predictions", *map(str, files), "--out", str(out)]
+    args = ["count", "--predictions", *map(str, files), "--locked", str(locked), "--out", str(out)]
     predict.main([*args, "--counted", ",".join(REWARDS)])
     got = json.loads(out.read_text())
     assert got["methods"]["agreement"]["count"] == 2 and set(got["provenance"]["predictions"]) == {"s1.json", "s2.json"}
+    assert got["preview"] is False and got["pass_fail_only"] == {}
     predict.main([*args, "--counted", ",".join(REWARDS)])  # the same count again: no change
     with pytest.raises(SystemExit, match="recorded once"):
         predict.main([*args, "--counted", ",".join(REWARDS[1:])])
+    with pytest.raises(SystemExit, match="recorded once"):  # the same pairs from other lists: compared too
+        predict.main([*args, "--counted", ",".join(REWARDS), "--counted", f"s1={','.join([*REWARDS, 'codes'])}"])
+    preview = tmp_path / "preview.json"
+    predict.main([*args[:-1], str(preview), "--counted", ",".join(REWARDS), "--preview"])
+    assert json.loads(preview.read_text())["preview"] is True
+    moved = {**preds[1], "items": preds[1]["items"][1:]}
+    files[1].write_text(json.dumps(moved))
+    with pytest.raises(ValueError, match="s2: the items are not the locked ones"):
+        predict.main([*args[:-1], str(tmp_path / "other.json"), "--counted", ",".join(REWARDS)])
+    files[1].write_text(json.dumps(preds[1]))
+    (locked / "s2.json").unlink()
+    with pytest.raises(SystemExit, match="no locked predictions for s2"):
+        predict.main([*args[:-1], str(tmp_path / "other.json"), "--counted", ",".join(REWARDS)])
     items = preds[0]["items"]
     bar = tmp_path / "bar.json"
     bar.write_text(json.dumps({"method": "bar", "items": items, "values": {"bar": [0.5] * len(items)}}))
@@ -520,6 +634,8 @@ def test_the_swap_test_the_pair_record_and_the_frozen_copy():
     assert tally(low, outcomes, counted, planned(outcomes))["frozen"]["contradicts"]
     bar = {"bar": noisy(0.9, len(top[0]["items"]), rng, 0.02)}  # the frozen copy predicted to fail; it passes
     top[0] = predict.with_pass_fail(predict.add(top[0], "bar", top[0]["items"], bar))
+    low_bar = {"bar": noisy(0.1, len(top[1]["items"]), rng, 0.02)}  # every reward predicted to pass: all right
+    top[1] = predict.with_pass_fail(predict.add(top[1], "bar", top[1]["items"], low_bar))
     frozen = tally(top, outcomes, counted, planned(outcomes))["frozen"]
     assert frozen["pass_fail_wrong_in"] == ["s1"] and frozen["contradicts"]
 
@@ -717,7 +833,8 @@ def test_the_outcomes_from_the_runs(corpus, tmp_path):
     common = "--model Qwen3-4B --task codiesp --arm plant --steps 150 --lr 5e-5 --final test"
     planned = tmp_path / "runs.tsv"
     lines = [f"plant_s{k}\ttrain {common} --seed {k}\n" for k in (1, 2, 3)]
-    planned.write_text("".join(lines) + "sft_s1\tsft --model Qwen3-4B --source best --seed 1\n")
+    top_up = "exact_s3\ttrain --model Qwen3-4B --task codiesp --arm exact --seed 3\n"  # no test evaluation
+    planned.write_text("".join(lines) + "sft_s1\tsft --model Qwen3-4B --source best --seed 1\n" + top_up)
     runs = tmp_path / "runs"
     (name, a), *_ = predict.training_runs(planned)
     config = {k: predict.as_config(v) for k, v in vars(a).items() if k != "out"} | {"code": code_id()}
@@ -732,20 +849,39 @@ def test_the_outcomes_from_the_runs(corpus, tmp_path):
     (runs / "plant_s2").mkdir()  # begun, not finished
     rows, missing, failed = predict.run_outcomes(planned, runs, skipped=["plant_s3"])
     want = measures.run_measures(folder, "test", "codiesp", measures.yes_items("test", "codiesp"), None)["quote_f1"]
-    assert rows == [{"setting": "codiesp-Qwen3-4B", "reward": "plant", "seed": 1, "value": want, "run": "plant_s1"}]
+    row = {"setting": "codiesp-Qwen3-4B", "reward": "plant", "seed": 1, "value": want, "run": "plant_s1"}
+    assert rows == [{**row, "code": code_id()}]
     assert missing == ["plant_s2"] and failed == []
     out = tmp_path / "outcomes.tsv"
-    predict.main(["outcomes", "--planned", str(planned), "--runs", str(runs), "--out", str(out)])
+    absent = tmp_path / "not_run.tsv"
+    predict.main(
+        ["outcomes", "--planned", str(planned), "--runs", str(runs), "--not-run", str(absent), "--out", str(out)]
+    )
     assert predict.read_outcomes(out) == {("codiesp-Qwen3-4B", "plant"): {1: want}}
+    assert out.read_text().splitlines()[0].split("\t")[-1] == "code" and predict.outcome_codes(out) == {code_id(): 1}
     (folder / "steps.jsonl").write_text(steps + json.dumps({"step": 3, "grad_norm": float("nan")}) + "\n")
     assert predict.run_outcomes(planned, runs, skipped=["plant_s3"]) == ([], ["plant_s2"], ["plant_s1"])  # failed
     (folder / "steps.jsonl").write_text(steps)
+    top = runs / "exact_s3"  # a run without an outcome that failed is listed too
+    top.mkdir()
+    (top / "steps.jsonl").write_text(json.dumps({"step": 0, "grad_norm": float("inf")}) + "\n")
+    (top / "done").write_text("")
+    assert predict.run_outcomes(planned, runs, skipped=["plant_s3"])[2] == ["exact_s3"]
+    (folder / "config.json").write_text(json.dumps({**config, "budget": 8000, "eval_batch": 32}))  # memory only
+    assert predict.run_outcomes(planned, runs, skipped=["plant_s3"])[0] == [{**row, "code": code_id()}]
     (folder / "config.json").write_text(json.dumps({**config, "seed": 2}))
     with pytest.raises(ValueError, match="seed is 2, not the run list's 1"):
         predict.run_outcomes(planned, runs)
     (folder / "config.json").write_text(json.dumps({**config, "code": "0" * 16}))
     with pytest.raises(ValueError, match="made by code 0000000000000000"):
         predict.run_outcomes(planned, runs)
+    codes = tmp_path / "codes.tsv"  # an amendment allows that id
+    codes.write_text("# code\tdate\tamendment\n" + "0" * 16 + "\t2027-01-02\tamendment 1\n")
+    assert predict.read_codes(codes) == ["0" * 16] and predict.read_codes(tmp_path / "none.tsv") == []
+    rows = predict.run_outcomes(planned, runs, skipped=["plant_s3"], allowed=predict.read_codes(codes))[0]
+    assert rows == [{**row, "code": "0" * 16}]
+    predict.main(["outcomes", "--planned", str(planned), "--runs", str(runs), "--codes", str(codes), "--out", str(out)])
+    assert predict.outcome_codes(out) == {"0" * 16: 1}
 
 
 def test_the_frozen_copy_scores_a_reply_as_training_does(corpus, policy):

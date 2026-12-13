@@ -11,7 +11,8 @@ too. The earlier lock's copy is then checked as it stands in the commit that add
 repository's history (not a shallow clone). v2's lock also names the development order's outcomes
 (protocol/v2/development.tsv), from which its fixed calls come, and the selection rule's outcomes
 (protocol/v2/selection/), from which its slates come. v2's addenda go into protocol/v2/addenda/, never into
-the locked predictions; a v2 run that the order of work dropped is named, with the reason, in protocol/v2/not_run.tsv.
+the locked predictions; a v2 run that the order of work dropped is named, with the reason, in protocol/v2/not_run.tsv;
+a code id that an amendment allows besides the lock's is named, with the amendment, in the protocol's codes.tsv.
 
 Usage: python scripts/ci/check_lock.py               check every lock
        python scripts/ci/check_lock.py --write v2    make protocol v2's lock (once, before its runs)
@@ -125,6 +126,7 @@ def check(root: Path) -> tuple[list[str], list[str]]:
                 bad.append(f"{f}: the copy in {commit[:7]}, the {version} lock's commit, is not the one it names")
         runs = [r for name in lists if name == "runs.tsv" for r in listed(root / folder / name)]
         skipped = set(listed(root / folder / "not_run.tsv"))
+        allowed = {lock["code"], *listed(root / folder / "codes.tsv")}  # ids that amendments allow
         if (root / results).is_dir():
             for r in runs:
                 out = root / results / r
@@ -132,7 +134,7 @@ def check(root: Path) -> tuple[list[str], list[str]]:
                     bad += [] if r in skipped else [f"{results}/{r} is missing"]
                 elif not (out / "done").exists():
                     bad.append(f"{results}/{r} did not finish")
-                elif made_by(out) != lock["code"]:
+                elif made_by(out) not in allowed:
                     bad.append(f"{results}/{r} was made by other code")
         good.append(
             f"{version} lock of {lock['locked']}: {len(lock['files'])} files unchanged"

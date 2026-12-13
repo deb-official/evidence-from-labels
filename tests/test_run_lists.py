@@ -8,7 +8,7 @@ import pytest
 from evidence import curve, predict, sft, train
 
 ROOT = Path(__file__).resolve().parents[1]
-NOT_RUN_LISTS = ("development.tsv", "not_run.tsv")  # the development order's outcomes; the runs dropped, with why
+NOT_RUN_LISTS = ("development.tsv", "not_run.tsv", "codes.tsv")  # development's outcomes; runs dropped; allowed ids
 LISTS = sorted(p for p in (ROOT / "protocol").rglob("*.tsv") if p.name not in NOT_RUN_LISTS)
 
 

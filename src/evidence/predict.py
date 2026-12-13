@@ -12,11 +12,13 @@
     python -m evidence.predict development --predictions FILE --outcomes protocol/v2/development.tsv
     python -m evidence.predict add --predictions FILE --values FILE
     python -m evidence.predict outcomes --planned protocol/v2/runs.tsv --runs results/v2/runs \
-        [--not-run protocol/v2/not_run.tsv] --out FILE
-    python -m evidence.predict count --predictions FILE [FILE ...] --counted [SETTING=]a,b,c \
-        [--pass-fail-only SETTING] --out FILE
-    python -m evidence.predict tally --predictions FILE [FILE ...] --outcomes FILE --counted [SETTING=]a,b,c \
-        --planned FILE [--pass-fail-only SETTING] [--count FILE] [--rule se|welch] --out FILE
+        [--not-run protocol/v2/not_run.tsv] [--codes protocol/v2/codes.tsv] --out FILE
+    python -m evidence.predict long-order --planned protocol/v2/runs.tsv --runs results/v2/runs \
+        [--codes protocol/v2/codes.tsv] --out FILE
+    python -m evidence.predict count --predictions FILE [FILE ...] --locked protocol/v2/predictions \
+        --counted [SETTING=]a,b,c [--pass-fail-only SETTING] [--preview] --out FILE
+    python -m evidence.predict tally --predictions FILE [FILE ...] --locked protocol/v2/predictions --outcomes FILE \
+        --counted [SETTING=]a,b,c --planned FILE [--pass-fail-only SETTING] [--count FILE] [--rule se|welch] --out FILE
 
 A method gives each reward a value on each item of a setting's development probe, or none (None) where it has no
 value there. Its number for a reward is the mean of its values; the difference of two rewards is the mean, over the
@@ -68,20 +70,27 @@ quote F1 after STEPS updates, from its evals.jsonl, with its name and code id). 
 (a JSON file with "method", "items" and "values"); it replaces a method whole.
 
 outcomes writes the tally's outcomes file from a run list's training runs of STEPS updates: for each finished run
-(its folder has a "done" file), checked to have been made by this code with the run list's arguments, its setting,
-reward, seed and test quote F1 (measures.run_measures), and its name; it lists the runs not finished, less those that
-the order of work dropped (--not-run), and the runs that failed (a gradient norm in steps.jsonl that is not finite),
-which give no outcome.
+(its folder has a "done" file), checked to have been made by this code, or by a code id that an amendment allows
+(--codes, protocol/v2/codes.tsv), with the run list's arguments (those that change memory use only may differ), its
+setting, reward, seed, test quote F1 (measures.run_measures), name and code id; it lists the runs not finished, less
+those that the order of work dropped (--not-run; a missing file drops none), and every finished training run of the
+list that failed (a gradient norm in steps.jsonl that is not finite), which gives no outcome. long-order reads the
+runs of LONG updates the same way and gives the order at LONG against the order at STEPS (long_order).
 
-count records, once, before the first counted training run, the counted pairs over the settings that give pairs that
-each method of NO_TEST_BELOW (agreement) and the score both call (a tie is a call) and call differently: the pairs,
-their count, whether the comparison is a test (at least MIN_PAIRS), and the counted lists it used; it stops if its
-file holds another count. The frozen copy's pairs are in it when the frozen copy is in H1 at that time (its P
-committed), and so in the counted lists. The tally takes the file (--count) and stops if its lists are not the
-tally's counted lists, or if the predictions now give other pairs on them.
+count records, once, after every addendum and before the first counted training run, the counted pairs over the
+settings that give pairs that each method of NO_TEST_BELOW (agreement) and the score both call (a tie is a call) and
+call differently: the pairs, their count, whether the comparison is a test (at least MIN_PAIRS), and the counted lists
+of every setting it was given, the pass/fail-only ones too; it stops if its file holds another count, if a method has
+no values for a counted reward other than answer only, or if a predictions file does not keep its locked file
+(--locked; check_locked). The frozen copy's pairs are in it when the frozen copy is in H1 at that time (its P
+committed), and so in the counted lists. With --preview it writes a preview, which decides nothing. The tally takes
+the file (--count) and stops if it is a preview, if its lists are not the tally's counted lists, or if the predictions
+now give other pairs on them.
 
-tally reads the predictions files (one per setting), the outcomes (a TSV: setting, reward, seed, value; the value is
-the run's test quote F1 after STEPS updates) and the planned runs (a run list, protocol/v2/runs.tsv: its training runs
+tally reads the predictions files (one per setting), each checked against its locked file (--locked: the items, the
+score's and the correlation's values and calls on the locked rewards, and the development order must be the locked
+ones), the outcomes (a TSV: setting, reward, seed, value; the value is the run's test quote F1 after STEPS updates;
+the runs' code ids are reported) and the planned runs (a run list, protocol/v2/runs.tsv: its training runs
 of STEPS updates, by setting_of and reward_of). Each setting's tally uses every planned seed of its counted cells
 (setting, reward) once each has a value for all of them; until then, seeds 1 to k in every counted cell, the same seeds
 in each, k the largest number for which every counted cell has values for seeds 1 to k. A setting with fewer than
@@ -116,7 +125,8 @@ place when, in a setting that gives pairs, its pass/fail call is wrong on a deci
 setting: Kendall's tau-b of each method's numbers against the outcome means, over the rewards it gives a number (with
 their count); and, for settings of one task, the pairs decided in opposite directions (two or more: the orders differ).
 Given a "bar" method: the recorded pass/fail calls against answer only (BASELINE) in every setting, the pass/fail-only
-ones included (the tally stops if they are missing, or if the data now give other calls); H2 per setting (it fails when
+ones included (the tally stops if a setting has no bar while another has one, if the calls are missing, or if the data
+now give other calls; on the command line every setting must have its bar); H2 per setting (it fails when
 the score is wrong on two or more decided rewards, however few are decided; otherwise, with fewer than H2_DECIDED
 decided, it is no test; else it holds when the score is right on every decided reward, and is right on all but one when
 wrong on one); right of decided over all settings with its exact binomial interval, and the undecided; and the agreement
@@ -150,6 +160,8 @@ MIN_ITEMS = 30  # fewer items with values on both rewards: no call
 OUTCOME_SE = 2.0  # outcome means closer than this many standard errors of the difference: a tie
 MIN_SEEDS = 3  # a setting whose tally would use fewer seeds per cell leaves it
 STEPS = 150  # the updates of a counted run
+LONG = 450  # the updates of a long run: the order at LONG is read from dev quote F1 at STEPS and LONG (long_order)
+MEMORY_ONLY = ("eval_batch", "budget", "checkpointing")  # train.py's arguments that change memory use only
 MIN_PAIRS = 12  # being ahead of a method needs at least this many disagreement pairs with it
 SIGN_ALPHA = 0.05  # and the exact one-sided sign test at 1/2 over the pairs where exactly one is right
 PROMOTE_AGAINST = ("agreement", "correlation")
@@ -799,10 +811,9 @@ def setting_of(a: argparse.Namespace) -> str:
     return f"{a.task}-{a.model}"
 
 
-def training_runs(path: Path) -> list[tuple[str, argparse.Namespace]]:
-    """A run list's training runs of STEPS updates with the test evaluation, the ones that have an outcome: each one's
-    name and arguments. A run list has one run per line: its name, a tab, and the module with its arguments
-    (slurm/runs.sbatch); lines of other modules are not read."""
+def listed_runs(path: Path) -> list[tuple[str, argparse.Namespace]]:
+    """Every training run of a run list: each one's name and arguments. A run list has one run per line: its name, a
+    tab, and the module with its arguments (slurm/runs.sbatch); lines of other modules are not read."""
     from evidence import train  # the training module, for its arguments only
 
     out = []
@@ -814,10 +825,13 @@ def training_runs(path: Path) -> list[tuple[str, argparse.Namespace]]:
         if module != "train":
             continue
         ap = train.arguments()
-        a = train.checked(ap, ap.parse_args([*argv, "--out", name]))
-        if a.steps == STEPS and "test" in a.final.split(","):
-            out.append((name, a))
+        out.append((name, train.checked(ap, ap.parse_args([*argv, "--out", name]))))
     return out
+
+
+def training_runs(path: Path) -> list[tuple[str, argparse.Namespace]]:
+    """A run list's training runs of STEPS updates with the test evaluation, the ones that have an outcome."""
+    return [(name, a) for name, a in listed_runs(path) if a.steps == STEPS and "test" in a.final.split(",")]
 
 
 def planned_runs(path: Path) -> Planned:
@@ -844,38 +858,117 @@ def not_finite(folder: Path) -> bool:
     return any(not math.isfinite(json.loads(line).get("grad_norm", 0.0)) for line in lines if line)
 
 
-def run_outcomes(planned: Path, runs: Path, skipped: Sequence[str] = ()) -> tuple[list[dict], list[str], list[str]]:
+def read_codes(path: Path | None) -> list[str]:
+    """The code ids that amendments allow besides the lock's (protocol/v2/codes.tsv: one per line, the id first, then
+    the amendment's date and name, tab-separated; lines from # on are comments). None or a missing file: none."""
+    if path is None or not path.exists():
+        return []
+    return [line.split("\t")[0] for line in path.read_text().splitlines() if line.strip() and line[0] != "#"]
+
+
+def checked_config(folder: Path, a: argparse.Namespace, allowed: Sequence[str] = ()) -> dict:
+    """A finished run's config.json, checked: made by this code or by a code id that an amendment allows, with the run
+    list's arguments (those that change memory use only, MEMORY_ONLY, may differ)."""
+    config = json.loads((folder / "config.json").read_text())
+    if config.get("code") not in (code_id(), *allowed):
+        raise ValueError(f"{folder}: made by code {config.get('code')}, not this code ({code_id()}) or an allowed one")
+    for key, value in vars(a).items():
+        if key not in ("out", *MEMORY_ONLY) and config.get(key) != as_config(value):
+            raise ValueError(f"{folder}: {key} is {config.get(key)!r}, not the run list's {as_config(value)!r}")
+    return config
+
+
+def run_outcomes(
+    planned: Path, runs: Path, skipped: Sequence[str] = (), allowed: Sequence[str] = ()
+) -> tuple[list[dict], list[str], list[str]]:
     """The outcome of each finished training run of STEPS updates in a run list (training_runs), from its folder in
-    runs: its setting, reward, seed and test quote F1 (measures.run_measures' quote_f1, over the yes items with marks).
-    A run is finished when its folder has a "done" file; it must then have been made by this code (the code id), with
-    the run list's arguments. Also returned: the runs not finished, less those named in skipped (dropped by the order
-    of work, with their reason, in not_run.tsv); and the runs that failed, finished with a gradient norm that is not
-    finite (not_finite), which give no outcome."""
+    runs: its setting, reward, seed, test quote F1 (measures.run_measures' quote_f1, over the yes items with marks),
+    name and code id. A run is finished when its folder has a "done" file; it must then have been made by this code or
+    an allowed one, with the run list's arguments (checked_config). Also returned: the runs not finished, less those
+    named in skipped (dropped by the order of work, with their reason, in not_run.tsv); and every finished training run
+    of the list that failed, with a gradient norm that is not finite (not_finite), which gives no outcome."""
     from evidence import measures
 
     rows, missing, failed, xs = [], [], [], {}
-    for name, a in training_runs(planned):
+    counted = {name for name, _ in training_runs(planned)}
+    for name, a in listed_runs(planned):
         folder = runs / name
         if not (folder / "done").exists():
-            if name not in skipped:
+            if name in counted and name not in skipped:
                 missing.append(name)
             continue
-        config = json.loads((folder / "config.json").read_text())
-        if config.get("code") != code_id():
-            raise ValueError(f"{folder}: made by code {config.get('code')}, not this code ({code_id()})")
-        for key, value in vars(a).items():
-            if key != "out" and config.get(key) != as_config(value):
-                raise ValueError(f"{folder}: {key} is {config.get(key)!r}, not the run list's {as_config(value)!r}")
         if not_finite(folder):
             failed.append(name)
             continue
+        if name not in counted:
+            continue
+        config = checked_config(folder, a, allowed)
         if a.task not in xs:
             xs[a.task] = measures.yes_items("test", a.task)
         got = measures.run_measures(folder, "test", a.task, xs[a.task], None)
         rows.append(
-            {"setting": setting_of(a), "reward": reward_of(a), "seed": a.seed, "value": got["quote_f1"], "run": name}
+            {
+                "setting": setting_of(a),
+                "reward": reward_of(a),
+                "seed": a.seed,
+                "value": got["quote_f1"],
+                "run": name,
+                "code": config["code"],
+            }
         )
     return rows, missing, failed
+
+
+def outcome_codes(path: Path) -> dict[str, int]:
+    """How many runs of an outcomes file each code id made."""
+    with path.open(newline="") as f:
+        codes = [row.get("code") or "not recorded" for row in csv.DictReader(f, delimiter="\t")]
+    return {c: codes.count(c) for c in sorted(set(codes))}
+
+
+def long_order(planned: Path, runs: Path, allowed: Sequence[str] = ()) -> dict:
+    """The order at LONG updates (protocol/v2/PROTOCOL.md, section 10), from a run list's training runs of LONG
+    updates: each finished run's dev quote F1 after STEPS and after LONG updates (its evals.jsonl, the evaluations
+    along the way); per setting, each reward's values at the two, over the seeds finished in every one of the
+    setting's long cells; and for each pair, its outcome at each (the outcome rule, OUTCOME_SE standard errors). The
+    order differs when a pair is decided in opposite directions at STEPS and at LONG. Runs not finished are listed."""
+    cells: dict[str, dict[str, dict[int, tuple[float, float]]]] = {}
+    missing = []
+    for name, a in listed_runs(planned):
+        if a.steps != LONG:
+            continue
+        folder = runs / name
+        if not (folder / "done").exists():
+            missing.append(name)
+            continue
+        checked_config(folder, a, allowed)
+        evals = [json.loads(line) for line in (folder / "evals.jsonl").read_text().splitlines() if line]
+        at = {}
+        for step in (STEPS, LONG):
+            got = [e["quote_f1"] for e in evals if e.get("step") == step and e.get("split") == "dev"]
+            if len(got) != 1:
+                raise ValueError(f"{folder}: {len(got)} dev evaluations after {step} updates")
+            at[step] = got[0]
+        cells.setdefault(setting_of(a), {}).setdefault(reward_of(a), {})[a.seed] = (at[STEPS], at[LONG])
+    out: dict = {"settings": {}, "not_finished": missing, "differs": False}
+    for s, rewards in sorted(cells.items()):
+        seeds = sorted(set.intersection(*(set(v) for v in rewards.values())))
+        values = {
+            r: {"seeds": seeds, **{f"at_{k}": [v[x][i] for x in seeds] for i, k in enumerate((STEPS, LONG))}}
+            for r, v in rewards.items()
+        }
+        pairs, opposite = {}, []
+        for x, y in itertools.combinations(sorted(values), 2):
+            o = {
+                f"at_{k}": outcome(values[x][f"at_{k}"], values[y][f"at_{k}"]) if len(seeds) >= 2 else 0
+                for k in (STEPS, LONG)
+            }
+            pairs[f"{x}|{y}"] = o
+            if o[f"at_{STEPS}"] * o[f"at_{LONG}"] == -1:
+                opposite.append(f"{x}|{y}")
+        out["settings"][s] = {"rewards": values, "pairs": pairs, "opposite": opposite}
+        out["differs"] = out["differs"] or bool(opposite)
+    return out
 
 
 def seeds_used(outcomes: Cells, counted: dict[str, list[str]], planned: Planned) -> tuple[Cells, dict[str, dict]]:
@@ -912,7 +1005,9 @@ def disagreement_count(
     """For each method of NO_TEST_BELOW, before any outcome: the counted pairs, over the settings that give pairs, that
     it and the score both call (a predicted tie is a call) and call differently; their count; and whether its
     comparison is a test (at least MIN_PAIRS). Recorded once (`predict count`), after every addendum and before the
-    first counted training run; the tally stops if its own count differs."""
+    first counted training run; the tally stops if its own count differs. The counted lists of every setting, the
+    pass/fail-only ones too, are recorded with it. It stops if a method has no values at all for a counted reward
+    other than answer only (its pass with the starting model is missing), rather than count fewer pairs."""
     by_setting = {p["setting"]: p for p in preds}
     settings = sorted(s for s in by_setting if s not in pass_fail_only)
     out = {}
@@ -922,12 +1017,40 @@ def disagreement_count(
             methods = by_setting[s]["methods"]
             if m not in methods:
                 raise ValueError(f"{s}: no {m} to count")
+            have = methods[m].get("values") or {}
+            if lacking := [r for r in counted[s] if r != BASELINE and r not in have]:
+                raise ValueError(f"{s}: {m} has no values for {', '.join(lacking)} (its pass is missing)")
             for a, b in itertools.combinations(counted[s], 2):
                 c, d = pair_call(methods[m]["pairs"], a, b), pair_call(methods["score"]["pairs"], a, b)
                 if c is not None and d is not None and c != d:
                     pairs.append(f"{s}:{a}|{b}")
         out[m] = {"pairs": pairs, "count": len(pairs), "test": len(pairs) >= MIN_PAIRS}
-    return {"methods": out, "counted": {s: list(counted[s]) for s in settings}}
+    return {
+        "methods": out,
+        "counted": {s: list(counted[s]) for s in settings},
+        "pass_fail_only": {s: list(counted[s]) for s in sorted(pass_fail_only)},
+    }
+
+
+def check_locked(pred: dict, locked: dict) -> None:
+    """Stops unless a setting's predictions keep what its locked file (protocol/v2/predictions/<setting>.json) fixed:
+    the items, the score's and the equal-weight correlation's values and calls on every locked reward, and the
+    development order. What the addenda add (rewards, methods, the bar) is not compared."""
+    s = pred["setting"]
+    if locked.get("setting") != s:
+        raise ValueError(f"{s}: the locked file is that of {locked.get('setting')}")
+    if pred["items"] != locked["items"]:
+        raise ValueError(f"{s}: the items are not the locked ones")
+    for m in ("score", "correlation"):
+        mine = pred["methods"].get(m) or {}
+        for r, v in locked["methods"][m]["values"].items():
+            if (mine.get("values") or {}).get(r) != v:
+                raise ValueError(f"{s}: {m}'s values of {r} are not the locked ones")
+        for k, c in locked["methods"][m]["pairs"].items():
+            if (mine.get("pairs") or {}).get(k, {}).get("call") != c["call"]:
+                raise ValueError(f"{s}: {m}'s call on {k} is not the locked one")
+    if pred["methods"].get("development") != locked["methods"].get("development"):
+        raise ValueError(f"{s}: the development order is not the locked one")
 
 
 def tally(
@@ -938,13 +1061,20 @@ def tally(
     rule: str = "se",
     pass_fail_only: Sequence[str] = (),
     count: dict | None = None,
+    locked: dict[str, dict] | None = None,
 ) -> dict:
     """counted: per setting, the counted rewards (no reference reward). pass_fail_only: settings that give no pairs.
     count: the count of predicted disagreement pairs as recorded before the runs (disagreement_count); needed when a
-    method of NO_TEST_BELOW is in the predictions, and it must be what the predictions give."""
+    method of NO_TEST_BELOW is in the predictions, and it must be what the predictions give; a preview decides
+    nothing. locked: each setting's locked predictions, which its file must keep (check_locked)."""
     by_setting = {p["setting"]: p for p in preds}
     if len(by_setting) != len(preds):
         raise ValueError("two predictions files for one setting")
+    if locked is not None:
+        for s, p in by_setting.items():
+            if s not in locked:
+                raise ValueError(f"{s}: no locked predictions")
+            check_locked(p, locked[s])
     if unknown := set(pass_fail_only) - set(by_setting):
         raise ValueError(f"pass/fail-only settings without predictions: {', '.join(sorted(unknown))}")
     settings = sorted(s for s in by_setting if s not in pass_fail_only)
@@ -958,10 +1088,19 @@ def tally(
     if testable := [m for m in NO_TEST_BELOW if m in methods]:
         if count is None:
             raise ValueError("give the count of predicted disagreement pairs recorded before the runs (predict count)")
-        lists = count["counted"]
-        if set(lists) != set(settings) or any(set(lists[s]) != set(counted[s]) for s in settings):
+        if count.get("preview"):
+            raise ValueError(
+                "the count given is a preview, which decides nothing: give the count made after the addenda"
+            )
+        lists, theirs = count["counted"], count.get("pass_fail_only", {})
+        if (
+            set(lists) != set(settings)
+            or any(set(lists[s]) != set(counted[s]) for s in settings)
+            or set(theirs) != set(pass_fail_only)
+            or any(set(theirs[s]) != set(counted[s]) for s in pass_fail_only)
+        ):
             raise ValueError("the recorded count's settings or rewards are not those the tally counts")
-        now = disagreement_count(preds, lists, pass_fail_only)
+        now = disagreement_count(preds, {**lists, **theirs}, pass_fail_only)
         for m in testable:
             if count["methods"].get(m) != now["methods"][m]:
                 raise ValueError(f"{m}: the predicted disagreement pairs are not those recorded before the runs")
@@ -1198,6 +1337,9 @@ def pass_fail(preds: Sequence[dict], cells: Cells, counted: dict[str, list[str]]
     interval. cells: the values that the tallies use (seeds_used); a setting without them has no decided reward."""
     out: dict = {"settings": {}}
     total_right = total_of = total_undecided = 0
+    lacking = [p["setting"] for p in preds if "bar" not in p["methods"]]
+    if lacking and len(lacking) < len(preds):  # a setting without its bar would leave H2 without a word
+        raise ValueError(f"no bar for {', '.join(lacking)}: every setting's addendum records one")
     for p in preds:
         s = p["setting"]
         if "bar" not in p["methods"]:
@@ -1318,14 +1460,23 @@ def main(argv: list[str] | None = None) -> None:
     o.add_argument("--planned", type=Path, required=True, help="the run list (protocol/v2/runs.tsv)")
     o.add_argument("--runs", type=Path, required=True, help="the folder of the runs (results/v2/runs)")
     o.add_argument("--not-run", type=Path, help="the runs the order of work dropped (protocol/v2/not_run.tsv)")
+    o.add_argument("--codes", type=Path, help="code ids that amendments allow (protocol/v2/codes.tsv)")
     o.add_argument("--out", type=Path, required=True)
+    g = sub.add_parser("long-order", help="the order at 450 updates against 150, from the long runs' dev quote F1")
+    g.add_argument("--planned", type=Path, required=True, help="the run list (protocol/v2/runs.tsv)")
+    g.add_argument("--runs", type=Path, required=True, help="the folder of the runs (results/v2/runs)")
+    g.add_argument("--codes", type=Path, help="code ids that amendments allow (protocol/v2/codes.tsv)")
+    g.add_argument("--out", type=Path, required=True)
     k = sub.add_parser("count", help="the predicted disagreement pairs that decide whether agreement is a test")
     k.add_argument("--predictions", type=Path, nargs="+", required=True)
+    k.add_argument("--locked", type=Path, required=True, help="the locked predictions (protocol/v2/predictions)")
     k.add_argument("--counted", action="append", required=True, help="a,b,c for every setting, or SETTING=a,b,c")
     k.add_argument("--pass-fail-only", action="append", default=[], help="a setting tested on pass/fail only")
+    k.add_argument("--preview", action="store_true", help="a preview, which decides nothing (the tally refuses it)")
     k.add_argument("--out", type=Path, required=True, help="written once: an error if it holds another count")
     y = sub.add_parser("tally", help="the predictions against the outcomes")
     y.add_argument("--predictions", type=Path, nargs="+", required=True)
+    y.add_argument("--locked", type=Path, required=True, help="the locked predictions (protocol/v2/predictions)")
     y.add_argument("--outcomes", type=Path, required=True)
     y.add_argument("--counted", action="append", required=True, help="a,b,c for every setting, or SETTING=a,b,c")
     y.add_argument("--planned", type=Path, required=True, help="the run list (protocol/v2/runs.tsv)")
@@ -1334,6 +1485,16 @@ def main(argv: list[str] | None = None) -> None:
     y.add_argument("--rule", choices=("se", "welch"), default="se")
     y.add_argument("--out", type=Path, required=True)
     a = ap.parse_args(argv)
+
+    def locked_files(preds: list[dict]) -> dict[str, dict]:
+        """Each setting's locked predictions, from --locked; an error if one is missing."""
+        out = {}
+        for p in preds:
+            path = a.locked / f"{p['setting']}.json"
+            if not path.exists():
+                raise SystemExit(f"{path}: no locked predictions for {p['setting']}")
+            out[p["setting"]] = json.loads(path.read_text())
+        return out
 
     def save(pred: dict, what: str) -> None:
         if "bar" in pred["methods"]:
@@ -1358,11 +1519,14 @@ def main(argv: list[str] | None = None) -> None:
         return
     if a.command == "outcomes":
         skipped = []
-        if a.not_run is not None:
+        if a.not_run is not None and a.not_run.exists():
             skipped = [line.split("\t")[0] for line in a.not_run.read_text().splitlines() if line and line[0] != "#"]
-        rows, missing, failed = run_outcomes(a.planned, a.runs, skipped)
+        elif a.not_run is not None:
+            print(f"{a.not_run} does not exist: no run was dropped by the order of work")
+        rows, missing, failed = run_outcomes(a.planned, a.runs, skipped, read_codes(a.codes))
         with a.out.open("w", newline="") as f:
-            w = csv.DictWriter(f, ["setting", "reward", "seed", "value", "run"], delimiter="\t", lineterminator="\n")
+            names = ["setting", "reward", "seed", "value", "run", "code"]
+            w = csv.DictWriter(f, names, delimiter="\t", lineterminator="\n")
             w.writeheader()
             w.writerows(rows)
         print(
@@ -1371,18 +1535,32 @@ def main(argv: list[str] | None = None) -> None:
             + (f"; failed (a gradient norm that is not finite): {', '.join(failed)}" if failed else "")
         )
         return
+    if a.command == "long-order":
+        got = long_order(a.planned, a.runs, read_codes(a.codes))
+        a.out.write_text(json.dumps(got, indent=1) + "\n")
+        for s, v in got["settings"].items():
+            print(f"{s}: opposite at {STEPS} and {LONG} updates: {', '.join(v['opposite']) or 'none'}")
+        print(f"the order at {LONG} updates differs: {got['differs']}; not finished: {len(got['not_finished'])}")
+        return
     if a.command == "count":
         preds = [json.loads(p.read_text()) for p in a.predictions]
+        for s, lock in locked_files(preds).items():
+            check_locked(next(p for p in preds if p["setting"] == s), lock)
         counted = counted_lists(a.counted, [p["setting"] for p in preds])
         got = {
             "provenance": {
                 "code": code_id(),
                 "predictions": {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in a.predictions},
             },
+            "preview": a.preview,
             **disagreement_count(preds, counted, a.pass_fail_only),
         }
-        if a.out.exists() and json.loads(a.out.read_text())["methods"] != got["methods"]:
-            raise SystemExit(f"{a.out} holds another count: it is recorded once")
+        if a.out.exists():
+            old = json.loads(a.out.read_text())
+            if {k: v for k, v in old.items() if k != "provenance"} != {
+                k: v for k, v in got.items() if k != "provenance"
+            }:
+                raise SystemExit(f"{a.out} holds another count: it is recorded once")
         a.out.write_text(json.dumps(got, indent=1) + "\n")
         for m, v in got["methods"].items():
             print(
@@ -1391,9 +1569,13 @@ def main(argv: list[str] | None = None) -> None:
         return
     if a.command == "tally":
         preds = [json.loads(p.read_text()) for p in a.predictions]
+        if lacking := [p["setting"] for p in preds if "bar" not in p["methods"]]:
+            raise SystemExit(f"no bar for {', '.join(lacking)}: every setting's addendum records one (predict bar)")
         counted = counted_lists(a.counted, [p["setting"] for p in preds])
         count = json.loads(a.count.read_text()) if a.count else None
-        got = tally(preds, read_outcomes(a.outcomes), counted, planned_runs(a.planned), a.rule, a.pass_fail_only, count)
+        outcomes, plan = read_outcomes(a.outcomes), planned_runs(a.planned)
+        got = tally(preds, outcomes, counted, plan, a.rule, a.pass_fail_only, count, locked_files(preds))
+        got["codes"] = outcome_codes(a.outcomes)  # the code id of each run that gave an outcome
         a.out.write_text(json.dumps(got, indent=1) + "\n")
         for name, row in got["methods"].items():
             vs = row.get("against_score")

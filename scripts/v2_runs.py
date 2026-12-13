@@ -199,12 +199,14 @@ def runs() -> list[str]:
 def addendum() -> list[str]:
     out = wrapped(
         "Protocol v2's addendum passes (protocol/v2/PROTOCOL.md, section 9), before any training run. Written by "
-        "scripts/v2_runs.py. Per setting: <setting>_start, a run with no update (its update-0 evaluation gives the "
-        "pass bar, `predict bar`; with its test evaluation, the starting accuracy); <setting>_samples_<i>of<n>, the "
-        "candidates' log-probabilities and 16 sampled replies (`predict model`); <setting>_frozen, the frozen copy's "
-        "score of every candidate with the setting's own model, among the model-free summaries (`predict add-reward` "
-        "with frozen_L<L>.json). Then, on a GPU, `predict model --extra frozen=evidence.predict:frozen_copy:<model>` "
-        "(on hotel with --extra-items 50) scores the candidates and the sampled replies with the frozen copy."
+        "scripts/v2_runs.py. Per setting: <setting>_start, a run with no update, not a training run (its update-0 "
+        "evaluation on the development probe gives the pass bar, `predict bar`, and the starting accuracy; its test "
+        "evaluation, the test quote F1 at update 0); <setting>_samples_<i>of<n>, the candidates' log-probabilities and "
+        "16 sampled replies; <setting>_frozen, the frozen copy's score of every candidate with the setting's own "
+        "model, among the model-free summaries (`predict add-reward` with frozen_L<L>.json). Then, on a GPU, one "
+        "`predict model --rewards <slate> --extra frozen=evidence.predict:frozen_copy:<model>` per setting (on hotel "
+        "with --extra-items 50) gives the starting model's methods for every reward, the frozen copy's included "
+        "(protocol section 9; `predict count` stops if agreement lacks a counted reward)."
     )
     for setting in [*COUNTED, HOTEL[0]]:
         task, model = setting
