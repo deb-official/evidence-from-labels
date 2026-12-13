@@ -726,15 +726,20 @@ def test_the_outcomes_from_the_runs(corpus, tmp_path):
     (folder / "config.json").write_text(json.dumps(config))
     said = {("T1", "J45.909"): ' "Tos y fiebre"', ("T1", "R50.9"): ' "fiebre"'}
     write_lines(folder / "started_test.jsonl.gz", [[n, label, t] for (n, label), t in said.items()])
+    steps = "".join(json.dumps({"step": k, "grad_norm": 0.2}) + "\n" for k in range(3))
+    (folder / "steps.jsonl").write_text(steps)
     (folder / "done").write_text("")
     (runs / "plant_s2").mkdir()  # begun, not finished
-    rows, missing = predict.run_outcomes(planned, runs, skipped=["plant_s3"])
+    rows, missing, failed = predict.run_outcomes(planned, runs, skipped=["plant_s3"])
     want = measures.run_measures(folder, "test", "codiesp", measures.yes_items("test", "codiesp"), None)["quote_f1"]
     assert rows == [{"setting": "codiesp-Qwen3-4B", "reward": "plant", "seed": 1, "value": want, "run": "plant_s1"}]
-    assert missing == ["plant_s2"]
+    assert missing == ["plant_s2"] and failed == []
     out = tmp_path / "outcomes.tsv"
     predict.main(["outcomes", "--planned", str(planned), "--runs", str(runs), "--out", str(out)])
     assert predict.read_outcomes(out) == {("codiesp-Qwen3-4B", "plant"): {1: want}}
+    (folder / "steps.jsonl").write_text(steps + json.dumps({"step": 3, "grad_norm": float("nan")}) + "\n")
+    assert predict.run_outcomes(planned, runs, skipped=["plant_s3"]) == ([], ["plant_s2"], ["plant_s1"])  # failed
+    (folder / "steps.jsonl").write_text(steps)
     (folder / "config.json").write_text(json.dumps({**config, "seed": 2}))
     with pytest.raises(ValueError, match="seed is 2, not the run list's 1"):
         predict.run_outcomes(planned, runs)

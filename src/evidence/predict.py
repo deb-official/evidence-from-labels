@@ -70,7 +70,8 @@ quote F1 after STEPS updates, from its evals.jsonl, with its name and code id). 
 outcomes writes the tally's outcomes file from a run list's training runs of STEPS updates: for each finished run
 (its folder has a "done" file), checked to have been made by this code with the run list's arguments, its setting,
 reward, seed and test quote F1 (measures.run_measures), and its name; it lists the runs not finished, less those that
-the order of work dropped (--not-run).
+the order of work dropped (--not-run), and the runs that failed (a gradient norm in steps.jsonl that is not finite),
+which give no outcome.
 
 count records, once, before the first counted training run, the counted pairs over the settings that give pairs that
 each method of NO_TEST_BELOW (agreement) and the score both call (a tie is a call) and call differently: the pairs,
@@ -837,15 +838,22 @@ def as_config(v):
     )
 
 
-def run_outcomes(planned: Path, runs: Path, skipped: Sequence[str] = ()) -> tuple[list[dict], list[str]]:
+def not_finite(folder: Path) -> bool:
+    """Whether a finished run logged a gradient norm that is not finite (steps.jsonl): such a run failed."""
+    lines = (folder / "steps.jsonl").read_text().splitlines()
+    return any(not math.isfinite(json.loads(line).get("grad_norm", 0.0)) for line in lines if line)
+
+
+def run_outcomes(planned: Path, runs: Path, skipped: Sequence[str] = ()) -> tuple[list[dict], list[str], list[str]]:
     """The outcome of each finished training run of STEPS updates in a run list (training_runs), from its folder in
     runs: its setting, reward, seed and test quote F1 (measures.run_measures' quote_f1, over the yes items with marks).
     A run is finished when its folder has a "done" file; it must then have been made by this code (the code id), with
     the run list's arguments. Also returned: the runs not finished, less those named in skipped (dropped by the order
-    of work, with their reason, in not_run.tsv)."""
+    of work, with their reason, in not_run.tsv); and the runs that failed, finished with a gradient norm that is not
+    finite (not_finite), which give no outcome."""
     from evidence import measures
 
-    rows, missing, xs = [], [], {}
+    rows, missing, failed, xs = [], [], [], {}
     for name, a in training_runs(planned):
         folder = runs / name
         if not (folder / "done").exists():
@@ -858,13 +866,16 @@ def run_outcomes(planned: Path, runs: Path, skipped: Sequence[str] = ()) -> tupl
         for key, value in vars(a).items():
             if key != "out" and config.get(key) != as_config(value):
                 raise ValueError(f"{folder}: {key} is {config.get(key)!r}, not the run list's {as_config(value)!r}")
+        if not_finite(folder):
+            failed.append(name)
+            continue
         if a.task not in xs:
             xs[a.task] = measures.yes_items("test", a.task)
         got = measures.run_measures(folder, "test", a.task, xs[a.task], None)
         rows.append(
             {"setting": setting_of(a), "reward": reward_of(a), "seed": a.seed, "value": got["quote_f1"], "run": name}
         )
-    return rows, missing
+    return rows, missing, failed
 
 
 def seeds_used(outcomes: Cells, counted: dict[str, list[str]], planned: Planned) -> tuple[Cells, dict[str, dict]]:
@@ -1349,7 +1360,7 @@ def main(argv: list[str] | None = None) -> None:
         skipped = []
         if a.not_run is not None:
             skipped = [line.split("\t")[0] for line in a.not_run.read_text().splitlines() if line and line[0] != "#"]
-        rows, missing = run_outcomes(a.planned, a.runs, skipped)
+        rows, missing, failed = run_outcomes(a.planned, a.runs, skipped)
         with a.out.open("w", newline="") as f:
             w = csv.DictWriter(f, ["setting", "reward", "seed", "value", "run"], delimiter="\t", lineterminator="\n")
             w.writeheader()
@@ -1357,6 +1368,7 @@ def main(argv: list[str] | None = None) -> None:
         print(
             f"{len(rows)} finished runs -> {a.out}; not finished: {len(missing)}"
             + (f" ({', '.join(missing[:5])}{', ...' if len(missing) > 5 else ''})" if missing else "")
+            + (f"; failed (a gradient norm that is not finite): {', '.join(failed)}" if failed else "")
         )
         return
     if a.command == "count":
