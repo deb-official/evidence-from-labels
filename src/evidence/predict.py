@@ -1,10 +1,11 @@
 """The order of rewards, predicted before the confirmatory runs, and the tally of the predictions against the outcomes
 (protocol/v2/PROTOCOL.md, sections 6 and 7).
 
-    python -m evidence.predict calls --setting toxicspans-qwen --task toxicspans --summaries DIR --L 24 \
+    python -m evidence.predict calls --setting toxicspans-Qwen3-4B --task toxicspans --summaries DIR --L 24 \
         --rewards a,b,c --out FILE
     python -m evidence.predict add-reward --predictions FILE --summary DIR/frozen_L24.json
-    python -m evidence.predict model --predictions FILE --files GLOB --rewards a,b,c [--extra NAME=MODULE:FACTORY]
+    python -m evidence.predict model --predictions FILE --files GLOB --rewards a,b,c \
+        [--extra frozen=evidence.predict:frozen_copy:MODEL [--extra-items N]]
     python -m evidence.predict bar --predictions FILE --run DIR
     python -m evidence.predict trial --predictions FILE --runs REWARD=DIR [REWARD=DIR ...]
     python -m evidence.predict development --predictions FILE --outcomes FILE
@@ -40,9 +41,10 @@ of a run with the model (curve --model ...: each candidate's log-probability and
                 fewer than 2 are valid or either does not vary
 A sampled reply is valid when it passes the gate; its reward is training's (score.reward, less 1), corrupt50's as the
 corrupt arm at share curve.CORRUPT would give it on the item, and the shuffled reward's the mean over the
-permutations. A reward from a model (the frozen copy: --extra frozen=evidence.predict:frozen_copy) scores each
-candidate alone for start and rerank1024, and each valid sampled reply's quotes together, as training scores a reply,
-for rerank16 and agreement.
+permutations. A reward from a model (the frozen copy with the setting's model: --extra
+frozen=evidence.predict:frozen_copy:MODEL) scores each candidate alone for start and rerank1024, and each valid sampled
+reply's quotes together, as training scores a reply, for rerank16 and agreement; with --extra-items N, only on the
+first N probe items (hotel's 50, where the frozen copy's model-free values are computed), and none elsewhere.
 
 bar adds the pass bar: the starting model's greedy quote F1 per item (the replies begun as a yes in a run's update-0
 evaluation, evals/step_0000.jsonl.gz). trial adds the one-seed trial run: per reward, the same quote F1 at update
@@ -356,15 +358,16 @@ class FrozenCopy:
         return [q for q, _, _ in self.frozen.scores([(item, tuple(r)) for r in replies])]
 
 
-def frozen_copy(policy=None) -> FrozenCopy:
-    """The frozen copy for --extra frozen=evidence.predict:frozen_copy. Without a policy, its model and batch budget are
-    read as frozen.for_curves reads them (EVIDENCE_FROZEN_MODEL, EVIDENCE_FROZEN_BUDGET)."""
+def frozen_copy(model: str = "", policy=None) -> FrozenCopy:
+    """The frozen copy for --extra frozen=evidence.predict:frozen_copy:MODEL, MODEL a name from models.py or a folder.
+    Without a model or a policy, the model is read as frozen.for_curves reads it (EVIDENCE_FROZEN_MODEL; Qwen3-4B by
+    default); the tokens per batch always are (EVIDENCE_FROZEN_BUDGET, 32000 by default)."""
     from evidence.frozen import Frozen
     from evidence.lm import Policy
     from evidence.models import resolve
 
     if policy is None:
-        policy = Policy.load(resolve(os.environ.get("EVIDENCE_FROZEN_MODEL", "Qwen3-4B")))
+        policy = Policy.load(resolve(model or os.environ.get("EVIDENCE_FROZEN_MODEL", "Qwen3-4B")))
     return FrozenCopy(Frozen(policy, int(os.environ.get("EVIDENCE_FROZEN_BUDGET", "32000"))))
 
 
@@ -435,14 +438,21 @@ def model_values(
     rewards: Sequence[str],
     keys: Sequence[Sequence[str]],
     extra: dict[str, curve.Scorer] | None = None,
+    extra_items: int | None = None,
 ) -> dict[str, dict[str, Values]]:
     """The starting model's four methods, per reward, on the given items (none for an item that the files lack). extra:
     rewards from a model (the frozen copy), each scoring the candidates one by one and, with its replies method, the
-    valid sampled replies, each reply's quotes together."""
+    valid sampled replies, each reply's quotes together; extra_items: if given, they score only the first that many
+    probe items (curve.chosen), and have none on the others."""
     if odd := sorted(n for n, f in (extra or {}).items() if n in rewards and not callable(getattr(f, "replies", None))):
         raise ValueError(f"no score of a whole sampled reply from {', '.join(odd)}: give one with a replies method")
     xs = {(x.note.id, x.label): x for x in curve.chosen("dev", "probe", task)}
     cand = curve.Rewards(task, "dev", extra)
+    if extra_items is None:
+        first, plain = set(xs), cand
+    else:
+        first = {(x.note.id, x.label) for x in curve.chosen("dev", str(extra_items), task)}
+        plain = curve.Rewards(task, "dev")
     on_samples = SampleRewards(task, [r for r in rewards if r in SAMPLED])
     got: dict[tuple[str, str], dict] = {}
     for f in files:
@@ -450,7 +460,7 @@ def model_values(
             for line in fh:
                 d = json.loads(line)
                 key = (d["note"], d["label"] if "label" in d else d["code"])  # older files call the label "code"
-                row = item_row(d, xs[key], cand, on_samples, rewards)
+                row = item_row(d, xs[key], cand if key in first else plain, on_samples, rewards)
                 if row is not None:
                     got[key] = row
     out: dict[str, dict[str, Values]] = {}
@@ -992,7 +1002,8 @@ def main(argv: list[str] | None = None) -> None:
     m.add_argument("--predictions", type=Path, required=True)
     m.add_argument("--files", required=True, help="the per-item files (a glob)")
     m.add_argument("--rewards", required=True, help="the rewards, joined by commas")
-    m.add_argument("--extra", nargs="*", default=[], help="rewards from a model: NAME=MODULE:FACTORY")
+    m.add_argument("--extra", nargs="*", default=[], help="rewards from a model: NAME=MODULE:FACTORY[:ARG]")
+    m.add_argument("--extra-items", type=int, help="score the rewards from a model on the first N probe items only")
     b = sub.add_parser("bar", help="the pass bar, from a run's update-0 evaluation")
     b.add_argument("--predictions", type=Path, required=True)
     b.add_argument("--run", type=Path, required=True)
@@ -1050,7 +1061,8 @@ def main(argv: list[str] | None = None) -> None:
         files = curve.matching(a.files)
         if not files:
             raise SystemExit(f"no files match {a.files}")
-        got = model_values(task_of(pred), files, a.rewards.split(","), pred["items"], curve.extras(a.extra))
+        extra = curve.extras(a.extra)
+        got = model_values(task_of(pred), files, a.rewards.split(","), pred["items"], extra, a.extra_items)
         for method, values in got.items():
             pred = add(pred, method, pred["items"], values)
         save(pred, f"added {', '.join(MODEL_METHODS)} from {len(files)} files")

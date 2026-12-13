@@ -487,13 +487,21 @@ def test_the_starting_model_s_methods(corpus, tmp_path):
         predict.SampleRewards("codiesp", ["frozen"])
     with pytest.raises(ValueError, match="whole sampled reply from frozen"):  # a reward from a model must score replies
         predict.model_values("codiesp", [path], names, keys, {"frozen": lambda item, quotes: [len(q) for q in quotes]})
+    scored = [i for i, v in enumerate(got["start"]["frozen"]) if v is not None]  # keys are in the probe's order
+    n = scored[0] + 1  # the probe items up to the first that has values: one of the scored items, not the others
+    first = [[x.note.id, x.label] for x in curve.chosen("dev", str(n), "codiesp")]
+    some = predict.model_values("codiesp", [path], names, keys, {"frozen": Frozen()}, extra_items=n)
+    for m in predict.MODEL_METHODS:  # the reward from a model on the first n probe items only; the others on every one
+        assert some[m]["frozen"] == [v if k in first else None for k, v in zip(keys, got[m]["frozen"], strict=True)]
+        assert some[m]["human"] == got[m]["human"]
+    assert [i for i, v in enumerate(some["start"]["frozen"]) if v is not None] == scored[:1] and len(scored) > 1
 
 
 def test_the_frozen_copy_scores_a_reply_as_training_does(corpus, policy):
     from evidence import frozen
 
     x = next(x for x in curve.items("dev", task="codiesp") if x.gold)
-    copy = predict.frozen_copy(policy)
+    copy = predict.frozen_copy(policy=policy)
     quotes = ["fiebre", "tos", "fiebre"]
     assert copy(x, quotes) == pytest.approx(frozen.for_curves(policy)(x, quotes), abs=1e-6)  # candidates: each alone
     replies = [("fiebre", "tos"), ("tos",)]

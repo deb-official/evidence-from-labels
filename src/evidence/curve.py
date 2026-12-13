@@ -581,14 +581,18 @@ def summary(found: Sequence[ItemCurves], cap: int, name: str, taus: Sequence[flo
 
 
 def extras(specs: Sequence[str]) -> dict[str, Scorer]:
-    """Rewards from a model, each given as NAME=MODULE:FACTORY, where FACTORY() gives the scorer."""
+    """Rewards from a model, each given as NAME=MODULE:FACTORY, where FACTORY() gives the scorer, or as
+    NAME=MODULE:FACTORY:ARG, where FACTORY(ARG) does (the frozen copy with its model named:
+    frozen=evidence.predict:frozen_copy:Qwen3-4B)."""
     out = {}
     for spec in specs:
         name, _, target = spec.partition("=")
-        module, _, factory = target.partition(":")
+        module, _, rest = target.partition(":")
+        factory, _, arg = rest.partition(":")
         if not (name and module and factory):
-            raise SystemExit(f"--extra {spec!r}: give NAME=MODULE:FACTORY")
-        out[name] = getattr(importlib.import_module(module), factory)()
+            raise SystemExit(f"--extra {spec!r}: give NAME=MODULE:FACTORY or NAME=MODULE:FACTORY:ARG")
+        make = getattr(importlib.import_module(module), factory)
+        out[name] = make(arg) if arg else make()
     return out
 
 
@@ -645,6 +649,8 @@ def curves_from(a: argparse.Namespace) -> None:
     a.out.mkdir(parents=True, exist_ok=True)
     weights = "uniform" if a.uniform else "pi0"
     head = {"task": a.task, "split": a.split, "files": sources, "weights": weights, "left_out": dict(left_out)}
+    if a.extra:
+        head["extra"] = list(a.extra)  # which model scored the rewards from a model
     print(
         f"{a.task} {a.split}: {len(found)} items from {len(sources)} source(s), weights {weights}; "
         f"left out: {dict(left_out) or 'none'}"

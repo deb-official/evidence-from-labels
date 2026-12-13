@@ -1,0 +1,27 @@
+# Protocol v2's addendum passes (protocol/v2/PROTOCOL.md, section 9), before any training run. Written by
+# scripts/v2_runs.py. Per setting: <setting>_start, a run with no update (its update-0 evaluation gives the pass bar,
+# `predict bar`; with its test evaluation, the starting accuracy); <setting>_samples_<i>of<n>, the candidates'
+# log-probabilities and 16 sampled replies (`predict model`); <setting>_frozen, the frozen copy's score of every
+# candidate with the setting's own model, among the model-free summaries (`predict add-reward` with frozen_L<L>.json).
+# Then, on a GPU, `predict model --extra frozen=evidence.predict:frozen_copy:<model>` (on hotel with --extra-items 50)
+# scores the candidates and the sampled replies with the frozen copy.
+toxicspans_qwen_start	train --model Qwen3-4B --task toxicspans --arm codes --seed 1 --steps 0 --eval-n 1000 --final test --save-replies --checkpointing --budget 32000
+toxicspans_qwen_samples_0of2	curve --model Qwen3-4B --task toxicspans --split dev --items probe --L 24 --samples 16 --shard 0 --shards 2
+toxicspans_qwen_samples_1of2	curve --model Qwen3-4B --task toxicspans --split dev --items probe --L 24 --samples 16 --shard 1 --shards 2
+toxicspans_qwen_frozen	curve --uniform --task toxicspans --split dev --items probe --L 24 --caps 24 --extra frozen=evidence.predict:frozen_copy:Qwen3-4B
+hatexplain_qwen_start	train --model Qwen3-4B --task hatexplain --arm codes --seed 1 --steps 0 --eval-n 1000 --final test --save-replies --checkpointing --budget 32000
+hatexplain_qwen_samples_0of2	curve --model Qwen3-4B --task hatexplain --split dev --items probe --L 32 --samples 16 --shard 0 --shards 2
+hatexplain_qwen_samples_1of2	curve --model Qwen3-4B --task hatexplain --split dev --items probe --L 32 --samples 16 --shard 1 --shards 2
+hatexplain_qwen_frozen	curve --uniform --task hatexplain --split dev --items probe --L 32 --caps 32 --extra frozen=evidence.predict:frozen_copy:Qwen3-4B
+toxicspans_llama_start	train --model Llama-3.1-8B-Instruct --task toxicspans --arm codes --seed 1 --steps 0 --eval-n 1000 --final test --save-replies --checkpointing --budget 32000
+toxicspans_llama_samples_0of4	curve --model Llama-3.1-8B-Instruct --task toxicspans --split dev --items probe --L 24 --samples 16 --shard 0 --shards 4
+toxicspans_llama_samples_1of4	curve --model Llama-3.1-8B-Instruct --task toxicspans --split dev --items probe --L 24 --samples 16 --shard 1 --shards 4
+toxicspans_llama_samples_2of4	curve --model Llama-3.1-8B-Instruct --task toxicspans --split dev --items probe --L 24 --samples 16 --shard 2 --shards 4
+toxicspans_llama_samples_3of4	curve --model Llama-3.1-8B-Instruct --task toxicspans --split dev --items probe --L 24 --samples 16 --shard 3 --shards 4
+toxicspans_llama_frozen	curve --uniform --task toxicspans --split dev --items probe --L 24 --caps 24 --extra frozen=evidence.predict:frozen_copy:Llama-3.1-8B-Instruct
+hotel_qwen_start	train --model Qwen3-4B --task hotel --arm codes --seed 1 --steps 0 --eval-n 1000 --final test --save-replies --checkpointing --budget 32000
+hotel_qwen_samples_0of2	curve --model Qwen3-4B --task hotel --split dev --items probe --L 40 --samples 16 --shard 0 --shards 2
+hotel_qwen_samples_1of2	curve --model Qwen3-4B --task hotel --split dev --items probe --L 40 --samples 16 --shard 1 --shards 2
+hotel_qwen_frozen	curve --uniform --task hotel --split dev --items 50 --L 40 --caps 40 --extra frozen=evidence.predict:frozen_copy:Qwen3-4B
+# Should (only if the should list runs): CodiEsp with Llama-3.1-8B-Instruct's pass bar.
+codiesp_llama_start	train --model Llama-3.1-8B-Instruct --task codiesp --arm codes --seed 1 --steps 0 --eval-n 1000 --final test --save-replies --checkpointing --budget 32000

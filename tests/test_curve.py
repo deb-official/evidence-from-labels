@@ -343,12 +343,18 @@ def test_from_reads_the_older_files(corpus, tmp_path, monkeypatch):
     spans = [[s, e] for s, e, _ in curve.candidates(x.note.text, 2)]
     line = {"note": x.note.id, "code": x.label, "prompt_tokens": 9, "spans": spans + spans[:1]}
     write(tmp_path / "old.jsonl.gz", [line | {"logp": [-1.0] * (len(spans) + 1), "samples": []}])
-    (tmp_path / "judge.py").write_text("def make():\n    return lambda item, quotes: [len(q) for q in quotes]\n")
+    (tmp_path / "judge.py").write_text(
+        "def make(scale='1'):\n    return lambda item, quotes: [int(scale) * len(q) for q in quotes]\n"
+    )
     monkeypatch.syspath_prepend(str(tmp_path))
     args = ["--task", "codiesp", "--split", "dev", "--from", str(tmp_path / "old.jsonl.gz"), "--caps", "2"]
-    curve.main([*args, "--extra", "length=judge:make", "--out", str(tmp_path / "s")])
+    curve.main([*args, "--extra", "length=judge:make", "--extra", "twice=judge:make:2", "--out", str(tmp_path / "s")])
     rec = json.loads((tmp_path / "s" / "human_L2.json").read_text())
     assert rec["items"] == 1 and rec["per_item"][0]["candidates"] == len(spans)
+    assert rec["extra"] == ["length=judge:make", "twice=judge:make:2"]  # the summary says what scored them
+    twice = curve.extras(["twice=judge:make:2"])["twice"]  # a factory given an argument
+    assert twice(x, ["ab", "abc"]) == [4, 6]
+    assert (tmp_path / "s" / "twice_L2.json").exists()
     s = [score.char_f1([" ".join(x.note.text[a:b].split())], x) for a, b in spans]
     assert rec["start"] == pytest.approx(np.mean(s))  # every candidate equally likely
     assert (tmp_path / "s" / "length_L2.json").exists() and not (tmp_path / "s" / "samples.json").exists()
