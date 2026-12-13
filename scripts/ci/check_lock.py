@@ -16,8 +16,11 @@ the check. v2's addenda go into protocol/v2/addenda/, never into the locked pred
 work dropped is named, with the reason, in protocol/v2/not_run.tsv; a code id that an amendment allows besides the
 lock's is named, with the amendment, in the protocol's codes.tsv; and a file that an amendment changed after the lock
 is named in the protocol's amended.tsv (its path, its new sha256, the date and the amendment, tab-separated): the
-check accepts it as changed by that amendment, names it, and fails on any other change. In these lists a line that
-begins with # is a comment and a blank line is skipped.
+check accepts it as changed by that amendment, names it, and fails on any other change. Only v2 takes amendments
+(codes.tsv and amended.tsv), and amended.tsv names code only (src/evidence/): a line that names a protocol file, a
+list, the predictions or the slates fails, as do v1's lists of either kind. A selection file must be made from the
+predictions file beside it (pool select records its sha256): --write refuses a stale one, and the check names it. In
+these lists a line that begins with # is a comment and a blank line is skipped.
 
 Usage: python scripts/ci/check_lock.py               check every lock
        python scripts/ci/check_lock.py --write v2    make protocol v2's lock (once, before its runs)
@@ -43,9 +46,12 @@ PROTOCOLS = {  # version -> its folder, where its runs' results are committed, t
         "protocol/v2",
         "results/v2/runs",
         ("runs.tsv", "addendum.tsv", "development.tsv"),
-        ("predict.py", "measures.py", "audit.py", "curve.py", "pool.py"),
+        ("predict.py", "measures.py", "audit.py", "curve.py", "pool.py", "__init__.py"),  # and the list of the
+        # files behind the code id, with the code that makes it
     ),
 }
+AMENDABLE = ("v2",)  # the protocols that take amendments (codes.tsv, amended.tsv)
+CODE = "src/evidence/"  # what amended.tsv may name
 AMENDED = b"\n## Changes after the lock\n"
 MADE = ("predictions", "selection")  # folders of a protocol's folder whose JSON files its lock names: the predictions,
 # and the selection rule's outcome for each setting (evidence.pool)
@@ -73,10 +79,27 @@ def to_lock(version: str, root: Path = ROOT) -> list[str]:
     ]
 
 
+def stale(root: Path, folder: str) -> list[str]:
+    """The selection files made from a predictions file other than the one beside them now (pool select records the
+    sha256 of the file it read), as when predict development is run after pool select."""
+    out = []
+    for path in sorted((root / folder / "selection").glob("*.json")):
+        made = json.loads(path.read_text()).get("predictions") or {}
+        pred = root / folder / "predictions" / made.get("file", path.name)
+        if not pred.exists() or hashlib.sha256(pred.read_bytes()).hexdigest() != made.get("sha256"):
+            out.append(
+                f"{path.relative_to(root).as_posix()} was made from another"
+                f" {pred.relative_to(root).as_posix()} (run pool select again)"
+            )
+    return out
+
+
 def write_lock(root: Path, version: str, files: list[str], code: str) -> Path:
     path = root / PROTOCOLS[version][0] / "lock.json"
     if path.exists():
         raise SystemExit(f"{path.relative_to(root)}: there is a lock already")
+    if old := stale(root, PROTOCOLS[version][0]):
+        raise SystemExit("; ".join(old))
     lock = {
         "locked": datetime.now(UTC).isoformat(timespec="seconds"),
         "code": code,
@@ -125,7 +148,20 @@ def check(root: Path) -> tuple[list[str], list[str]]:
         folder, results, lists, _ = PROTOCOLS[version]
         lock = json.loads(locks[version].read_text())
         later = set().union(*(named[v] for v in versions[i + 1 :]))
-        amended = {(r[0], r[1]): r[3] if len(r) > 3 else "" for r in rows(root / folder / "amended.tsv") if len(r) > 1}
+        lines = {n: rows(root / folder / n) for n in ("amended.tsv", "codes.tsv")}
+        if version not in AMENDABLE:
+            bad += [f"{folder}/{n}: the {version} protocol takes no amendments" for n, got in lines.items() if got]
+            lines = {n: [] for n in lines}
+        bad += [
+            f"{folder}/amended.tsv names {r[0]}: an amendment changes code ({CODE}) only"
+            for r in lines["amended.tsv"]
+            if not r[0].startswith(CODE)
+        ]
+        amended = {
+            (r[0], r[1]): r[3] if len(r) > 3 else ""
+            for r in lines["amended.tsv"]
+            if len(r) > 1 and r[0].startswith(CODE)
+        }
         changed = []
         commit, old = None, 0
         for f, want in lock["files"].items():
@@ -147,9 +183,12 @@ def check(root: Path) -> tuple[list[str], list[str]]:
             for path in sorted((root / folder / d).glob("*.json")):
                 if path.relative_to(root).as_posix() not in lock["files"]:
                     bad.append(f"{path.relative_to(root).as_posix()} is not named by the {version} lock")
+        if (root / folder / PREVIEW).exists() and f"{folder}/{PREVIEW}" not in lock["files"]:
+            bad.append(f"{folder}/{PREVIEW} is not named by the {version} lock (a preview comes before the lock)")
+        bad += stale(root, folder)
         runs = [r for name in lists if name == "runs.tsv" for r in listed(root / folder / name)]
         skipped = set(listed(root / folder / "not_run.tsv"))
-        allowed = {lock["code"], *listed(root / folder / "codes.tsv")}  # ids that amendments allow
+        allowed = {lock["code"], *(r[0] for r in lines["codes.tsv"])}  # ids that amendments allow
         if (root / results).is_dir():
             for r in runs:
                 out = root / results / r

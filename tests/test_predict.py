@@ -454,6 +454,10 @@ def test_the_tally_keeps_the_locked_predictions():
     renumbered["methods"]["correlation"]["numbers"]["r2"] = None
     with pytest.raises(ValueError, match="s1: correlation's number of r2 is not the locked one"):
         predict.check_locked(renumbered, locked["s1"])
+    nan = json.loads(json.dumps(locked["s1"]))
+    nan["methods"]["correlation"]["numbers"]["r2"] = float("nan")  # a locked number edited to NaN
+    with pytest.raises(ValueError, match="s1: correlation's number of r2 is not the locked one"):
+        predict.check_locked(preds[0], nan)
     for key, value in (("task", "other"), ("L", 99)):
         with pytest.raises(ValueError, match=f"s1: the {key} is not the locked one"):
             predict.check_locked({**preds[0], key: value}, locked["s1"])
@@ -544,11 +548,17 @@ def test_the_order_at_450_updates(tmp_path):
     assert s["pairs"]["brevity|plant"] == {"at_150": -1, "at_450": 1} and s["opposite"] == ["brevity|plant"]
     assert s["pairs"]["codes|plant"] == {"at_150": -1, "at_450": -1} and got["differs"]
     assert (got["planned"], got["failed"], got["complete"]) == (9, [], False)
-    lock = tmp_path / "lock.json"
-    lock.write_text(json.dumps({"code": code_id(), "files": {}}))
+    lock = lock_of(tmp_path, planned)  # the lock names the run list
     out = tmp_path / "long.json"
-    predict.main(["long-order", "--planned", str(planned), "--runs", str(runs), "--lock", str(lock), "--out", str(out)])
-    assert json.loads(out.read_text())["differs"]
+    cli = ["long-order", "--planned", str(planned), "--runs", str(runs), "--lock", str(lock), "--out", str(out)]
+    predict.main(cli)
+    written = json.loads(out.read_text())
+    assert written["differs"] and written["inputs"] == {"planned": {planned.as_posix(): sha(planned)}}
+    listed = planned.read_text()
+    planned.write_text(listed + "# a line added after the lock\n")
+    with pytest.raises(SystemExit, match=r"runs\.tsv: not the file that"):
+        predict.main(cli)
+    planned.write_text(listed)
     (runs / "brevity450_s1" / "steps.jsonl").write_text(json.dumps({"step": 0, "grad_norm": float("nan")}) + "\n")
     got = predict.long_order(planned, runs, [code_id()])  # a failed run is left out and named
     assert got["failed"] == ["brevity450_s1"] and got["settings"]["toxicspans-Qwen3-4B"]["rewards"]["plant"][
@@ -619,48 +629,209 @@ def test_the_count_and_the_pass_fail_calls_from_the_command_line(tmp_path):
     preds = [toy_setting(s, rng, TRUTH, dict(TRUTH, r0=0.65)) for s in ("s1", "s2")]
     n = len(preds[0]["items"])
     preds = [predict.add_reward(p, "score", "codes", p["items"], noisy(0.2, n, rng, 0.02)) for p in preds]
-    files = [tmp_path / f"{p['setting']}.json" for p in preds]
+    plain = preds[0]
+    v2 = locked_repo(tmp_path, preds, dict.fromkeys(("s1", "s2"), REWARDS))  # the predictions and slates, locked
+    preds = [addenda(p, rng) for p in preds]  # then each setting's addendum
+    files = [tmp_path / "addenda" / f"{p['setting']}.json" for p in preds]
+    files[0].parent.mkdir()
     for f, p in zip(files, preds, strict=True):
         f.write_text(json.dumps(p))
-    locked = tmp_path / "locked"
-    locked.mkdir()
-    for p in preds:
-        (locked / f"{p['setting']}.json").write_text(json.dumps(p))
     out = tmp_path / "count.json"
-    args = ["count", "--predictions", *map(str, files), "--locked", str(locked), "--out", str(out)]
-    predict.main([*args, "--counted", ",".join(REWARDS)])
+    args = ["count", "--predictions", *map(str, files), "--locked", str(v2 / "predictions")]
+    args += ["--selection", str(v2 / "selection"), "--planned", str(v2 / "runs.tsv"), "--lock", str(v2 / "lock.json")]
+    args += ["--counted", ",".join(REWARDS), "--out", str(out)]
+    predict.main(args)
     got = json.loads(out.read_text())
     assert got["methods"]["agreement"]["count"] == 2 and set(got["provenance"]["predictions"]) == {"s1.json", "s2.json"}
     assert got["preview"] is False and got["pass_fail_only"] == {}
-    digests = {(locked / f"{s}.json").as_posix(): sha(locked / f"{s}.json") for s in ("s1", "s2")}
-    assert got["provenance"]["locked"] == digests  # the locked files it read, to be set beside the lock
-    predict.main([*args, "--counted", ",".join(REWARDS)])  # the same count again: no change
+    locked = {s: v2 / "predictions" / f"{s}.json" for s in ("s1", "s2")}
+    assert got["provenance"]["locked"] == {f.as_posix(): sha(f) for f in locked.values()}  # checked against the lock
+    slates = [v2 / "selection" / f"{s}.json" for s in ("s1", "s2")]
+    assert got["provenance"]["selection"] == {f.as_posix(): sha(f) for f in slates}
+    assert got["provenance"]["planned"] == {(v2 / "runs.tsv").as_posix(): sha(v2 / "runs.tsv")}
+    predict.main(args)  # the same count again: no change
+    agrees = predict.add(preds[0], "agreement", preds[0]["items"], preds[0]["methods"]["score"]["values"])
+    files[0].write_text(json.dumps(agrees))  # an addendum changed after the count: another count
     with pytest.raises(SystemExit, match="recorded once"):
-        predict.main([*args, "--counted", ",".join(REWARDS[1:])])
-    with pytest.raises(SystemExit, match="recorded once"):  # the same pairs from other lists: compared too
-        predict.main([*args, "--counted", ",".join(REWARDS), "--counted", f"s1={','.join([*REWARDS, 'codes'])}"])
+        predict.main(args)
+    files[0].write_text(json.dumps(preds[0]))
+    more = [*args[:-2], "--counted", f"s1={','.join([*REWARDS, 'codes'])}", *args[-2:]]
+    with pytest.raises(
+        ValueError, match=r"s1: the counted list is not the locked one \(missing: \[\]; not in it: \['codes'\]"
+    ):
+        predict.main(more)  # the slate, not the command line, fixes the list
     preview = tmp_path / "preview.json"
-    predict.main([*args[:-1], str(preview), "--counted", ",".join(REWARDS), "--preview"])
+    no_bar = {**preds[1], "methods": {m: v for m, v in preds[1]["methods"].items() if m != "bar"}}
+    files[1].write_text(json.dumps(no_bar))
+    with pytest.raises(SystemExit, match=r"the count comes after every addendum.*missing: \['s2: bar'\]"):
+        predict.main([*args[:-1], str(preview)])
+    predict.main([*args[:-1], str(preview), "--preview"])  # before that, a preview
     assert json.loads(preview.read_text())["preview"] is True
     moved = {**preds[1], "items": preds[1]["items"][1:]}
     files[1].write_text(json.dumps(moved))
+    other = [*args[:-1], str(tmp_path / "other.json")]
     with pytest.raises(ValueError, match="s2: the items are not the locked ones"):
-        predict.main([*args[:-1], str(tmp_path / "other.json"), "--counted", ",".join(REWARDS)])
+        predict.main(other)
     files[1].write_text(json.dumps(preds[1]))
-    (locked / "s2.json").unlink()
+    slates[1].write_text(json.dumps({"setting": "s2", "slate": REWARDS[1:]}))  # a slate changed after the lock
+    with pytest.raises(SystemExit, match=r"selection/s2\.json: not the file that"):
+        predict.main(other)
+    slates[1].unlink()
+    with pytest.raises(SystemExit, match="no locked slate for s2"):
+        predict.main(other)
+    locked["s2"].unlink()
     with pytest.raises(SystemExit, match="no locked predictions for s2"):
-        predict.main([*args[:-1], str(tmp_path / "other.json"), "--counted", ",".join(REWARDS)])
-    items = preds[0]["items"]
+        predict.main(other)
+    items = plain["items"]
     bar = tmp_path / "bar.json"
     bar.write_text(json.dumps({"method": "bar", "items": items, "values": {"bar": [0.5] * len(items)}}))
-    predict.main(["add", "--predictions", str(files[0]), "--values", str(bar)])
-    assert json.loads(files[0].read_text())["pass_fail"]["score"]["r0"]["call"] == 1  # recorded as it was saved
+    fresh = tmp_path / "fresh.json"
+    fresh.write_text(json.dumps(plain))
+    predict.main(["add", "--predictions", str(fresh), "--values", str(bar)])
+    assert json.loads(fresh.read_text())["pass_fail"]["score"]["r0"]["call"] == 1  # recorded as it was saved
 
 
 def sha(path) -> str:
     import hashlib
 
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def lock_of(root, *paths, code=None):
+    """A lock as scripts/ci/check_lock.py writes it (root/protocol/v2/lock.json), naming each file with its SHA-256."""
+    lock = root / "protocol" / "v2" / "lock.json"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    files = {p.resolve().relative_to(root.resolve()).as_posix(): sha(p) for p in paths}
+    lock.write_text(json.dumps({"locked": "2027-01-01T00:00:00+00:00", "code": code or code_id(), "files": files}))
+    return lock
+
+
+def locked_repo(root, preds, slates, listed=""):
+    """What the lock names, where protocol/v2/ holds it under root: each setting's predictions and slate, and the run
+    list; and the lock."""
+    v2 = root / "protocol" / "v2"
+    for d in ("predictions", "selection"):
+        (v2 / d).mkdir(parents=True, exist_ok=True)
+    for p in preds:
+        (v2 / "predictions" / f"{p['setting']}.json").write_text(json.dumps(p))
+    for s, slate in slates.items():
+        (v2 / "selection" / f"{s}.json").write_text(json.dumps({"setting": s, "slate": slate}))
+    (v2 / "runs.tsv").write_text(listed)
+    named = [*sorted((v2 / "predictions").glob("*.json")), *sorted((v2 / "selection").glob("*.json"))]
+    lock_of(root, *named, v2 / "runs.tsv")
+    return v2
+
+
+def addenda(pred, rng):
+    """A setting's file as its addendum leaves it: the starting model's methods; the bar, with its pass/fail
+    calls."""
+    items = pred["items"]
+    for m in ("start", "rerank16", "rerank1024"):
+        pred = predict.add(pred, m, items, pred["methods"]["correlation"]["values"])
+    return predict.with_pass_fail(predict.add(pred, "bar", items, {"bar": noisy(0.3, len(items), rng, 0.02)}))
+
+
+def test_a_file_the_commands_read_is_one_the_lock_names(tmp_path):
+    listed = tmp_path / "protocol" / "v2" / "runs.tsv"
+    listed.parent.mkdir(parents=True)
+    listed.write_text("r1\ttrain --x\n")
+    lock = lock_of(tmp_path, listed)
+    assert predict.check_named(lock, listed) == sha(listed)
+    other = tmp_path / "protocol" / "v2" / "other.tsv"
+    other.write_text("")
+    with pytest.raises(SystemExit, match=r"protocol/v2/other\.tsv: not a file that"):
+        predict.check_named(lock, other)
+    outside = tmp_path.parent / f"{tmp_path.name}_outside.tsv"
+    outside.write_text("")
+    with pytest.raises(SystemExit, match="not in the repository of"):
+        predict.check_named(lock, outside)
+    listed.write_text("r1\ttrain --y\n")
+    with pytest.raises(SystemExit, match="its SHA-256 differs"):
+        predict.check_named(lock, listed)
+    outside.unlink()
+
+
+def test_the_counted_lists_are_the_locked_slates_and_the_planned_rewards():
+    rng = random.Random(16)
+    preds = [toy_setting(s, rng, TRUTH, REVERSED) for s in ("s1", "hotel")]
+    plan = {("hotel", r): [1, 2, 3] for r in REWARDS[:4]}
+    slates = {"s1": list(reversed(REWARDS))}  # the order does not matter
+    predict.check_lists(preds, {"s1": REWARDS, "hotel": REWARDS[:4]}, ["hotel"], slates, plan)
+    with pytest.raises(ValueError, match=r"hotel: the counted list is not the locked one \(missing: \['r3'\]"):
+        predict.check_lists(preds, {"s1": REWARDS, "hotel": REWARDS[:3]}, ["hotel"], slates, plan)
+    with pytest.raises(
+        ValueError, match=r"s1: the counted list is not the locked one \(missing: \[\]; not in it: \['x'\]"
+    ):
+        predict.check_lists(preds, {"s1": [*REWARDS, "x"], "hotel": REWARDS[:4]}, ["hotel"], slates, plan)
+    with pytest.raises(ValueError, match="s1: no locked slate"):
+        predict.check_lists(preds, {"s1": REWARDS, "hotel": REWARDS[:4]}, ["hotel"], {}, plan)
+    with_frozen = {"s1": [*REWARDS, "frozen"]}  # the frozen copy on the slate, with no P: outside H1, so not counted
+    predict.check_lists(preds, {"s1": REWARDS, "hotel": REWARDS[:4]}, ["hotel"], with_frozen, plan)
+    items = preds[0]["items"]
+    scored = [predict.add_reward(p, "score", "frozen", items, noisy(0.5, len(items), rng, 0.02)) for p in preds]
+    scored = [predict.add_reward(p, "agreement", "frozen", items, noisy(0.1, len(items), rng, 0.02)) for p in scored]
+    with pytest.raises(ValueError, match=r"s1: the counted list is not the locked one \(missing: \['frozen'\]"):
+        predict.check_lists(scored, {"s1": REWARDS, "hotel": REWARDS[:4]}, ["hotel"], with_frozen, plan)
+    counted = {"s1": [*REWARDS, "frozen"], "hotel": REWARDS[:4]}  # its P in both files, in one list only
+    with pytest.raises(ValueError, match="in every setting or in none: it is in some counted lists only"):
+        predict.disagreement_count(scored, counted, ["hotel"])
+    counted["hotel"] = [*REWARDS[:4], "frozen"]
+    assert predict.disagreement_count(scored, counted, ["hotel"])["pass_fail_only"]["hotel"][-1] == "frozen"
+
+
+def test_the_bar_and_the_trial_take_the_setting_s_own_runs(tmp_path):
+    s = "toxicspans-Qwen3-4B"
+    pred = predict.predictions(s, "toxicspans", [["i0", "x"]], {"score": {"plant": [0.5], "codes": [0.2]}})
+    run = tmp_path / "toxicspans_qwen_start"
+    run.mkdir()
+    config = {"model": "Qwen3-4B", "task": "toxicspans", "steps": 0, "code": code_id()}
+    (run / "config.json").write_text(json.dumps(config))
+    with pytest.raises(ValueError, match="not finished"):
+        predict.bar_run(run, pred, [code_id()])
+    (run / "done").write_text("")
+    assert predict.bar_run(run, pred, [code_id()]) == config
+    for key, value in (("model", "Llama-3.1-8B-Instruct"), ("task", "hatexplain"), ("steps", 150)):
+        (run / "config.json").write_text(json.dumps({**config, key: value}))
+        with pytest.raises(ValueError, match=f"{key} is"):
+            predict.bar_run(run, pred, [code_id()])
+    (run / "config.json").write_text(json.dumps(config))
+    with pytest.raises(ValueError, match="not an allowed one"):
+        predict.bar_run(run, pred, ["0" * 16])
+    common = "--model Qwen3-4B --task toxicspans --steps 150 --lr 5e-5 --final test"
+    listed = tmp_path / "runs.tsv"
+    lines = [f"{r}_s{k}\ttrain {common} --arm {r} --seed {k}\n" for k in (1, 2) for r in ("plant", "codes")]
+    lines.append("hx_plant_s1\ttrain --model Qwen3-4B --task hatexplain --arm plant --seed 1 --final test\n")
+    lines.append(
+        "plant450_s1\ttrain --model Qwen3-4B --task toxicspans --arm plant --seed 1 --steps 450 --final test\n"
+    )
+    listed.write_text("".join(lines))
+    runs = tmp_path / "runs"
+    for name, a in predict.listed_runs(listed):
+        folder = runs / name
+        folder.mkdir(parents=True)
+        made = {k: predict.as_config(v) for k, v in vars(a).items() if k != "out"} | {"code": code_id()}
+        (folder / "config.json").write_text(json.dumps(made))
+        (folder / "steps.jsonl").write_text(json.dumps({"step": 0, "grad_norm": 0.1}) + "\n")
+    with pytest.raises(ValueError, match="plant's trial run has not finished"):
+        predict.trial_runs(pred, listed, runs, [code_id()])
+    for name in ("plant_s1", "codes_s1"):
+        (runs / name / "done").write_text("")
+    got = predict.trial_runs(pred, listed, runs, [code_id()])
+    assert got == {"plant": runs / "plant_s1", "codes": runs / "codes_s1"}  # seed 1 at 150 updates, of the setting
+    (runs / "codes_s1" / "steps.jsonl").write_text(json.dumps({"step": 0, "grad_norm": float("nan")}) + "\n")
+    with pytest.raises(ValueError, match="codes's trial run failed"):
+        predict.trial_runs(pred, listed, runs, [code_id()])
+    (runs / "codes_s1" / "steps.jsonl").write_text(json.dumps({"step": 0, "grad_norm": 0.1}) + "\n")
+    made = json.loads((runs / "codes_s1" / "config.json").read_text())
+    (runs / "codes_s1" / "config.json").write_text(json.dumps({**made, "lr": 1e-4}))
+    with pytest.raises(ValueError, match=r"lr is 0\.0001, not the run list's"):
+        predict.trial_runs(pred, listed, runs, [code_id()])
+    (runs / "codes_s1" / "config.json").write_text(json.dumps(made))
+    with pytest.raises(ValueError, match="not an allowed one"):
+        predict.trial_runs(pred, listed, runs, ["0" * 16])
+    other = predict.predictions("hatexplain-Llama-3.1-8B-Instruct", "hatexplain", [["i0", "x"]], {"score": {}})
+    with pytest.raises(ValueError, match="no seed-1 run of 150 updates"):
+        predict.trial_runs(other, listed, runs, [code_id()])
 
 
 def test_the_tally_command_needs_every_baseline_that_sets_the_wording(tmp_path):
@@ -676,11 +847,20 @@ def test_the_tally_command_needs_every_baseline_that_sets_the_wording(tmp_path):
         files.append(tmp_path / f"{p['setting']}.json")
         files[-1].write_text(json.dumps(p))
     args = ["tally", "--predictions", *map(str, files), "--locked", str(tmp_path), "--outcomes", "none.tsv"]
-    args += ["--counted", ",".join(REWARDS), "--planned", "none.tsv", "--out", str(tmp_path / "tally.json")]
+    args += ["--counted", ",".join(REWARDS), "--planned", "none.tsv", "--lock", "lock.json"]
+    args += ["--out", str(tmp_path / "tally.json")]
     with pytest.raises(SystemExit, match="lacks a baseline") as stop:
         predict.main(args)
     lacking = str(stop.value)
     assert "s1: development" in lacking and "s2: trial" in lacking and "s1: trial" not in lacking
+    for i, p in enumerate(preds):  # every baseline, but s2's rerank16 without r5 (a pass that gave no value)
+        values = p["methods"]["score"]["values"]
+        for m in ("start", "rerank16", "rerank1024", "trial"):
+            gap = i == 1 and m == "rerank16"
+            p = predict.add(p, m, items, {r: v for r, v in values.items() if not (gap and r == "r5")})
+        files[i].write_text(json.dumps(predict.development(p, {"r0": [0.8, 0.81], "r1": [0.6, 0.61]})))
+    with pytest.raises(SystemExit, match=r"has no number for a counted reward: \['s2: rerank16 for r5'\]"):
+        predict.main(args)
 
 
 def test_the_swap_test_the_pair_record_and_the_frozen_copy():
@@ -867,6 +1047,7 @@ def test_one_setting_s_pass_fail_record_from_the_command_line(tmp_path):
     outcomes.write_text("\n".join(lines) + "\n")
     path, out = tmp_path / f"{s}.json", tmp_path / "codiesp_llama.json"
     args = ["pass-fail", "--predictions", str(path), "--outcomes", str(outcomes), "--planned", str(planned_)]
+    args += ["--lock", str(lock_of(tmp_path, planned_))]
     counted = ["--counted", ",".join(names.values()), "--out", str(out)]
     path.write_text(json.dumps({**p, "methods": {m: v for m, v in p["methods"].items() if m != "bar"}}))
     with pytest.raises(SystemExit, match="no bar"):
@@ -879,6 +1060,10 @@ def test_one_setting_s_pass_fail_record_from_the_command_line(tmp_path):
     assert (row["right"], row["of"], row["undecided"], row["h2"]) == (3, 3, 1, "holds")
     assert row["rewards"]["exact"]["outcome"] == 0 and got["seeds"] == {"complete": True, "k": None, "in_tally": True}
     assert got["codes"] == {"abc": 15}  # the setting's runs only
+    assert got["inputs"] == {
+        "outcomes": {outcomes.as_posix(): sha(outcomes)},
+        "planned": {planned_.as_posix(): sha(planned_)},
+    }
     with pytest.raises(SystemExit, match="needs codes"):
         predict.main([*args, "--counted", "plant,brevity", "--out", str(out)])
     with pytest.raises(SystemExit, match="no recorded pass/fail call for corrupt50"):
@@ -998,15 +1183,31 @@ def test_the_starting_model_s_methods(corpus, tmp_path):
     pred = predict.predictions("codiesp-Qwen3-4B", "codiesp", keys, {"score": got["start"]}, {}, 4)
     with pytest.raises(ValueError, match=r"no config_0of1\.json beside it"):
         predict.per_item_configs(pred, [path])
-    cfg = {"model": "Qwen3-4B", "task": "codiesp", "split": "dev", "items": "probe", "L": 4, "samples": 16, "code": "c"}
+    cfg = {"model": "Qwen3-4B", "task": "codiesp", "split": "dev", "items": "probe", "L": 4, "samples": 16}
+    cfg |= {"dtype": "bfloat16", "code": "c", "shard": 0, "shards": 1}
     (tmp_path / "config_0of1.json").write_text(json.dumps(cfg))
     assert predict.per_item_configs(pred, [path])["candidates_0of1.jsonl.gz"]["samples"] == 16
+    assert pred["provenance"]["environment"]["numpy"] == np.__version__  # where the numbers were computed
+    halves = [tmp_path / f"candidates_{i}of2.jsonl.gz" for i in range(2)]
+    for i in range(2):
+        (tmp_path / f"config_{i}of2.json").write_text(json.dumps({**cfg, "shard": i, "shards": 2}))
+    assert len(predict.per_item_configs(pred, halves)) == 2
+    with pytest.raises(ValueError, match="not the shards 0 to n-1 of one n"):
+        predict.per_item_configs(pred, halves[1:])  # half the probe
+    with pytest.raises(ValueError, match="not the shards 0 to n-1 of one n"):
+        predict.per_item_configs(pred, [path, halves[0]])  # shards of two different n
     pf = tmp_path / "pred.json"
     pf.write_text(json.dumps(pred))
     model = ["model", "--predictions", str(pf), "--files", str(path), "--rewards", ",".join(names)]
     with pytest.raises(SystemExit, match="score frozen with the setting's model, Qwen3-4B"):
         predict.main([*model, "--extra", "frozen=evidence.predict:frozen_copy:Llama-3.1-8B-Instruct"])
-    for key, value in (("model", "Llama-3.1-8B-Instruct"), ("L", 24), ("items", "50")):
+    for key, value in (
+        ("model", "Llama-3.1-8B-Instruct"),
+        ("L", 24),
+        ("items", "50"),
+        ("samples", 8),
+        ("dtype", "float16"),
+    ):
         (tmp_path / "config_0of1.json").write_text(json.dumps({**cfg, key: value}))
         with pytest.raises(ValueError, match=f"{key} is"):
             predict.per_item_configs(pred, [path])
@@ -1039,14 +1240,19 @@ def test_the_outcomes_from_the_runs(corpus, tmp_path):
     assert missing == ["plant_s2"] and failed == []
     out = tmp_path / "outcomes.tsv"
     absent = tmp_path / "not_run.tsv"
-    lock_file = tmp_path / "lock.json"
-    lock_file.write_text(json.dumps({"code": code_id(), "files": {}}))
+    lock_file = lock_of(tmp_path, planned)  # the lock names the run list
     cli = ["outcomes", "--planned", str(planned), "--runs", str(runs), "--lock", str(lock_file), "--out", str(out)]
     predict.main([*cli, "--not-run", str(absent)])
     assert predict.read_outcomes(out) == {("codiesp-Qwen3-4B", "plant"): {1: want}}
     assert out.read_text().splitlines()[0].split("\t")[-1] == "code" and predict.outcome_codes(out) == {code_id(): 1}
     left = json.loads((tmp_path / "outcomes.json").read_text())  # the runs left out, beside the outcomes
-    assert left == {"not_finished": ["plant_s2", "plant_s3"], "failed": [], "skipped": [], "allowed_codes": lock}
+    assert left == {
+        "not_finished": ["plant_s2", "plant_s3"],
+        "failed": [],
+        "skipped": [],
+        "allowed_codes": lock,
+        "inputs": {"planned": {planned.as_posix(): sha(planned)}, "not_run": {}},
+    }
     (folder / "steps.jsonl").write_text(steps + json.dumps({"step": 3, "grad_norm": float("nan")}) + "\n")
     assert predict.run_outcomes(planned, runs, ["plant_s3"], lock) == ([], ["plant_s2"], ["plant_s1"])  # failed
     (folder / "steps.jsonl").write_text(steps)

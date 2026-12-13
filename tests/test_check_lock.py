@@ -1,7 +1,10 @@
+import hashlib
 import importlib.util
 import json
 import subprocess
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -58,7 +61,11 @@ def test_a_later_lock_may_change_what_an_earlier_one_names(tmp_path, capsys):
     put(tmp_path, {"results/runs/r1/config.json": json.dumps({"code": "c9"})})
     assert lock.main([], tmp_path) == 1 and "results/runs/r1 was made by other code" in capsys.readouterr().out
     put(tmp_path, {"protocol/codes.tsv": "# code\tdate\tamendment\nc9\t2027-01-02\tamendment 1\n"})
-    assert lock.main([], tmp_path) == 0  # an id that an amendment allows
+    assert lock.main([], tmp_path) == 1  # v1, whose runs are all made, takes no amendment
+    assert "protocol/codes.tsv: the v1 protocol takes no amendments" in capsys.readouterr().out
+    (tmp_path / "protocol/codes.tsv").unlink()
+    put(tmp_path, {"results/runs/r1/config.json": json.dumps({"code": "c1"})})
+    assert lock.main([], tmp_path) == 0
     put(tmp_path, {"protocol/v2/predictions/s.json": "{}"})
     assert lock.main([], tmp_path) == 1 and "predictions/s.json is not named by the v2 lock" in capsys.readouterr().out
     (tmp_path / "protocol/v2/predictions/s.json").unlink()
@@ -96,3 +103,36 @@ def test_a_new_lock_names_the_protocol_its_lists_predictions_and_code(tmp_path):
     assert lock.to_lock("v2", tmp_path)[6] == "protocol/v2/count_preview.json"
     put(tmp_path, {"protocol/v2/codes.tsv": "c1\tdate\n   \n  # indented\n"})
     assert lock.listed(tmp_path / "protocol/v2/codes.tsv") == ["c1"]  # as predict.read_codes reads it
+    assert "src/evidence/__init__.py" in names  # the list of the files behind the code id
+    with pytest.raises(SystemExit, match=r"selection/toxicspans-Qwen3-4B\.json was made from another"):
+        lock.write_lock(tmp_path, "v2", names, "c1")  # the slate records no hash of these predictions: stale
+    made = {"file": "toxicspans-Qwen3-4B.json", "sha256": hashlib.sha256(b"{}").hexdigest()}
+    put(tmp_path, {"protocol/v2/selection/toxicspans-Qwen3-4B.json": json.dumps({"predictions": made})})
+    assert lock.write_lock(tmp_path, "v2", names[4:6], "c1").exists()  # made from the file beside it
+
+
+def test_only_v2_takes_amendments_and_they_change_code_only(tmp_path, capsys):
+    lock = load()
+    v2 = {"protocol/v2/PROTOCOL.md": "v2\n", "protocol/v2/runs.tsv": "r2\ttrain --y\n", "src/evidence/train.py": "1"}
+    put(tmp_path, {**v2, "results/v2/runs/r2/config.json": json.dumps({"code": "c9"}), "results/v2/runs/r2/done": ""})
+    lock.write_lock(tmp_path, "v2", list(v2), "c2")
+    assert lock.main([], tmp_path) == 1 and "results/v2/runs/r2 was made by other code" in capsys.readouterr().out
+    put(tmp_path, {"protocol/v2/codes.tsv": "c9\t2027-01-02\tamendment 1\n"})
+    assert lock.main([], tmp_path) == 0  # an id that a v2 amendment allows
+    changed = "r2\ttrain --z\n"
+    line = f"protocol/v2/runs.tsv\t{lock.digest('protocol/v2/runs.tsv', changed.encode())}\t2027-01-02\tamendment 2\n"
+    put(tmp_path, {"protocol/v2/runs.tsv": changed, "protocol/v2/amended.tsv": line})
+    assert lock.main([], tmp_path) == 1
+    out = capsys.readouterr().out
+    assert "protocol/v2/amended.tsv names protocol/v2/runs.tsv: an amendment changes code (src/evidence/) only" in out
+    assert "runs.tsv has changed since the v2 lock" in out  # and the change stands refused
+    put(tmp_path, {"protocol/v2/runs.tsv": v2["protocol/v2/runs.tsv"], "protocol/v2/amended.tsv": "# none\n"})
+    assert lock.main([], tmp_path) == 0
+    put(tmp_path, {"protocol/v2/count_preview.json": "{}"})  # a preview made after the lock
+    assert lock.main([], tmp_path) == 1 and "count_preview.json is not named by the v2 lock" in capsys.readouterr().out
+    (tmp_path / "protocol/v2/count_preview.json").unlink()
+    put(tmp_path, {"protocol/v2/selection/s.json": json.dumps({"predictions": {"file": "s.json", "sha256": "0"}})})
+    assert lock.main([], tmp_path) == 1
+    out = capsys.readouterr().out
+    assert "selection/s.json is not named by the v2 lock" in out
+    assert "selection/s.json was made from another protocol/v2/predictions/s.json" in out

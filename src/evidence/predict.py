@@ -163,6 +163,7 @@ import itertools
 import json
 import math
 import os
+import platform
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -196,6 +197,9 @@ NO_TEST_BELOW = ("agreement",)  # a test only with at least MIN_PAIRS predicted 
 H2_DECIDED = 3  # H2 needs at least this many decided rewards in a setting
 BASELINE = "codes"  # answer only: the pass/fail outcome compares each reward with it
 CLOSE = 1e-9  # a recorded call's difference and interval, recomputed, must be within this (the call: exactly)
+SAMPLES = 16  # the replies sampled per item in the starting model's passes (curve --model --samples)
+DTYPE = "bfloat16"  # the starting model's weights in those passes
+COVERED = ("trial", "start", "rerank16", "rerank1024")  # wording baselines: a number for every counted reward
 TRIAL_SEED = 1  # the trial run is this seed's run; against it, outcomes are the other seeds' means
 TRIAL_STEP = 50
 MARKS = frozenset({"human", "exact", "corrupt50", "annotated"})  # rewards built from human marks
@@ -340,6 +344,23 @@ def from_summaries(
     return [list(k) for k in keys], methods, digests
 
 
+def environment() -> dict:
+    """Where the numbers were computed: the platform and numpy's build (its BLAS sums a dot product in its own order,
+    so the last bits of a value can differ on another machine)."""
+    try:
+        blas = np.show_config(mode="dicts")["Build Dependencies"]["blas"]
+        blas = {k: blas.get(k) for k in ("name", "version")}
+    except Exception:  # an older numpy: no dicts
+        blas = None
+    return {
+        "system": platform.system(),
+        "machine": platform.machine(),
+        "python": platform.python_version(),
+        "numpy": np.__version__,
+        "blas": blas,
+    }
+
+
 def predictions(
     setting: str,
     task: str,
@@ -353,7 +374,12 @@ def predictions(
         "setting": setting,
         "task": task,
         "L": L,
-        "provenance": {"code": code_id(), "numpy": np.__version__, "summaries": dict(summaries or {})},
+        "provenance": {
+            "code": code_id(),
+            "numpy": np.__version__,
+            "environment": environment(),
+            "summaries": dict(summaries or {}),
+        },
         "items": items,
         "methods": {m: {"values": v, **method_calls(v, idx)} for m, v in methods.items()},
     }
@@ -584,10 +610,20 @@ def model_values(
 
 def per_item_configs(pred: dict, files: Sequence[Path]) -> dict[str, dict]:
     """The config beside each per-item file of curve --model (config_<i>of<n>.json beside candidates_<i>of<n>.jsonl.gz),
-    checked against the predictions: the setting's model and task, dev's probe, and the predictions' L."""
+    checked against the predictions: the setting's model and task, dev's probe, the predictions' L, SAMPLES replies
+    sampled per item and weights in DTYPE; and the files must be the shards 0 to n-1 of one n, so that they cover
+    the probe."""
     task = task_of(pred)
-    want = {"model": model_of(pred["setting"], task), "task": task, "split": "dev", "items": "probe", "L": pred["L"]}
-    out = {}
+    want = {
+        "model": model_of(pred["setting"], task),
+        "task": task,
+        "split": "dev",
+        "items": "probe",
+        "L": pred["L"],
+        "samples": SAMPLES,
+        "dtype": DTYPE,
+    }
+    out, shards = {}, set()
     for f in files:
         tag = f.name.removeprefix("candidates_").removesuffix(".jsonl.gz")
         path = f.with_name(f"config_{tag}.json")
@@ -597,7 +633,11 @@ def per_item_configs(pred: dict, files: Sequence[Path]) -> dict[str, dict]:
         for key, value in want.items():
             if cfg.get(key) != value:
                 raise ValueError(f"{path}: {key} is {cfg.get(key)!r}, not {value!r}")
-        out[f.name] = {k: cfg.get(k) for k in ("model", "revision", "dtype", "samples", "code")}
+        shards.add((cfg.get("shard", 0), cfg.get("shards", 1)))
+        out[f.name] = {k: cfg.get(k) for k in ("model", "revision", "dtype", "samples", "code", "shard", "shards")}
+    ns = {n for _, n in shards}
+    if len(ns) != 1 or {i for i, _ in shards} != set(range(next(iter(ns)))):
+        raise ValueError(f"the files are not the shards 0 to n-1 of one n: {sorted(shards)}")
     return out
 
 
@@ -613,6 +653,41 @@ def started_values(run: Path, step: int, task: str, keys: Sequence[Sequence[str]
         if kind == "started" and (note, label) in xs:
             got[note, label] = score.char_f1(parse(STARTED + text).quotes, xs[note, label])
     return [got.get((k[0], k[1])) for k in keys]
+
+
+def bar_run(run: Path, pred: dict, allowed: Sequence[str]) -> dict:
+    """The start run's config.json, checked: finished, of the setting's model and task, with no update (steps 0), and
+    made by an allowed code id (allowed_codes)."""
+    if not (run / "done").exists():
+        raise ValueError(f"{run}: not finished (no done file)")
+    config = json.loads((run / "config.json").read_text())
+    task = task_of(pred)
+    for key, value in (("model", model_of(pred["setting"], task)), ("task", task), ("steps", 0)):
+        got = config.get(key, "codiesp" if key == "task" else None)
+        if got != value:
+            raise ValueError(f"{run}: {key} is {got!r}, not the setting's start run's {value!r}")
+    if config.get("code") not in allowed:
+        raise ValueError(f"{run}: made by code {config.get('code')}, not an allowed one ({', '.join(allowed)})")
+    return config
+
+
+def trial_runs(pred: dict, planned: Path, runs: Path, allowed: Sequence[str]) -> dict[str, Path]:
+    """The setting's trial runs, reward by reward: the run list's seed-TRIAL_SEED training runs of STEPS updates
+    with an outcome (training_runs), each finished, not failed, and checked (checked_config)."""
+    out = {}
+    for name, a in training_runs(planned):
+        if setting_of(a) != pred["setting"] or a.seed != TRIAL_SEED:
+            continue
+        folder = runs / name
+        if not (folder / "done").exists():
+            raise ValueError(f"{folder}: {reward_of(a)}'s trial run has not finished")
+        if not_finite(folder):
+            raise ValueError(f"{folder}: {reward_of(a)}'s trial run failed (a gradient norm that is not finite)")
+        checked_config(folder, a, allowed)
+        out[reward_of(a)] = folder
+    if not out:
+        raise ValueError(f"{pred['setting']}: no seed-{TRIAL_SEED} run of {STEPS} updates in {planned}")
+    return out
 
 
 def trial_values(runs: dict[str, Path], task: str, keys: Sequence[Sequence[str]]) -> dict[str, Values]:
@@ -1073,6 +1148,8 @@ def disagreement_count(
     can tell whether an addendum changed after the count."""
     by_setting = {p["setting"]: p for p in preds}
     settings = sorted(s for s in by_setting if s not in pass_fail_only)
+    if len({"frozen" in counted[s] for s in by_setting}) > 1:
+        raise ValueError("the frozen copy is in H1 in every setting or in none: it is in some counted lists only")
     for s, p in sorted(by_setting.items()):
         numbers = p["methods"]["score"]["numbers"]
         if lacking := [r for r in counted[s] if numbers.get(r) is None]:
@@ -1105,6 +1182,31 @@ def disagreement_count(
         "pass_fail_only": {s: list(counted[s]) for s in sorted(pass_fail_only)},
         "digests": {s: method_digests(p) for s, p in sorted(by_setting.items())},
     }
+
+
+def check_lists(
+    preds: Sequence[dict],
+    counted: dict[str, list[str]],
+    pass_fail_only: Sequence[str],
+    slates: dict[str, Sequence[str]],
+    plan: Planned,
+) -> None:
+    """Stops unless each setting's counted list is what the lock fixed: a setting that gives pairs, its locked slate
+    (protocol/v2/selection/<setting>.json); a pass/fail-only one, the rewards the run list plans for it; in each, less
+    the frozen copy when the score has no P for it (outside H1). The order does not matter."""
+    for p in sorted(preds, key=lambda p: p["setting"]):
+        s = p["setting"]
+        if s in pass_fail_only:
+            want = {r for x, r in plan if x == s}
+        elif s in slates:
+            want = set(slates[s])
+        else:
+            raise ValueError(f"{s}: no locked slate (protocol/v2/selection/{s}.json)")
+        if p["methods"]["score"]["numbers"].get("frozen") is None:
+            want.discard("frozen")
+        if set(counted[s]) != want:
+            missing, extra = sorted(want - set(counted[s])), sorted(set(counted[s]) - want)
+            raise ValueError(f"{s}: the counted list is not the locked one (missing: {missing}; not in it: {extra})")
 
 
 AFTER_RUNS = ("trial",)  # the methods added to the addenda after the runs, which the count's digests leave out
@@ -1144,7 +1246,7 @@ def check_locked(pred: dict, locked: dict) -> None:
             if (mine.get("values") or {}).get(r) != v:
                 raise ValueError(f"{s}: {m}'s values of {r} are not the locked ones")
             got, fixed_n = (mine.get("numbers") or {}).get(r), theirs["numbers"].get(r)
-            if (got is None) != (fixed_n is None) or (got is not None and abs(got - fixed_n) > CLOSE):
+            if (got is None) != (fixed_n is None) or (got is not None and not abs(got - fixed_n) <= CLOSE):
                 raise ValueError(f"{s}: {m}'s number of {r} is not the locked one")
         rewards = set(theirs["values"])
         fixed = {k: c["call"] for k, c in theirs["pairs"].items()}
@@ -1545,6 +1647,27 @@ def pass_fail(
 # -- the command line --------------------------------------------------------------------------------------------------
 
 
+def sha256_of(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def check_named(lock: Path, path: Path) -> str:
+    """Stops unless a file is one that the lock (protocol/v2/lock.json, two folders below the repository's root)
+    names, with the SHA-256 it names; gives that SHA-256."""
+    root = lock.resolve().parents[2]
+    try:
+        rel = path.resolve().relative_to(root).as_posix()
+    except ValueError:
+        raise SystemExit(f"{path}: not in the repository of {lock}") from None
+    named = json.loads(lock.read_text()).get("files", {})
+    if rel not in named:
+        raise SystemExit(f"{rel}: not a file that {lock} names")
+    got = sha256_of(path)
+    if got != named[rel]:
+        raise SystemExit(f"{rel}: not the file that {lock} names (its SHA-256 differs)")
+    return got
+
+
 def counted_lists(specs: Sequence[str], settings: Sequence[str]) -> dict[str, list[str]]:
     """--counted a,b,c (every setting) and SETTING=a,b,c (that setting), the latter winning."""
     default, own = None, {}
@@ -1583,12 +1706,17 @@ def main(argv: list[str] | None = None) -> None:
     m.add_argument("--rewards", required=True, help="the rewards, joined by commas")
     m.add_argument("--extra", nargs="*", default=[], help="rewards from a model: NAME=MODULE:FACTORY[:ARG]")
     m.add_argument("--extra-items", type=int, help="score the rewards from a model on the first N probe items only")
-    b = sub.add_parser("bar", help="the pass bar, from a run's update-0 evaluation, and the pass/fail calls")
+    b = sub.add_parser("bar", help="the pass bar, from the setting's start run (update 0), and the pass/fail calls")
     b.add_argument("--predictions", type=Path, required=True)
-    b.add_argument("--run", type=Path, required=True)
+    b.add_argument("--run", type=Path, required=True, help="the setting's start run (addendum.tsv: <setting>_start)")
+    b.add_argument("--lock", type=Path, required=True, help="the lock, whose code id the run needs")
+    b.add_argument("--codes", type=Path, help="code ids that amendments allow (protocol/v2/codes.tsv)")
     t = sub.add_parser("trial", help="the one-seed trial run, from each reward's seed-1 run at update 50")
     t.add_argument("--predictions", type=Path, required=True)
-    t.add_argument("--runs", nargs="+", required=True, help="REWARD=RUN_DIR")
+    t.add_argument("--planned", type=Path, required=True, help="the run list (protocol/v2/runs.tsv)")
+    t.add_argument("--runs", type=Path, required=True, help="the folder of the runs (results/v2/runs)")
+    t.add_argument("--lock", type=Path, required=True, help="the lock, whose code id the runs need")
+    t.add_argument("--codes", type=Path, help="code ids that amendments allow (protocol/v2/codes.tsv)")
     v = sub.add_parser("development", help="the development order: fixed calls from development's outcomes")
     v.add_argument("--predictions", type=Path, required=True)
     v.add_argument("--outcomes", type=Path, required=True, help="a TSV: reward, seed, value")
@@ -1618,6 +1746,9 @@ def main(argv: list[str] | None = None) -> None:
     k = sub.add_parser("count", help="the predicted disagreement pairs that decide whether agreement is a test")
     k.add_argument("--predictions", type=Path, nargs="+", required=True)
     k.add_argument("--locked", type=Path, required=True, help="the locked predictions (protocol/v2/predictions)")
+    k.add_argument("--selection", type=Path, required=True, help="the locked slates (protocol/v2/selection)")
+    k.add_argument("--planned", type=Path, required=True, help="the run list (protocol/v2/runs.tsv)")
+    k.add_argument("--lock", type=Path, required=True, help="the lock, which names those files (protocol/v2/lock.json)")
     k.add_argument("--counted", action="append", required=True, help="a,b,c for every setting, or SETTING=a,b,c")
     k.add_argument("--pass-fail-only", action="append", default=[], help="a setting tested on pass/fail only")
     k.add_argument("--preview", action="store_true", help="a preview, which decides nothing (the tally refuses it)")
@@ -1630,12 +1761,14 @@ def main(argv: list[str] | None = None) -> None:
     y.add_argument("--planned", type=Path, required=True, help="the run list (protocol/v2/runs.tsv)")
     y.add_argument("--pass-fail-only", action="append", default=[], help="a setting tested on pass/fail only")
     y.add_argument("--count", type=Path, help="the count as recorded before the runs (predict count)")
+    y.add_argument("--lock", type=Path, required=True, help="the lock, which names the locked files and the run list")
     y.add_argument("--rule", choices=("se", "welch"), default="se")
     y.add_argument("--out", type=Path, required=True)
     f = sub.add_parser("pass-fail", help="one setting's pass/fail record alone (CodiEsp with Llama), descriptive")
     f.add_argument("--predictions", type=Path, required=True, help="the setting's file, with its bar and calls")
     f.add_argument("--outcomes", type=Path, required=True)
     f.add_argument("--planned", type=Path, required=True, help="the run list (protocol/v2/runs.tsv)")
+    f.add_argument("--lock", type=Path, required=True, help="the lock, which names the run list")
     f.add_argument("--counted", required=True, help="the setting's rewards, joined by commas")
     f.add_argument("--rule", choices=("se", "welch"), default="se")
     f.add_argument("--out", type=Path, required=True)
@@ -1649,8 +1782,8 @@ def main(argv: list[str] | None = None) -> None:
             path = a.locked / f"{p['setting']}.json"
             if not path.exists():
                 raise SystemExit(f"{path}: no locked predictions for {p['setting']}")
-            data = path.read_bytes()
-            out[p["setting"]], digests[path.as_posix()] = json.loads(data), hashlib.sha256(data).hexdigest()
+            digests[path.as_posix()] = check_named(a.lock, path)  # the file the lock names, and no other
+            out[p["setting"]] = json.loads(path.read_bytes())
         return out, digests
 
     def save(pred: dict, what: str) -> None:
@@ -1663,6 +1796,7 @@ def main(argv: list[str] | None = None) -> None:
     if a.command == "calls":
         rewards = a.rewards.split(",")
         items, methods, digests = from_summaries(a.summaries, a.L, rewards, model_of(a.setting, a.task))
+        a.out.parent.mkdir(parents=True, exist_ok=True)
         a.out.write_text(json.dumps(predictions(a.setting, a.task, items, methods, digests, a.L), indent=1) + "\n")
         print(f"{a.setting}: {len(items)} items, {len(rewards)} rewards -> {a.out}")
         return
@@ -1681,13 +1815,23 @@ def main(argv: list[str] | None = None) -> None:
         elif a.not_run is not None:
             print(f"{a.not_run} does not exist: no run was dropped by the order of work")
         allowed = allowed_codes(a.lock, a.codes)
+        planned_sha = check_named(a.lock, a.planned)
         rows, missing, failed = run_outcomes(a.planned, a.runs, skipped, allowed)
         with a.out.open("w", newline="") as f:
             names = ["setting", "reward", "seed", "value", "run", "code"]
             w = csv.DictWriter(f, names, delimiter="\t", lineterminator="\n")
             w.writeheader()
             w.writerows(rows)
-        left = {"not_finished": missing, "failed": failed, "skipped": skipped, "allowed_codes": allowed}
+        left = {
+            "not_finished": missing,
+            "failed": failed,
+            "skipped": skipped,
+            "allowed_codes": allowed,
+            "inputs": {
+                "planned": {a.planned.as_posix(): planned_sha},
+                "not_run": {a.not_run.as_posix(): sha256_of(a.not_run)} if a.not_run and a.not_run.exists() else {},
+            },
+        }
         a.out.with_suffix(".json").write_text(json.dumps(left, indent=1) + "\n")
         print(
             f"{len(rows)} finished runs -> {a.out}; not finished: {len(missing)}"
@@ -1696,7 +1840,9 @@ def main(argv: list[str] | None = None) -> None:
         )
         return
     if a.command == "long-order":
+        planned_sha = check_named(a.lock, a.planned)
         got = long_order(a.planned, a.runs, allowed_codes(a.lock, a.codes))
+        got["inputs"] = {"planned": {a.planned.as_posix(): planned_sha}}
         a.out.write_text(json.dumps(got, indent=1) + "\n")
         for s, v in got["settings"].items():
             print(f"{s}: opposite at {STEPS} and {LONG} updates: {', '.join(v['opposite']) or 'none'}")
@@ -1707,15 +1853,39 @@ def main(argv: list[str] | None = None) -> None:
         return
     if a.command == "count":
         preds = [json.loads(p.read_text()) for p in a.predictions]
+        if not a.preview and (
+            lacking := sorted(
+                f"{p['setting']}: {m}"
+                for p in preds
+                for m in ("bar", *MODEL_METHODS)
+                if m not in p["methods"] or (m == "bar" and "pass_fail" not in p)
+            )
+        ):
+            raise SystemExit(
+                f"the count comes after every addendum (each file with its bar, its recorded pass/fail calls and the"
+                f" starting model's baselines); missing: {lacking}. Before that, --preview"
+            )
         locked, digests = locked_files(preds)
         for s, lock in locked.items():
             check_locked(next(p for p in preds if p["setting"] == s), lock)
         counted = counted_lists(a.counted, [p["setting"] for p in preds])
+        planned_sha = check_named(a.lock, a.planned)
+        slates, selection = {}, {}
+        for p in preds:
+            path = a.selection / f"{p['setting']}.json"
+            if p["setting"] not in a.pass_fail_only:
+                if not path.exists():
+                    raise SystemExit(f"{path}: no locked slate for {p['setting']}")
+                selection[path.as_posix()] = check_named(a.lock, path)
+                slates[p["setting"]] = json.loads(path.read_text())["slate"]
+        check_lists(preds, counted, a.pass_fail_only, slates, planned_runs(a.planned))
         got = {
             "provenance": {
                 "code": code_id(),
-                "predictions": {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in a.predictions},
+                "predictions": {p.name: sha256_of(p) for p in a.predictions},
                 "locked": digests,
+                "selection": selection,
+                "planned": {a.planned.as_posix(): planned_sha},
             },
             "preview": a.preview,
             **disagreement_count(preds, counted, a.pass_fail_only),
@@ -1745,12 +1915,30 @@ def main(argv: list[str] | None = None) -> None:
         ):
             raise SystemExit(f"a setting that gives pairs lacks a baseline the protocol words its claims by: {lacking}")
         counted = counted_lists(a.counted, [p["setting"] for p in preds])
+        if lacking := sorted(
+            f"{p['setting']}: {m} for {r}"
+            for p in preds
+            if p["setting"] not in a.pass_fail_only
+            for m in COVERED
+            for r in counted[p["setting"]]
+            if (p["methods"][m].get("numbers") or {}).get(r) is None
+        ):
+            raise SystemExit(
+                f"a baseline the protocol words its claims by has no number for a counted reward: {lacking}"
+            )
         count = json.loads(a.count.read_text()) if a.count else None
+        planned_sha = check_named(a.lock, a.planned)
         outcomes, plan = read_outcomes(a.outcomes), planned_runs(a.planned)
         locked, digests = locked_files(preds)
         got = tally(preds, outcomes, counted, plan, a.rule, a.pass_fail_only, count, locked)
-        got["codes"] = outcome_codes(a.outcomes)  # the code id of each run that gave an outcome
-        got["locked"] = digests  # the locked files read, to be set beside the lock's
+        got["codes"] = outcome_codes(a.outcomes)  # the number of runs that gave an outcome, per code id
+        got["locked"] = digests  # the locked files read, each checked against the lock
+        got["inputs"] = {  # every other file the tally read
+            "predictions": {p.as_posix(): sha256_of(p) for p in a.predictions},
+            "outcomes": {a.outcomes.as_posix(): sha256_of(a.outcomes)},
+            "count": {a.count.as_posix(): sha256_of(a.count)} if a.count else {},
+            "planned": {a.planned.as_posix(): planned_sha},
+        }
         a.out.write_text(json.dumps(got, indent=1) + "\n")
         for name, row in got["methods"].items():
             vs = row.get("against_score")
@@ -1776,12 +1964,17 @@ def main(argv: list[str] | None = None) -> None:
             raise SystemExit(f"--counted needs {BASELINE}, which the outcome compares each reward with")
         if lacking := [r for r in counted[s] if r != BASELINE and r not in pred["pass_fail"]["score"]]:
             raise SystemExit(f"{s}: no recorded pass/fail call for {', '.join(lacking)}")
+        planned_sha = check_named(a.lock, a.planned)
         outcomes = read_outcomes(a.outcomes)
         cells, seeds = seeds_used({k: v for k, v in outcomes.items() if k[0] == s}, counted, planned_runs(a.planned))
         got = pass_fail([pred], cells, counted, a.rule, [x for x, v in seeds.items() if not v["in_tally"]])
         got = {
             "setting": s,
             "predictions": {"file": a.predictions.name, "sha256": hashlib.sha256(raw).hexdigest()},
+            "inputs": {
+                "outcomes": {a.outcomes.as_posix(): sha256_of(a.outcomes)},
+                "planned": {a.planned.as_posix(): planned_sha},
+            },
             "counted": counted[s],
             "rule": a.rule,
             "seeds": seeds[s],
@@ -1817,10 +2010,16 @@ def main(argv: list[str] | None = None) -> None:
         }
         save(pred, f"added {', '.join(MODEL_METHODS)} from {len(files)} files")
     elif a.command == "bar":
-        save(add(pred, "bar", pred["items"], {"bar": started_values(a.run, 0, task_of(pred), pred["items"])}), "bar")
+        config = bar_run(a.run, pred, allowed_codes(a.lock, a.codes))
+        pred = add(pred, "bar", pred["items"], {"bar": started_values(a.run, 0, task_of(pred), pred["items"])})
+        pred["provenance"] = {**pred["provenance"], "bar_run": {"name": a.run.name, "code": config["code"]}}
+        save(pred, f"bar from {a.run.name}")
     elif a.command == "trial":
-        runs = {spec.partition("=")[0]: Path(spec.partition("=")[2]) for spec in a.runs}
-        save(add(pred, "trial", pred["items"], trial_values(runs, task_of(pred), pred["items"])), "trial run")
+        check_named(a.lock, a.planned)
+        runs = trial_runs(pred, a.planned, a.runs, allowed_codes(a.lock, a.codes))
+        pred = add(pred, "trial", pred["items"], trial_values(runs, task_of(pred), pred["items"]))
+        pred["provenance"] = {**pred["provenance"], "trial_runs": {r: f.name for r, f in sorted(runs.items())}}
+        save(pred, f"trial run of {len(runs)} rewards")
     elif a.command == "development":
         cells: dict[str, list[float]] = {}
         with a.outcomes.open(newline="") as f:

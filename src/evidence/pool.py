@@ -191,7 +191,7 @@ def select(
         for a, b in itertools.combinations(slate, 2)
         if differs(a, b)
     }
-    rows = detail.values()
+    entries = detail.values()
     return {
         "statistics": stats,
         "dropped": dropped,
@@ -203,10 +203,10 @@ def select(
         "differ_detail": detail,
         "differ_counts": {
             "pairs": len(detail),
-            "score_strict": sum(v["score"] != 0 for v in rows),
-            "opposite": sum(v["score"] * v["correlation"] < 0 for v in rows),
-            "without_marks": sum(not v["marks"] for v in rows),
-            "without_marks_strict": sum(not v["marks"] and v["score"] != 0 for v in rows),
+            "score_strict": sum(v["score"] != 0 for v in entries),
+            "opposite": sum(v["score"] * v["correlation"] < 0 for v in entries),
+            "without_marks": sum(not v["marks"] for v in entries),
+            "without_marks_strict": sum(not v["marks"] and v["score"] != 0 for v in entries),
         },
     }
 
@@ -231,12 +231,16 @@ def main(argv: list[str] | None = None) -> None:
     a = ap.parse_args(argv)
     if a.command == "preferred":
         got = preferred(a.task, a.L, curve.extras(a.extra))
+        a.out.parent.mkdir(parents=True, exist_ok=True)
         a.out.write_bytes(gzip.compress(json.dumps(got).encode(), mtime=0))  # no time in the header: the same bytes
         print(f"{a.task}: {got['items']} items -> {a.out}; left out: {got['left'] or 'none'}")
         return
     raw, praw = gzip.decompress(a.preferred.read_bytes()), a.predictions.read_bytes()
     d, pred = json.loads(raw), json.loads(praw)
-    model_of(pred["setting"], d["task"])  # the predictions are those of a setting of the file's task
+    try:
+        model_of(pred["setting"], d["task"])  # the predictions are those of a setting of the file's task
+    except ValueError as e:
+        raise SystemExit(str(e)) from None
     if d["task"] != pred["task"] or d["L"] != pred["L"]:
         raise SystemExit(
             f"the preferred sets are of {d['task']} at L {d['L']}, the predictions of {pred['task']} at L {pred['L']}"
@@ -256,6 +260,7 @@ def main(argv: list[str] | None = None) -> None:
         "left": d["left"],
         **got,
     }
+    a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(json.dumps(got, indent=1) + "\n")
     for r, why in got["dropped"].items():
         print(f"dropped {r}: {'; '.join(why)}")

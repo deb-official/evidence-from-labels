@@ -224,7 +224,7 @@ def test_the_command_line(corpus, tmp_path, capsys):
         with pytest.raises(SystemExit, match=match):
             pool.main([*args, "--out", str(out)])
     pred.write_text(json.dumps(predictions({}, {}, setting="hatexplain-Qwen3-4B") | same))
-    with pytest.raises(ValueError, match="not named codiesp-MODEL"):
+    with pytest.raises(SystemExit, match="not named codiesp-MODEL"):
         pool.main(
             [
                 "select",
