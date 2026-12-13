@@ -9,7 +9,8 @@ added under a protocol's heading "Changes after the lock" does not change the pr
 A later lock may change a file that an earlier lock names (v2 grew the code with tasks and rewards) only by naming it
 too. The earlier lock's copy is then checked as it stands in the commit that added that lock, so the check needs the
 repository's history (not a shallow clone). v2's lock also names the development order's outcomes
-(protocol/v2/development.tsv), from which its fixed calls come. v2's addenda go into protocol/v2/addenda/, never into
+(protocol/v2/development.tsv), from which its fixed calls come, and the selection rule's outcomes
+(protocol/v2/selection/), from which its slates come. v2's addenda go into protocol/v2/addenda/, never into
 the locked predictions; a v2 run that the order of work dropped is named, with the reason, in protocol/v2/not_run.tsv.
 
 Usage: python scripts/ci/check_lock.py               check every lock
@@ -36,10 +37,12 @@ PROTOCOLS = {  # version -> its folder, where its runs' results are committed, t
         "protocol/v2",
         "results/v2/runs",
         ("runs.tsv", "addendum.tsv", "development.tsv"),
-        ("predict.py", "measures.py", "audit.py", "curve.py"),
+        ("predict.py", "measures.py", "audit.py", "curve.py", "pool.py"),
     ),
 }
 AMENDED = b"\n## Changes after the lock\n"
+MADE = ("predictions", "selection")  # folders of a protocol's folder whose JSON files its lock names: the predictions,
+# and the selection rule's outcome for each setting (evidence.pool)
 
 
 def digest(path: str, data: bytes) -> str:
@@ -49,14 +52,14 @@ def digest(path: str, data: bytes) -> str:
 
 
 def to_lock(version: str, root: Path = ROOT) -> list[str]:
-    """The files a new lock of the version names: its protocol, the other files of its folder, its predictions, and the
-    code."""
+    """The files a new lock of the version names: its protocol, the other files of its folder, its predictions, the
+    selection rule's outcomes, and the code."""
     folder, _, lists, judges = PROTOCOLS[version]
-    predictions = sorted(p.relative_to(root).as_posix() for p in (root / folder / "predictions").glob("*.json"))
+    made = [sorted(p.relative_to(root).as_posix() for p in (root / folder / d).glob("*.json")) for d in MADE]
     return [
         f"{folder}/PROTOCOL.md",
         *(f"{folder}/{f}" for f in lists),
-        *predictions,
+        *(f for files in made for f in files),
         *(f"src/evidence/{f}" for f in (*DECIDES, *judges)),
     ]
 

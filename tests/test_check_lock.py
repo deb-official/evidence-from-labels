@@ -65,5 +65,8 @@ def test_a_new_lock_names_the_protocol_its_lists_predictions_and_code(tmp_path):
     folder = ["PROTOCOL.md", "runs.tsv", "addendum.tsv", "development.tsv"]
     assert names[:4] == [f"protocol/v2/{f}" for f in folder]  # the development order's outcomes are locked too
     assert {"src/evidence/train.py", "src/evidence/predict.py", "src/evidence/measures.py"} <= set(names)
+    assert "src/evidence/pool.py" in names  # the selection rule, which gives the slates
     put(tmp_path, {"protocol/v2/predictions/toxicspans-Qwen3-4B.json": "{}"})
-    assert "protocol/v2/predictions/toxicspans-Qwen3-4B.json" in lock.to_lock("v2", tmp_path)
+    put(tmp_path, {"protocol/v2/selection/toxicspans-Qwen3-4B.json": "{}"})
+    names = lock.to_lock("v2", tmp_path)
+    assert names[4:6] == [f"protocol/v2/{d}/toxicspans-Qwen3-4B.json" for d in ("predictions", "selection")]
