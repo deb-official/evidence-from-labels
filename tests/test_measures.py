@@ -96,6 +96,8 @@ def test_a_run_s_measures_average_over_the_items_with_marks(tmp_path):
     )
     with pytest.raises(ValueError, match="3 ceilings for 2 items with marks"):
         measures.run_measures(run, "test", "codiesp", xs, [*ceilings, 1.0])
+    alone = measures.run_measures(run, "test", "codiesp", xs, None)  # without ceilings: no ratio over them
+    assert "over_ceiling" not in alone and alone["quote_f1"] == pytest.approx(outcome)
 
 
 def test_the_command(corpus, tmp_path):

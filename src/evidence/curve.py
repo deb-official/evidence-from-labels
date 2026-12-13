@@ -56,7 +56,7 @@ from evidence import __version__, code_id, score, tasks
 from evidence.data import SPLITS
 from evidence.items import Item, items
 from evidence.lm import Policy, repeat_rows
-from evidence.plant import PEAK, WORD, best_sentence, words
+from evidence.plant import PEAK, WORD, best_sentence, peak_of, soft_f1, words
 from evidence.prompt import STARTED, messages, parse
 from evidence.score import char_f1, verbatim
 from evidence.untrained import PERMUTATIONS
@@ -268,18 +268,15 @@ def averaged(curves: Sequence[Curve]) -> Curve:
 
 
 def peak(weights: dict[str, float] | None, quoted: Sequence[Sequence[str]]) -> np.ndarray:
-    """plant.peak_f1 of each quote alone, from its words; 0 for every quote without weights, as in training."""
+    """plant.peak_f1 of each quote alone, from its words; 0 for every quote without weights, as in training. It is
+    computed by plant's own functions (peak_of, soft_f1), which sum over sets of words in sorted order, so it is the
+    same to the last bit in every process and as the reward in training."""
     out = np.zeros(len(quoted))
     if not weights:
         return out
-    top = {w: x for w, x in weights.items() if x >= PEAK}
-    whole = sum(top.values())
+    top = peak_of(weights)
     for i, ws in enumerate(quoted):
-        if ws:
-            precision = sum(weights.get(w, 0.0) for w in ws) / len(ws)
-            recall = sum(top[w] for w in set(ws) if w in top) / whole
-            if precision + recall:
-                out[i] = 2 * precision * recall / (precision + recall)
+        out[i] = soft_f1(list(ws), weights, top)
     return out
 
 
@@ -581,14 +578,18 @@ def summary(found: Sequence[ItemCurves], cap: int, name: str, taus: Sequence[flo
 
 
 def extras(specs: Sequence[str]) -> dict[str, Scorer]:
-    """Rewards from a model, each given as NAME=MODULE:FACTORY, where FACTORY() gives the scorer."""
+    """Rewards from a model, each given as NAME=MODULE:FACTORY, where FACTORY() gives the scorer, or as
+    NAME=MODULE:FACTORY:ARG, where FACTORY(ARG) does (the frozen copy with its model named:
+    frozen=evidence.predict:frozen_copy:Qwen3-4B)."""
     out = {}
     for spec in specs:
         name, _, target = spec.partition("=")
-        module, _, factory = target.partition(":")
+        module, _, rest = target.partition(":")
+        factory, _, arg = rest.partition(":")
         if not (name and module and factory):
-            raise SystemExit(f"--extra {spec!r}: give NAME=MODULE:FACTORY")
-        out[name] = getattr(importlib.import_module(module), factory)()
+            raise SystemExit(f"--extra {spec!r}: give NAME=MODULE:FACTORY or NAME=MODULE:FACTORY:ARG")
+        make = getattr(importlib.import_module(module), factory)
+        out[name] = make(arg) if arg else make()
     return out
 
 
@@ -645,6 +646,8 @@ def curves_from(a: argparse.Namespace) -> None:
     a.out.mkdir(parents=True, exist_ok=True)
     weights = "uniform" if a.uniform else "pi0"
     head = {"task": a.task, "split": a.split, "files": sources, "weights": weights, "left_out": dict(left_out)}
+    if a.extra:
+        head["extra"] = list(a.extra)  # which model scored the rewards from a model
     print(
         f"{a.task} {a.split}: {len(found)} items from {len(sources)} source(s), weights {weights}; "
         f"left out: {dict(left_out) or 'none'}"

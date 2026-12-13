@@ -87,9 +87,10 @@ def yes_items(split: str, task: str) -> list[Item]:
     return xs
 
 
-def run_measures(run: Path, split: str, task: str, xs: Sequence[Item], ceilings: Sequence[float]) -> dict:
+def run_measures(run: Path, split: str, task: str, xs: Sequence[Item], ceilings: Sequence[float] | None) -> dict:
     """A run's measures (module docstring). xs: the split's yes items (yes_items); ceilings: the ceiling of each of them
-    that has marks, in order. The run must be on the task and have quoted on every yes item, and nothing else."""
+    that has marks, in order, or None for no ratio over the ceiling. The run must be on the task and have quoted on
+    every yes item, and nothing else."""
     config = json.loads((run / "config.json").read_text())
     if config.get("task", "codiesp") != task:
         raise ValueError(f"{run}: a run on {config.get('task')}, not {task}")
@@ -105,7 +106,7 @@ def run_measures(run: Path, split: str, task: str, xs: Sequence[Item], ceilings:
         precision.append(p)
         recall.append(r)
     kept = [i for i, x in enumerate(xs) if x.mentions]
-    if len(kept) != len(ceilings):
+    if ceilings is not None and len(kept) != len(ceilings):
         raise ValueError(f"{len(ceilings)} ceilings for {len(kept)} items with marks")
     outcome = mean(f1[i] for i in kept)
     out: dict = {
@@ -113,9 +114,10 @@ def run_measures(run: Path, split: str, task: str, xs: Sequence[Item], ceilings:
         "quote_f1": outcome,
         "precision": mean(precision[i] for i in kept),
         "recall": mean(recall[i] for i in kept),
-        "over_ceiling": outcome / mean(ceilings),
-        "quote_f1_every_yes": mean(f1),
     }
+    if ceilings is not None:
+        out["over_ceiling"] = outcome / mean(ceilings)
+    out["quote_f1_every_yes"] = mean(f1)
     bare = [k for x, k in zip(xs, keys, strict=True) if not x.mentions]
     if bare:
         replies = {(note, label): text for note, label, _, text in read_lines(run / f"replies_{split}.jsonl.gz")}

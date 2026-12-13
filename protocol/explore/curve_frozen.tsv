@@ -2,3 +2,7 @@
 # a model) on 50 items of CodiEsp's development probe, a fixed sample (seed "frozen-curve") of the scored items of
 # curve.tsv, put in the output folder as frozen50.jsonl.gz. The job's GPU time is the cost of a model reward's curve.
 curve_frozen50	curve --task codiesp --split dev --from {runs}/frozen50.jsonl.gz --extra frozen=evidence.frozen:for_curves
+# Added 2026-12-13 (US Eastern): the frozen copy's P on the same 50 items, every candidate weighed the same, with the
+# setting's model named on the line; protocol v2's development number for the frozen copy (section 4: exploration,
+# decides nothing, never ahead of an addendum pass or a must run). The line above gives its starting-model version.
+curve_frozen50_uniform	curve --task codiesp --split dev --from {runs}/frozen50.jsonl.gz --uniform --extra frozen=evidence.predict:frozen_copy:Qwen3-4B
