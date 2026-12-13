@@ -10,17 +10,17 @@ A later lock may change a file that an earlier lock names (v2 grew the code with
 too. The earlier lock's copy is then checked as it stands in the commit that added that lock, so the check needs the
 repository's history (not a shallow clone). v2's lock also names the development order's outcomes
 (protocol/v2/development.tsv), from which its fixed calls come, and the selection rule's outcomes
-(protocol/v2/selection/), from which its slates come, and the preview of agreement's count if one was made before
-the lock (protocol/v2/count_preview.json). A JSON file in predictions/ or selection/ that the lock does not name fails
-the check. v2's addenda go into protocol/v2/addenda/, never into the locked predictions; a v2 run that the order of
-work dropped is named, with the reason, in protocol/v2/not_run.tsv; a code id that an amendment allows besides the
-lock's is named, with the amendment, in the protocol's codes.tsv; and a file that an amendment changed after the lock
-is named in the protocol's amended.tsv (its path, its new sha256, the date and the amendment, tab-separated): the
-check accepts it as changed by that amendment, names it, and fails on any other change. Only v2 takes amendments
-(codes.tsv and amended.tsv), and amended.tsv names code only (src/evidence/): a line that names a protocol file, a
-list, the predictions or the slates fails, as do v1's lists of either kind. A selection file must be made from the
-predictions file beside it (pool select records its sha256): --write refuses a stale one, and the check names it. In
-these lists a line that begins with # is a comment and a blank line is skipped.
+(protocol/v2/selection/), from which its slates come, and the preview of agreement's count if one was made before the
+lock (protocol/v2/count_preview.json). A JSON file in predictions/ or selection/ that the lock does not name fails the
+check. v2's addenda go into protocol/v2/addenda/, never into the locked predictions; a v2 run that the order of work
+dropped is named, with the reason, in protocol/v2/not_run.tsv; a code id that an amendment allows besides the lock's is
+named, with the amendment, in the protocol's codes.tsv; and a file that an amendment changed after the lock is named in
+the protocol's amended.tsv (its path, its new sha256, the date and the amendment, tab-separated): the check accepts it
+as changed by that amendment, names it, and fails on any other change. Only v2 takes amendments (codes.tsv and
+amended.tsv), and amended.tsv names code only (src/evidence/): a line that names a protocol file, a list, the
+predictions or the slates fails, as do v1's lists of either kind. A selection file, and a count preview, must be made
+from the predictions files beside them (pool select and predict count record their sha256): --write refuses a stale one,
+and the check names it. In these lists a line that begins with # is a comment and a blank line is skipped.
 
 Usage: python scripts/ci/check_lock.py               check every lock
        python scripts/ci/check_lock.py --write v2    make protocol v2's lock (once, before its runs)
@@ -92,7 +92,7 @@ def stale(root: Path, folder: str) -> list[str]:
             if not pred.exists() or hashlib.sha256(pred.read_bytes()).hexdigest() != sha:
                 out.append(
                     f"{preview.relative_to(root).as_posix()} was made from another"
-                    f" {pred.relative_to(root).as_posix()} (make the preview again)"
+                    f" {pred.relative_to(root).as_posix()} (before the lock, make the preview again)"
                 )
     for path in sorted((root / folder / "selection").glob("*.json")):
         made = json.loads(path.read_text()).get("predictions") or {}

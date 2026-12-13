@@ -70,17 +70,18 @@ evaluation, evals/step_0000.jsonl.gz), from the setting's start run, checked (ba
 with no update in the addenda's run list, --planned, under that line's name, finished, and made with that line's
 arguments by an allowed code id, as outcomes checks a run). Every command that saves a predictions file with a bar
 records its pass/fail calls in it ("pass_fail": the score's, and each agreement baseline's; pass_fail_calls), in the
-addendum before the setting's first training run. A recorded call never changes: a reward or baseline added later gets
-its own, and a command that would change one stops (the call itself compared exactly, its difference and interval within
-CLOSE, since another machine may round a mean's last bits otherwise; the recorded entry is kept). trial adds the
-one-seed trial run: per reward, the same quote F1 at update TRIAL_STEP of that reward's seed-TRIAL_SEED run (trial_runs:
-the run list's run of each reward that the setting's score holds, finished, not failed, and checked as outcomes checks a
-run). development adds the development order: fixed calls from development's outcomes (each reward's runs' values, by
-the outcome rule with OUTCOME_SE; a tie is no call, since development did not decide the pair), with no values, so that
-the tally's bootstrap holds them; none for a reward development did not train. development-runs writes those outcomes
-from the development runs' folders (each run's dev quote F1 after STEPS updates, from its evals.jsonl, with its name and
-code id). add puts the values of a method that no command of its own writes in (a JSON file with "method", "items" and
-"values"); it replaces a method whole, and refuses those of OWN.
+addendum (the four settings' before the count, CodiEsp with Llama's before its first training run). A recorded call
+never changes: a reward or baseline added later gets its own, and a command that would change one stops (the call itself
+compared exactly, its difference and interval within CLOSE, since another machine may round a mean's last bits
+otherwise; the recorded entry is kept). trial adds the one-seed trial run: per reward, the same quote F1 at update
+TRIAL_STEP of that reward's seed-TRIAL_SEED run (trial_runs: the run list's run of each reward that the setting's score
+holds, finished, not failed, and checked as outcomes checks a run). development adds the development order: fixed calls
+from development's outcomes (each reward's runs' values, by the outcome rule with OUTCOME_SE; a tie is no call, since
+development did not decide the pair), with no values, so that the tally's bootstrap holds them; none for a reward
+development did not train. development-runs writes those outcomes from the development runs' folders (each run's dev
+quote F1 after STEPS updates, from its evals.jsonl, with its name and code id). add puts the values of a method that no
+command of its own writes in (a JSON file with "method", "items" and "values"); it replaces a method whole, and refuses
+those of OWN.
 
 outcomes writes the tally's outcomes file from a run list's training runs of STEPS updates: for each finished run
 (its folder has a "done" file), checked to have been made by the lock's code id (--lock) or one that an amendment
@@ -1544,8 +1545,8 @@ def tally(
 
 
 def pass_fail_calls(pred: dict) -> dict:
-    """A setting's predicted pass/fail calls, recorded in its addendum before its first training run (each command
-    that saves predictions with a bar records them):
+    """A setting's predicted pass/fail calls, recorded in its addendum before the count (CodiEsp with Llama's: before
+    its first training run; each command that saves predictions with a bar records them):
     for each reward but answer only, the score's call on (its values, the bar), +1 a pass, -1 a fail, 0 a predicted tie
     (wrong whatever happens); and for each agreement baseline the predictions have, its call on (its values, 0). Paired
     item-bootstrap intervals, drawn as SEED/<task>/bar."""

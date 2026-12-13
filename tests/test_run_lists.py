@@ -1,6 +1,7 @@
 import csv
 import importlib
 import importlib.util
+import re
 from pathlib import Path
 
 import pytest
@@ -105,3 +106,27 @@ def test_the_second_wave(tmp_path):
                 0.5 if a.arm == "corrupt" else None,
                 50 if a.arm == "annotated" else None,
             )
+
+
+def test_the_addenda_job_knows_the_run_list_s_settings():
+    """slurm/addenda.sbatch names each setting of addendum.tsv with its passes' prefix and L, and hotel's list, as
+    scripts/v2_runs.py has them."""
+    spec = importlib.util.spec_from_file_location("v2_runs", ROOT / "scripts" / "v2_runs.py")
+    v2 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(v2)
+    text = (ROOT / "slurm" / "addenda.sbatch").read_text()
+    found = re.findall(r"^  ([\w.-]+)\) passes=(\w+) L=(\d+)(?: slate=([\w,]+))?", text, re.MULTILINE)
+    cases = {m[0]: m[1:] for m in found}
+    hotel = v2.HOTEL[0]
+    assert cases == {
+        f"{task}-{model}": (
+            v2.name((task, model), "")[:-1],
+            str(v2.L[task]),
+            ",".join(v2.HOTEL[1]) if (task, model) == hotel else "",
+        )
+        for task, model in [*v2.COUNTED, hotel]
+    }
+    listed = set(lines(ROOT / "protocol" / "v2" / "addendum.tsv"))
+    for passes, _, _ in cases.values():
+        assert {f"{passes}_start", f"{passes}_frozen"} <= listed
+        assert any(n.startswith(f"{passes}_samples_") for n in listed)
