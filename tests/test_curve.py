@@ -339,3 +339,30 @@ def test_matching_reads_relative_and_absolute_patterns(tmp_path, monkeypatch):
     assert [p.name for p in curve.matching("a/x_*.jsonl.gz")] == ["x_1.jsonl.gz", "x_2.jsonl.gz"]
     both = [tmp_path / "a" / "x_1.jsonl.gz", tmp_path / "a" / "x_2.jsonl.gz"]
     assert curve.matching(str(tmp_path / "a" / "x_*.jsonl.gz")) == both
+
+
+def test_uniform_weighs_every_candidate_the_same_without_a_model(corpus, tmp_path):
+    """--uniform alone lists the items' candidates and reads no model; with --from it ignores the files' logp; both
+    give the same curves, and the start is the plain mean of the human score over the candidates."""
+    args = ["--task", "codiesp", "--split", "dev", "--caps", "2", "--taus", "0,1,inf"]
+    curve.main([*args, "--uniform", "--L", "2", "--out", str(tmp_path / "alone")])
+    gold = curve.chosen("dev", "probe", "codiesp")
+    lines = []
+    for x in gold:
+        spans = [[s, e] for s, e, _ in curve.candidates(x.note.text, 2)]
+        lines.append(
+            {"note": x.note.id, "label": x.label, "spans": spans, "logp": [-float(i) for i in range(len(spans))]}
+        )
+    write(tmp_path / "skewed.jsonl.gz", lines)
+    curve.main([*args, "--from", str(tmp_path / "skewed.jsonl.gz"), "--uniform", "--out", str(tmp_path / "files")])
+    curve.main([*args, "--from", str(tmp_path / "skewed.jsonl.gz"), "--out", str(tmp_path / "pi0")])
+    for name in curve.REWARDS:
+        alone = json.loads((tmp_path / "alone" / f"{name}_L2.json").read_text())
+        files = json.loads((tmp_path / "files" / f"{name}_L2.json").read_text())
+        assert alone["weights"] == files["weights"] == "uniform"
+        assert alone["q"] == pytest.approx(files["q"]) and alone["items"] == files["items"] == len(gold)
+    human = json.loads((tmp_path / "alone" / "human_L2.json").read_text())
+    means = [np.mean([score.char_f1([q], x) for _, _, q in curve.candidates(x.note.text, 2)]) for x in gold]
+    assert human["start"] == pytest.approx(np.mean(means))
+    skewed = json.loads((tmp_path / "pi0" / "human_L2.json").read_text())
+    assert skewed["weights"] == "pi0" and skewed["start"] != pytest.approx(human["start"])

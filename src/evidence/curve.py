@@ -15,6 +15,7 @@ tied.
 
     python -m evidence.curve --task codiesp --model Qwen3-4B --split dev --items probe --shard 0 --shards 8 --out DIR
     python -m evidence.curve --task codiesp --split dev --from 'DIR/candidates_*.jsonl.gz' --out SUMMARY
+    python -m evidence.curve --task codiesp --split dev --uniform --out SUMMARY
 
 The first reads the items with the model, on a GPU, and writes to DIR:
     candidates_<i>of<n>.jsonl.gz   one line per item: note id, label, prompt_tokens, spans (where each candidate's first
@@ -25,6 +26,9 @@ The first reads the items with the model, on a GPU, and writes to DIR:
 The second needs no model. For each reward and each cap on the words of a candidate, it writes <reward>_L<cap>.json to
 SUMMARY: over the items, the means of Q, of E[r] and of KL(pi_tau || pi_0) at each tau, of Q(0), Q(inf), the slope, the
 Pearson correlation and the spread, and each item's own curve. samples.json says how the sampled replies score.
+The third is the model-free version: every candidate weighs the same in place of pi_0, so Q(0) is the mean human score
+of the candidates and Q(inf) the mean over the reward's tied best. It lists the candidates from the items itself (up to
+--L words) and reads no model; with --from as well, it reads the files' candidates and ignores their logp.
 """
 
 from __future__ import annotations
@@ -39,7 +43,7 @@ import math
 import platform
 import random
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, fields
 from pathlib import Path
 from statistics import mean, median
@@ -522,36 +526,63 @@ def extras(specs: Sequence[str]) -> dict[str, Scorer]:
     return out
 
 
-def curves_from(a: argparse.Namespace) -> None:
+def per_item_lines(a: argparse.Namespace) -> tuple[list[str], Iterator[tuple[str, dict]]]:
+    """Where the per-item lines come from, and the lines with the source of each: the files of --from (their logp
+    replaced by 0 with --uniform), or with --uniform alone, lines made from the items' candidates without a model."""
+    if a.source is None:
+        made = f"the candidates of up to {a.L} words of {a.task} {a.split}'s items {a.items}, listed without a model"
+
+        def listed_lines() -> Iterator[tuple[str, dict]]:
+            for x in chosen(a.split, a.items, a.task):
+                spans = [[s, e] for s, e, _ in candidates(x.note.text, a.L)]
+                yield made, {"note": x.note.id, "label": x.label, "spans": spans, "logp": [0.0] * len(spans)}
+
+        return [made], listed_lines()
     files = matching(a.source)
     if not files:
         raise SystemExit(f"no file matches {a.source}")
+
+    def read_lines() -> Iterator[tuple[str, dict]]:
+        for path in files:
+            with gzip.open(path, "rt", encoding="utf-8") as f:
+                for text in f:
+                    line = json.loads(text)
+                    if a.uniform:
+                        line["logp"] = [0.0] * len(line["logp"])
+                    yield str(path), line
+
+    return [str(p) for p in files], read_lines()
+
+
+def curves_from(a: argparse.Namespace) -> None:
+    sources, lines = per_item_lines(a)
     rewards = Rewards(a.task, a.split, extras(a.extra))
     known = {(x.note.id, x.label): x for x in items(a.split, task=a.task) if x.gold}
     found: list[ItemCurves] = []
     left_out: collections.Counter[str] = collections.Counter()
     seen = set()
-    for path in files:
-        with gzip.open(path, "rt", encoding="utf-8") as f:
-            for text in f:
-                line = json.loads(text)
-                key = (line["note"], line["label"] if "label" in line else line["code"])  # older files: code
-                if key in seen:
-                    raise SystemExit(f"{path}: {' '.join(key)} is read a second time")
-                if key not in known:
-                    raise SystemExit(f"{path}: {' '.join(key)} is not an item of {a.task} {a.split} that says yes")
-                seen.add(key)
-                got = read_item(known[key], line, rewards, a.caps, a.taus)
-                if isinstance(got, str):
-                    left_out[got] += 1
-                else:
-                    found.append(got)
+    for where, line in lines:
+        key = (line["note"], line["label"] if "label" in line else line["code"])  # older files: code
+        if key in seen:
+            raise SystemExit(f"{where}: {' '.join(key)} is read a second time")
+        if key not in known:
+            raise SystemExit(f"{where}: {' '.join(key)} is not an item of {a.task} {a.split} that says yes")
+        seen.add(key)
+        got = read_item(known[key], line, rewards, a.caps, a.taus)
+        if isinstance(got, str):
+            left_out[got] += 1
+        else:
+            found.append(got)
     if not found:
         raise SystemExit("no item has a candidate that overlaps its evidence")
     found.sort(key=lambda f: (f.note, f.label))
     a.out.mkdir(parents=True, exist_ok=True)
-    head = {"task": a.task, "split": a.split, "files": [str(p) for p in files], "left_out": dict(left_out)}
-    print(f"{a.task} {a.split}: {len(found)} items from {len(files)} files; left out: {dict(left_out) or 'none'}")
+    weights = "uniform" if a.uniform else "pi0"
+    head = {"task": a.task, "split": a.split, "files": sources, "weights": weights, "left_out": dict(left_out)}
+    print(
+        f"{a.task} {a.split}: {len(found)} items from {len(sources)} source(s), weights {weights}; "
+        f"left out: {dict(left_out) or 'none'}"
+    )
     print("Q, the human score under pi_tau, at each tau; then the peak over the taus, the slope at 0, Pearson and V")
     for cap in a.caps:
         rows = {name: summary(found, cap, name, a.taus) for name in rewards.names}
@@ -617,9 +648,15 @@ def arguments() -> argparse.ArgumentParser:
     ap.add_argument("--cache-gb", type=float, help="GB of key-value cache per batch (default: half the free memory)")
     ap.add_argument("--dtype", default="bfloat16", choices=("bfloat16", "float32"), help="of the model's weights")
     ap.add_argument("--from", dest="source", help="per-item files (a glob): compute the curves, without a model")
-    ap.add_argument("--caps", type=listed(int), default=CAPS, help="with --from: the most words in a candidate")
-    ap.add_argument("--taus", type=listed(float), default=TAUS, help="with --from: where Q is computed (inf: the end)")
-    ap.add_argument("--extra", action="append", default=[], help="with --from: NAME=MODULE:FACTORY, a model's reward")
+    ap.add_argument("--caps", type=listed(int), default=CAPS, help="the curves' caps on the words of a candidate")
+    ap.add_argument("--taus", type=listed(float), default=TAUS, help="where Q is computed (inf: the end)")
+    ap.add_argument("--extra", action="append", default=[], help="NAME=MODULE:FACTORY, a reward from a model")
+    ap.add_argument(
+        "--uniform",
+        action="store_true",
+        help="weigh every candidate the same in place of pi_0 (the model-free end); alone, it lists the candidates "
+        "from the items and reads no model",
+    )
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--tiny", action="store_true", help="a small random model, to test the code")
     return ap
@@ -628,15 +665,15 @@ def arguments() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> None:
     ap = arguments()
     a = ap.parse_args(argv)
-    if a.source is None and a.model is None:
-        ap.error("--model is needed, unless --from is given")
+    if a.source is None and a.model is None and not a.uniform:
+        ap.error("--model is needed, unless --from or --uniform is given")
     if not 0 <= a.shard < a.shards:
         ap.error("--shard is from 0 to --shards - 1")
     if a.L < 1 or min(a.caps) < 1:
         ap.error("a candidate has at least one word")
     if not all(math.isfinite(t) or t == math.inf for t in a.taus):
         ap.error("a tau is a number, or inf")
-    if a.source is not None:
+    if a.source is not None or a.uniform:
         curves_from(a)
     else:
         score_items(a)
