@@ -218,6 +218,7 @@ def test_the_planned_runs(tmp_path):
         f"b_s1\ttrain --model Llama-3.1-8B-Instruct --task toxicspans --arm corrupt --corrupt 0.5 --seed 1 {common}",
         f"c_s1\ttrain --model Qwen3-4B --task toxicspans --arm annotated --annotated 990 --seed 1 {common}",
         "d_s1\ttrain --model Qwen3-4B --task toxicspans --arm plant --seed 1 --steps 450 --final test",  # not 150
+        "f_s3\ttrain --model Qwen3-4B --task codiesp --arm exact --seed 3 --steps 150 --lr 5e-5",  # no test: no outcome
         "e_s1\tsft --model Qwen3-4B --source best --seed 1",  # not training with a reward
     ]
     path = tmp_path / "runs.tsv"
@@ -375,16 +376,19 @@ def test_the_trial_run_is_judged_without_its_seed():
 def test_the_development_order_is_held_in_every_draw():
     rng = random.Random(8)
     preds = [toy_setting(s, rng, TRUTH, TRUTH) for s in ("s1", "s2")]
-    cells = {r: noisy(TRUTH[r], 2, rng, 0.001) for r in ("r0", "r1", "r2")}
-    cells["r0"] = [0.65, 0.651]  # development put r0 below r1
-    preds = [predict.development(p, cells) for p in preds]
+    cells = {"r0": [0.65, 0.651], "r1": noisy(TRUTH["r1"], 2, rng, 0.001), "r2": [0.6, 0.601], "r3": [0.6005, 0.6008]}
+    preds = [predict.development(p, cells) for p in preds]  # development put r0 below r1, and r2 level with r3
     dev = preds[0]["methods"]["development"]
     assert dev["fixed"] and dev["values"] is None and dev["pairs"]["r0|r1"]["call"] == -1
+    assert dev["pairs"]["r2|r3"]["call"] is None  # development did not decide the pair: no call, not a tie
     outcomes = outcome_cells(TRUTH, rng)
     got = tally(preds, outcomes, {"s1": REWARDS, "s2": REWARDS}, planned(outcomes))
     vs = got["methods"]["development"]["against_score"]
     assert vs["disagreement_pairs"] == ["s1:r0|r1", "s2:r0|r1"]  # it makes no call on rewards it did not train
     assert vs["score_right"] == 2 and vs["interval"] == [2.0, 2.0]  # its calls are held in every draw
+    record = got["methods"]["development"]
+    assert (record["called_pairs"], record["agrees_with_score"]) == (10, 8)  # 5 of 6 pairs in each setting
+    assert record["on_its_calls"] == {"pairs": 10, "method_right": 8, "score_right": 10}
 
 
 def test_agreement_s_count_is_recorded_once():
@@ -400,17 +404,71 @@ def test_agreement_s_count_is_recorded_once():
     wrong = {**count, "methods": {"agreement": {"pairs": [], "count": 0, "test": False}}}
     with pytest.raises(ValueError, match="not those recorded before the runs"):
         predict.tally(preds, outcomes, counted, planned(outcomes), count=wrong)
-    without = predict.disagreement_count(
-        preds, dict.fromkeys(counted, tuple(REWARDS[1:]))
-    )  # a reward left out of the count
+    fewer = dict.fromkeys(counted, tuple(REWARDS[1:]))  # r0 not counted (as the frozen copy outside H1)
+    without = predict.disagreement_count(preds, fewer)
     assert without["methods"]["agreement"]["count"] == 0
-    got = predict.tally(preds, outcomes, counted, planned(outcomes), count=without)
-    assert (
-        got["methods"]["agreement"]["predicted_disagreements"] == 2
-        and not got["methods"]["agreement"]["against_score"]["test"]
-    )
-    with pytest.raises(ValueError, match="rewards that are not counted"):
-        predict.tally(preds, outcomes, dict.fromkeys(counted, tuple(REWARDS[:-1])), planned(outcomes), count=count)
+    with pytest.raises(ValueError, match="not those the tally counts"):  # the count's lists are the tally's
+        predict.tally(preds, outcomes, counted, planned(outcomes), count=without)
+    with pytest.raises(ValueError, match="not those the tally counts"):
+        predict.tally(preds, outcomes, fewer, planned(outcomes), count=count)
+    got = predict.tally(preds, outcomes, fewer, planned(outcomes), count=without)
+    assert not got["methods"]["agreement"]["against_score"]["test"] and got["count"]["methods"] == without["methods"]
+
+
+def test_every_tally_is_also_given_without_label_recall():
+    rng = random.Random(13)
+    truth = {"codes": 0.3, "plant": 0.7, "recall": 0.5, "brevity": 0.4}
+    backwards = {r: 1 - v for r, v in truth.items()}  # wrong on every pair
+    preds = [toy_setting(s, rng, truth, backwards) for s in ("s1", "s2")]
+    preds = [predict.add(p, "start", p["items"], p["methods"]["correlation"]["values"]) for p in preds]
+    outcomes = outcome_cells(truth, rng)
+    got = tally(preds, outcomes, {s: list(truth) for s in ("s1", "s2")}, planned(outcomes))
+    for m in ("correlation", "agreement", "start"):  # every baseline, not only those of promotion
+        vs = got["methods"][m]["against_score"]
+        assert vs["pairs"] == 12 and vs["without_recall"]["pairs"] == 6  # the 3 pairs without recall, per setting
+        assert vs["without_recall"]["per_setting"]["s1"] == {
+            "pairs": 3,
+            "score_right": 3,
+            "method_right": 0,
+            "method_better": False,
+        }
+        assert vs["without_recall"]["standing"] == "ahead"  # 6 of 6, p 1/64: ahead, with no 12-pair minimum
+    assert got["methods"]["correlation"]["against_score"]["without_recall"]["sign_p"] == pytest.approx(1 / 64)
+
+
+def test_the_development_runs(tmp_path):
+    def run(name, arm, seed, value, steps=150, items=1000, **config):
+        folder = tmp_path / name
+        folder.mkdir()
+        cfg = {"model": "Qwen3-4B", "arm": arm, "seed": seed, "steps": steps, "code": f"c{seed}", **config}
+        (folder / "config.json").write_text(json.dumps(cfg))
+        evals = [{"step": 125, "split": "dev", "items": items, "quote_f1": 0.0}]
+        evals += [{"step": 150, "split": "dev", "items": items, "quote_f1": value}]
+        (folder / "evals.jsonl").write_text("".join(json.dumps(e) + "\n" for e in evals))
+        return folder
+
+    folders = [
+        run("codes_s11", "codes", 11, 0.68),  # a first run's config: no task, CodiEsp
+        run("corrupt50_s1", "corrupt", 1, 0.75, task="codiesp", corrupt=0.5),
+        run("annotated50_s1", "annotated", 1, 0.71, task="codiesp", annotated=50),
+    ]
+    rows = predict.development_runs(folders)
+    assert [(r["reward"], r["seed"], r["value"], r["run"], r["code"]) for r in rows] == [
+        ("annotated50", 1, 0.71, "annotated50_s1", "c1"),
+        ("codes", 11, 0.68, "codes_s11", "c11"),
+        ("corrupt50", 1, 0.75, "corrupt50_s1", "c1"),
+    ]
+    out = tmp_path / "development.tsv"
+    predict.main(["development-runs", "--runs", *map(str, folders), "--out", str(out)])
+    assert out.read_text().splitlines()[0] == "reward\tseed\tvalue\trun\tcode"
+    for bad, match in (
+        (run("plant750_s1", "plant", 1, 0.64, steps=750), "750 updates"),
+        (run("codes_s11_again", "codes", 11, 0.6), "a second run of codes, seed 11"),
+        (run("hx_plant", "plant", 1, 0.5, task="hatexplain"), "hatexplain with Qwen3-4B"),
+        (run("exact_s1", "exact", 1, 0.77, items=500), "different numbers of items"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            predict.development_runs([*folders, bad])
 
 
 def test_the_count_and_the_pass_fail_calls_from_the_command_line(tmp_path):
@@ -513,7 +571,12 @@ def test_pass_fail_against_answer_only():
     s = predict.pass_fail([p], {**cells, ("s", "good2"): failed, ("s", "bad"): passed}, counted)["settings"]["s"]
     assert (s["of"], s["h2"]) == (3, "fails")
     s = predict.pass_fail([p], {**cells, ("s", "good2"): tied}, counted)["settings"]["s"]
-    assert (s["of"], s["undecided"], s["h2"]) == (2, 2, "no test")  # fewer than 3 decided
+    assert (s["of"], s["undecided"], s["h2"]) == (2, 2, "no test")  # fewer than 3 decided, none wrong
+    both_wrong = {**cells, ("s", "good"): failed, ("s", "bad"): passed, ("s", "good2"): tied}
+    s = predict.pass_fail([p], both_wrong, counted)["settings"]["s"]
+    assert (s["of"], s["wrong"], s["h2"]) == (2, ["good", "bad"], "fails")  # two wrong fail, however few are decided
+    s = predict.pass_fail([p], {**both_wrong, ("s", "bad"): tied}, counted)["settings"]["s"]
+    assert (s["of"], s["wrong"], s["h2"]) == (1, ["good"], "no test")
     assert predict.pass_fail([p], {}, counted)["settings"]["s"]["rewards"] == {}  # the calls need no outcome
     assert p["pass_fail"]["score"]["good"]["call"] == 1 and "codes" not in p["pass_fail"]["score"]
     assert predict.with_pass_fail(p) == p  # recording again changes nothing

@@ -1,0 +1,42 @@
+{
+ "model": "Qwen3-4B",
+ "task": "codiesp",
+ "arm": "frozen",
+ "seed": 2,
+ "k": 8,
+ "corrupt": null,
+ "annotated": null,
+ "silver": null,
+ "steps": 150,
+ "prompts": 32,
+ "lr": 5e-05,
+ "max_new": 128,
+ "eval_at": [
+  0,
+  25,
+  50,
+  75,
+  100,
+  125,
+  150
+ ],
+ "eval_every": 25,
+ "eval_n": 1000,
+ "eval_batch": 128,
+ "final": "",
+ "save": true,
+ "save_replies": true,
+ "budget": 32000,
+ "checkpointing": true,
+ "snapshot_every": 50,
+ "tiny": false,
+ "code": "01712b4f6d04f884",
+ "revision": "1cfa9a7208912126459214e8b04321603b3df60c",
+ "device": "NVIDIA H200",
+ "versions": {
+  "evidence": "0.1.0",
+  "python": "3.11.16",
+  "torch": "2.11.0+cu128",
+  "transformers": "5.16.1"
+ }
+}

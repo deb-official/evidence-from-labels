@@ -1,3 +1,4 @@
+import csv
 import importlib
 import importlib.util
 from pathlib import Path
@@ -7,7 +8,8 @@ import pytest
 from evidence import curve, predict, sft, train
 
 ROOT = Path(__file__).resolve().parents[1]
-LISTS = sorted((ROOT / "protocol").rglob("*.tsv"))
+NOT_RUN_LISTS = ("development.tsv", "not_run.tsv")  # the development order's outcomes; the runs dropped, with why
+LISTS = sorted(p for p in (ROOT / "protocol").rglob("*.tsv") if p.name not in NOT_RUN_LISTS)
 
 
 def test_protocol_v2_s_run_lists(capsys):
@@ -17,7 +19,7 @@ def test_protocol_v2_s_run_lists(capsys):
     v2 = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(v2)
     v2.main(["--check"])  # exits with the files' names if either differs
-    assert "runs.tsv: 296 runs" in capsys.readouterr().out
+    assert "runs.tsv: 290 runs" in capsys.readouterr().out
     plan = predict.planned_runs(ROOT / "protocol" / "v2" / "runs.tsv")
     for (task, model), slate in v2.COUNTED.items():
         for r in slate:
@@ -26,12 +28,41 @@ def test_protocol_v2_s_run_lists(capsys):
     cells = sum(map(len, v2.COUNTED.values()))
     assert all(name.endswith("_s1") for name, _ in runs[:cells])  # seed 1 of every counted cell first
     assert all(name.endswith("_s2") for name, _ in runs[cells : 2 * cells])
+    h3 = [(name, args) for name, args in runs if name.startswith("codiesp_qwen_")]
+    assert len(h3) == 19 and all(module == "sft" for _, (module, *_) in h3[:8])  # fine-tuning first, with its test
+    assert all("--final test" in " ".join(args) for _, args in h3[:8])
+    top_ups = [("exact", 3), ("corrupt50", 3), ("frozen", 3), ("brevity", 7), ("exact", 4), ("corrupt50", 4)]
+    top_ups += [("frozen", 4), ("brevity", 8), ("exact", 5), ("corrupt50", 5), ("frozen", 5)]
+    assert [name for name, _ in h3[8:]] == [f"codiesp_qwen_{r}_s{s}" for r, s in top_ups]  # seed-major
+    for name, (module, *args) in h3[8:]:  # development only, as development's other runs
+        assert module == "train", name
+        a = train.arguments().parse_args([*args, "--out", "x"])
+        assert (a.final, a.save_replies, a.eval_every, a.eval_n) == ("", True, 25, 1000), name
     for name, (module, *args) in lines(ROOT / "protocol" / "v2" / "addendum.tsv").items():
         a = (train.arguments() if module == "train" else curve.arguments()).parse_args([*args, "--out", "x"])
         assert module == "curve" or (a.steps, a.save_replies, a.final) == (0, True, "test"), name
         if name.endswith("_frozen"):  # the frozen copy with the setting's own model, on every probe item but hotel's
             assert a.extra == [f"frozen=evidence.predict:frozen_copy:{name_model(name)}"] and a.model is None
             assert a.uniform and a.items == ("50" if a.task == "hotel" else "probe") and a.caps == (a.L,)
+
+
+def test_the_development_order_s_outcomes():
+    """protocol/v2/development.tsv is what predict development-runs writes from the 36 development runs: v1's 20 and
+    the exploratory runs of 150 updates of wave 1 and wave 2, whose logs are in results/explore/runs/."""
+    explore = ROOT / "results" / "explore" / "runs"
+    waves = {**lines(ROOT / "protocol/explore/wave1.tsv"), **lines(ROOT / "protocol/explore/wave2.tsv")}
+    trained = {name for name, (module, *args) in waves.items() if module == "train" and "750" not in name}
+    assert {p.name for p in explore.iterdir()} == trained and len(trained) == 16
+    folders = [
+        ROOT / "results" / "runs" / f"{arm}_s{s}"
+        for arm in ("codes", "plant", "permuted", "human")
+        for s in range(11, 16)
+    ]
+    rows = predict.development_runs([*folders, *sorted(explore.iterdir())])
+    with (ROOT / "protocol" / "v2" / "development.tsv").open(newline="") as f:
+        written = list(csv.DictReader(f, delimiter="\t"))
+    want = [(r["reward"], r["seed"], r["value"], r["run"], r["code"]) for r in rows]
+    assert [(r["reward"], int(r["seed"]), float(r["value"]), r["run"], r["code"]) for r in written] == want
 
 
 def name_model(name: str) -> str:

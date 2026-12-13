@@ -25,6 +25,7 @@ QWEN, LLAMA = "Qwen3-4B", "Llama-3.1-8B-Instruct"
 SHORT = {QWEN: "qwen", LLAMA: "llama"}
 MEMORY = "--checkpointing --budget 32000"  # memory use only
 TRAIN = f"--lr 5e-5 --eval-every 25 --eval-n 1000 --final test --save-replies --save {MEMORY}"
+DEV_ONLY = TRAIN.replace(" --final test", "")  # H3's top-ups: development's evaluations only, as its other runs
 ARGS = {  # a reward's name in the predictions -> the train.py arguments that make it
     "codes": "--arm codes",
     "plant": "--arm plant",
@@ -83,12 +84,11 @@ COUNTED = {  # setting -> its slate, in the protocol's order (section 4)
     ],
 }
 HOTEL = ("hotel", QWEN), ["codes", "plant", "sentence", "recall", "brevity", "frozen"]
-TOP_UPS = {  # H3: development's cells (CodiEsp, Qwen3-4B) that a held-out slate shares -> the seeds added
-    "codes": [16, 17, 18],  # had 11-15 (v1)
-    "brevity": [7, 8],  # had 1-6
+TOP_UPS = {  # H3: development's cells (CodiEsp, Qwen3-4B) that a held-out slate shares -> the seeds added (the AC)
     "exact": [3, 4, 5],  # had 1-2
     "corrupt50": [3, 4, 5],  # had 1-2
-    "frozen": [3, 4, 5, 6, 7, 8],  # had 1-2
+    "frozen": [3, 4, 5],  # had 1-2
+    "brevity": [7, 8],  # had 1-6
 }
 SFT = {"best": [11, 12, 13, 14, 15], "gold": [11, 12, 13]}  # the seeds of v1's arms: the same items in the same order
 REFERENCE = [
@@ -112,19 +112,21 @@ def name(setting: tuple[str, str], what: str) -> str:
     return f"{setting[0]}_{SHORT[setting[1]]}_{what}"
 
 
-def training(setting: tuple[str, str], reward: str, seed: int, steps: int = 150, tag: str = "") -> str:
+def training(
+    setting: tuple[str, str], reward: str, seed: int, steps: int = 150, tag: str = "", args: str = TRAIN
+) -> str:
     task, model = setting
     return (
         f"{name(setting, reward + tag)}_s{seed}\ttrain --model {model} --task {task} {ARGS[reward]} --seed {seed} "
-        f"--steps {steps} {TRAIN}"
+        f"--steps {steps} {args}"
     )
 
 
-def seed_major(cells: list[tuple[tuple[str, str], str, list[int]]]) -> list[str]:
+def seed_major(cells: list[tuple[tuple[str, str], str, list[int]]], args: str = TRAIN) -> list[str]:
     """The runs of the cells: every cell's first seed, then every cell's second, and so on, the cells in order."""
     out = []
     for i in range(max(len(s) for _, _, s in cells)):
-        out += [training(setting, reward, s[i]) for setting, reward, s in cells if i < len(s)]
+        out += [training(setting, reward, s[i], args=args) for setting, reward, s in cells if i < len(s)]
     return out
 
 
@@ -159,10 +161,12 @@ def runs() -> list[str]:
             seed_major([(setting, r, seeds(r)) for setting, slate in COUNTED.items() for r in slate]),
         ),
         (
-            "(3) H3 (CodiEsp, Qwen3-4B): development's cells that a held-out slate shares, brought to section 5's seed "
-            "counts with the next seed numbers after each cell's highest; then fine-tuning on the label reward's "
-            "preferred quotes and on human marks, with the seeds of v1's arms (the same items in the same order).",
-            seed_major([(("codiesp", QWEN), r, s) for r, s in TOP_UPS.items()]) + fine_tuning(),
+            "(3) H3 (CodiEsp, Qwen3-4B), 19 runs. First, fine-tuning on the label reward's best short quotes (seeds "
+            "11-15) and on human marks (11-13), the seeds of v1's arms (the same items in the same order), with the "
+            "test evaluation. Then 11 top-ups of development's cells that a held-out slate shares, seed-major, "
+            "evaluated on development only: exact match 3-5, half-corrupted spans 3-5, the frozen copy 3-5, brevity "
+            "7-8. The top-ups are descriptive and change no call.",
+            fine_tuning() + seed_major([(("codiesp", QWEN), r, s) for r, s in TOP_UPS.items()], DEV_ONLY),
         ),
         (
             "(4) Hotel aspects with Qwen3-4B (pass/fail only), seed-major.",

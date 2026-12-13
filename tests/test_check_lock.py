@@ -62,7 +62,8 @@ def test_a_later_lock_may_change_what_an_earlier_one_names(tmp_path, capsys):
 def test_a_new_lock_names_the_protocol_its_lists_predictions_and_code(tmp_path):
     lock = load()
     names = lock.to_lock("v2", tmp_path)
-    assert names[:3] == ["protocol/v2/PROTOCOL.md", "protocol/v2/runs.tsv", "protocol/v2/addendum.tsv"]
+    folder = ["PROTOCOL.md", "runs.tsv", "addendum.tsv", "development.tsv"]
+    assert names[:4] == [f"protocol/v2/{f}" for f in folder]  # the development order's outcomes are locked too
     assert {"src/evidence/train.py", "src/evidence/predict.py", "src/evidence/measures.py"} <= set(names)
     put(tmp_path, {"protocol/v2/predictions/toxicspans-Qwen3-4B.json": "{}"})
     assert "protocol/v2/predictions/toxicspans-Qwen3-4B.json" in lock.to_lock("v2", tmp_path)

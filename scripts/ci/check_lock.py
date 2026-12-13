@@ -8,8 +8,9 @@ added under a protocol's heading "Changes after the lock" does not change the pr
 
 A later lock may change a file that an earlier lock names (v2 grew the code with tasks and rewards) only by naming it
 too. The earlier lock's copy is then checked as it stands in the commit that added that lock, so the check needs the
-repository's history (not a shallow clone). v2's addenda go into protocol/v2/addenda/, never into the locked
-predictions; a v2 run that the order of work dropped is named, with the reason, in protocol/v2/not_run.tsv.
+repository's history (not a shallow clone). v2's lock also names the development order's outcomes
+(protocol/v2/development.tsv), from which its fixed calls come. v2's addenda go into protocol/v2/addenda/, never into
+the locked predictions; a v2 run that the order of work dropped is named, with the reason, in protocol/v2/not_run.tsv.
 
 Usage: python scripts/ci/check_lock.py               check every lock
        python scripts/ci/check_lock.py --write v2    make protocol v2's lock (once, before its runs)
@@ -28,12 +29,13 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from evidence import DECIDES, code_id  # noqa: E402
 
-PROTOCOLS = {  # version -> its folder, where its runs' results are committed, its run lists, the code that judges
+PROTOCOLS = {  # version -> its folder, where its runs' results are committed, the files of its folder that its lock
+    # names besides PROTOCOL.md (runs.tsv, whose runs are checked, first), the code that judges
     "v1": ("protocol", "results/runs", ("runs.tsv",), ("rules.py",)),
     "v2": (
         "protocol/v2",
         "results/v2/runs",
-        ("runs.tsv", "addendum.tsv"),
+        ("runs.tsv", "addendum.tsv", "development.tsv"),
         ("predict.py", "measures.py", "audit.py", "curve.py"),
     ),
 }
@@ -47,7 +49,8 @@ def digest(path: str, data: bytes) -> str:
 
 
 def to_lock(version: str, root: Path = ROOT) -> list[str]:
-    """The files a new lock of the version names: its protocol, run lists and predictions, and the code."""
+    """The files a new lock of the version names: its protocol, the other files of its folder, its predictions, and the
+    code."""
     folder, _, lists, judges = PROTOCOLS[version]
     predictions = sorted(p.relative_to(root).as_posix() for p in (root / folder / "predictions").glob("*.json"))
     return [

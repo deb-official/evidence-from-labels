@@ -182,26 +182,10 @@ toxicspans_llama_codes_s8	train --model Llama-3.1-8B-Instruct --task toxicspans 
 toxicspans_llama_brevity_s8	train --model Llama-3.1-8B-Instruct --task toxicspans --arm brevity --seed 8 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --final test --save-replies --save --checkpointing --budget 32000
 toxicspans_llama_frozen_s8	train --model Llama-3.1-8B-Instruct --task toxicspans --arm frozen --seed 8 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --final test --save-replies --save --checkpointing --budget 32000
 #
-# (3) H3 (CodiEsp, Qwen3-4B): development's cells that a held-out slate shares, brought to section 5's seed counts
-# with the next seed numbers after each cell's highest; then fine-tuning on the label reward's preferred quotes and on
-# human marks, with the seeds of v1's arms (the same items in the same order).
-codiesp_qwen_codes_s16	train --model Qwen3-4B --task codiesp --arm codes --seed 16 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --final test --save-replies --save --checkpointing --budget 32000
-codiesp_qwen_brevity_s7	train --model Qwen3-4B --task codiesp --arm brevity --seed 7 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --final test --save-replies --save --checkpointing --budget 32000
-codiesp_qwen_exact_s3	train --model Qwen3-4B --task codiesp --arm exact --seed 3 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --final test --save-replies --save --checkpointing --budget 32000
-codiesp_qwen_corrupt50_s3	train --model Qwen3-4B --task codiesp --arm corrupt --corrupt 0.5 --seed 3 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --final test --save-replies --save --checkpointing --budget 32000
-codiesp_qwen_frozen_s3	train --model Qwen3-4B --task codiesp --arm frozen --seed 3 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --final test --save-replies --save --checkpointing --budget 32000
-codiesp_qwen_codes_s17	train --model Qwen3-4B --task codiesp --arm codes --seed 17 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --final test --save-replies --save --checkpointing --budget 32000
-codiesp_qwen_brevity_s8	train --model Qwen3-4B --task codiesp --arm brevity --seed 8 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --final test --save-replies --save --checkpointing --budget 32000
-codiesp_qwen_exact_s4	train --model Qwen3-4B --task codiesp --arm exact --seed 4 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --final test --save-replies --save --checkpointing --budget 32000
-codiesp_qwen_corrupt50_s4	train --model Qwen3-4B --task codiesp --arm corrupt --corrupt 0.5 --seed 4 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --final test --save-replies --save --checkpointing --budget 32000
-codiesp_qwen_frozen_s4	train --model Qwen3-4B --task codiesp --arm frozen --seed 4 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --final test --save-replies --save --checkpointing --budget 32000
-codiesp_qwen_codes_s18	train --model Qwen3-4B --task codiesp --arm codes --seed 18 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --final test --save-replies --save --checkpointing --budget 32000
-codiesp_qwen_exact_s5	train --model Qwen3-4B --task codiesp --arm exact --seed 5 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --final test --save-replies --save --checkpointing --budget 32000
-codiesp_qwen_corrupt50_s5	train --model Qwen3-4B --task codiesp --arm corrupt --corrupt 0.5 --seed 5 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --final test --save-replies --save --checkpointing --budget 32000
-codiesp_qwen_frozen_s5	train --model Qwen3-4B --task codiesp --arm frozen --seed 5 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --final test --save-replies --save --checkpointing --budget 32000
-codiesp_qwen_frozen_s6	train --model Qwen3-4B --task codiesp --arm frozen --seed 6 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --final test --save-replies --save --checkpointing --budget 32000
-codiesp_qwen_frozen_s7	train --model Qwen3-4B --task codiesp --arm frozen --seed 7 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --final test --save-replies --save --checkpointing --budget 32000
-codiesp_qwen_frozen_s8	train --model Qwen3-4B --task codiesp --arm frozen --seed 8 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --final test --save-replies --save --checkpointing --budget 32000
+# (3) H3 (CodiEsp, Qwen3-4B), 19 runs. First, fine-tuning on the label reward's best short quotes (seeds 11-15) and on
+# human marks (11-13), the seeds of v1's arms (the same items in the same order), with the test evaluation. Then 11
+# top-ups of development's cells that a held-out slate shares, seed-major, evaluated on development only: exact match
+# 3-5, half-corrupted spans 3-5, the frozen copy 3-5, brevity 7-8. The top-ups are descriptive and change no call.
 codiesp_qwen_sftbest_s11	sft --model Qwen3-4B --task codiesp --target best --seed 11 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --final test --save-replies --save --checkpointing --budget 32000
 codiesp_qwen_sftgold_s11	sft --model Qwen3-4B --task codiesp --target gold --seed 11 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --final test --save-replies --save --checkpointing --budget 32000
 codiesp_qwen_sftbest_s12	sft --model Qwen3-4B --task codiesp --target best --seed 12 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --final test --save-replies --save --checkpointing --budget 32000
@@ -210,6 +194,17 @@ codiesp_qwen_sftbest_s13	sft --model Qwen3-4B --task codiesp --target best --see
 codiesp_qwen_sftgold_s13	sft --model Qwen3-4B --task codiesp --target gold --seed 13 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --final test --save-replies --save --checkpointing --budget 32000
 codiesp_qwen_sftbest_s14	sft --model Qwen3-4B --task codiesp --target best --seed 14 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --final test --save-replies --save --checkpointing --budget 32000
 codiesp_qwen_sftbest_s15	sft --model Qwen3-4B --task codiesp --target best --seed 15 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --final test --save-replies --save --checkpointing --budget 32000
+codiesp_qwen_exact_s3	train --model Qwen3-4B --task codiesp --arm exact --seed 3 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --save-replies --save --checkpointing --budget 32000
+codiesp_qwen_corrupt50_s3	train --model Qwen3-4B --task codiesp --arm corrupt --corrupt 0.5 --seed 3 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --save-replies --save --checkpointing --budget 32000
+codiesp_qwen_frozen_s3	train --model Qwen3-4B --task codiesp --arm frozen --seed 3 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --save-replies --save --checkpointing --budget 32000
+codiesp_qwen_brevity_s7	train --model Qwen3-4B --task codiesp --arm brevity --seed 7 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --save-replies --save --checkpointing --budget 32000
+codiesp_qwen_exact_s4	train --model Qwen3-4B --task codiesp --arm exact --seed 4 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --save-replies --save --checkpointing --budget 32000
+codiesp_qwen_corrupt50_s4	train --model Qwen3-4B --task codiesp --arm corrupt --corrupt 0.5 --seed 4 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --save-replies --save --checkpointing --budget 32000
+codiesp_qwen_frozen_s4	train --model Qwen3-4B --task codiesp --arm frozen --seed 4 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --save-replies --save --checkpointing --budget 32000
+codiesp_qwen_brevity_s8	train --model Qwen3-4B --task codiesp --arm brevity --seed 8 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --save-replies --save --checkpointing --budget 32000
+codiesp_qwen_exact_s5	train --model Qwen3-4B --task codiesp --arm exact --seed 5 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --save-replies --save --checkpointing --budget 32000
+codiesp_qwen_corrupt50_s5	train --model Qwen3-4B --task codiesp --arm corrupt --corrupt 0.5 --seed 5 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --save-replies --save --checkpointing --budget 32000
+codiesp_qwen_frozen_s5	train --model Qwen3-4B --task codiesp --arm frozen --seed 5 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --save-replies --save --checkpointing --budget 32000
 #
 # (4) Hotel aspects with Qwen3-4B (pass/fail only), seed-major.
 hotel_qwen_codes_s1	train --model Qwen3-4B --task hotel --arm codes --seed 1 --steps 150 --lr 5e-5 --eval-every 25 --eval-n 1000 --final test --save-replies --save --checkpointing --budget 32000
