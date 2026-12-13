@@ -1,0 +1,299 @@
+"""scripts/report_v2.py on a tally that the locked predict.tally makes: three settings of the order test and a
+pass/fail-only one, under the held-out settings' names. Every mean is far enough from the others that no call and no
+outcome depends on the noise, so each number below is counted by hand from the means."""
+
+import json
+import os
+import random
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from evidence import predict
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import report_v2
+
+TQ, TL, HX, HO = "toxicspans-Qwen3-4B", "toxicspans-Llama-3.1-8B-Instruct", "hatexplain-Qwen3-4B", "hotel-Qwen3-4B"
+TASKS = {TQ: "toxicspans", TL: "toxicspans", HX: "hatexplain", HO: "hotel"}
+REWARDS = ["codes", "plant", "brevity", "exact", "recall", "logodds"]
+N = 80  # items per setting
+BAR = 0.5  # the starting level: plant and recall are scored between it and codes
+# the score: exact > logodds > plant > recall > codes > brevity
+SCORE = {"codes": 0.2, "plant": 0.4, "brevity": 0.1, "exact": 0.8, "recall": 0.35, "logodds": 0.6}
+TRUTH = {  # the outcome means: the score is wrong on codes|plant and plant|recall in each setting, on codes|recall in
+    # TL, and on plant|brevity in HX, where codes and brevity tie
+    TQ: {"codes": 0.30, "plant": 0.25, "brevity": 0.20, "exact": 0.70, "recall": 0.45, "logodds": 0.55},
+    TL: {"codes": 0.30, "plant": 0.25, "brevity": 0.20, "exact": 0.70, "recall": 0.28, "logodds": 0.55},
+    HX: {"codes": 0.30, "plant": 0.25, "brevity": 0.30, "exact": 0.70, "recall": 0.45, "logodds": 0.55},
+}
+CORRELATION = {"codes": None, "plant": 0.1, "brevity": 0.3, "exact": -0.2, "recall": 0.2, "logodds": -0.1}  # reversed
+AGREEMENT = {"codes": None, "plant": 0.3, "brevity": 0.1, "exact": 0.4, "recall": 0.2, "logodds": 0.5}  # exact|logodds
+RERANK16 = dict(SCORE, exact=0.6, logodds=0.8)  # the score's order but exact|logodds
+DEVELOPMENT = {  # the score's call on 9 pairs; plant|recall a tie there, so no call on it, nor on any pair with logodds
+    "codes": [0.30, 0.301],
+    "plant": [0.50, 0.501],
+    "exact": [0.70, 0.701],
+    "brevity": [0.10, 0.101],
+    "recall": [0.5002, 0.5008],
+}
+HOTEL = {  # (score, outcome, correlation, agreement): plant and sentence pass, brevity fails, all three right
+    "codes": (0.2, 0.30, None, None),
+    "plant": (0.6, 0.40, 0.2, 0.1),
+    "sentence": (0.7, 0.50, -0.1, 0.2),
+    "brevity": (0.1, 0.10, 0.1, -0.1),
+}
+OFFSETS = (-0.002, -0.001, 0.0, 0.001, 0.002)  # seeds 1 to 5 of every cell: equal means tie, .02 apart do not
+
+
+def column(mean, rng):
+    return [None] * N if mean is None else [mean + rng.gauss(0, 0.02) for _ in range(N)]
+
+
+def values(means, rng):
+    return {r: column(m, rng) for r, m in means.items()}
+
+
+def order_setting(name, rng, correlation=CORRELATION):
+    items = [[f"{TASKS[name]}{i}", "x"] for i in range(N)]
+    methods = {
+        "score": values(SCORE, rng),
+        "correlation": values(correlation, rng),
+        "agreement": values(AGREEMENT, rng),
+    }
+    pred = predict.predictions(name, TASKS[name], items, methods)
+    trial = dict(TRUTH[name], brevity=0.35) if name == HX else TRUTH[name]  # the trial calls brevity above codes there
+    for m, means in (("start", SCORE), ("rerank16", RERANK16), ("rerank1024", SCORE), ("trial", trial)):
+        pred = predict.add(pred, m, items, values(means, rng))
+    pred = predict.development(pred, DEVELOPMENT)
+    return predict.with_pass_fail(predict.add(pred, "bar", items, {"bar": column(BAR, rng)}))
+
+
+def hotel(rng):
+    items = [[f"hotel{i}", "x"] for i in range(N)]
+    methods = {
+        m: values({r: v[k] for r, v in HOTEL.items()}, rng)
+        for m, k in (("score", 0), ("correlation", 2), ("agreement", 3))
+    }
+    pred = predict.predictions(HO, "hotel", items, methods)
+    return predict.with_pass_fail(predict.add(pred, "bar", items, {"bar": column(BAR, rng)}))
+
+
+def build(seeds=5, correlation_hx=CORRELATION):
+    rng = random.Random(1)
+    preds = [order_setting(s, rng, correlation_hx if s == HX else CORRELATION) for s in (TQ, TL, HX)] + [hotel(rng)]
+    truth = {**TRUTH, HO: {r: v[1] for r, v in HOTEL.items()}}
+    outcomes = {(s, r): {k + 1: m + OFFSETS[k] for k in range(seeds)} for s, t in truth.items() for r, m in t.items()}
+    planned = {key: list(range(1, seeds + 1)) for key in outcomes}
+    counted = {TQ: REWARDS, TL: REWARDS, HX: REWARDS, HO: list(HOTEL)}
+    count = predict.disagreement_count(preds, counted, [HO])  # as predict count records it before the runs
+    tally = predict.tally(preds, outcomes, counted, planned, pass_fail_only=[HO], count=count)
+    return {p["setting"]: p for p in preds}, json.loads(json.dumps(tally))  # as the tally command writes it
+
+
+@pytest.fixture(scope="module")
+def made():
+    preds, tally = build()
+    numbers, tables = report_v2.heldout(tally, preds)
+    return preds, tally, numbers, tables
+
+
+def test_the_numbers_of_the_claim_and_of_the_order_test(made):
+    _, _, n, _ = made
+    # correlation orders the ten pairs without codes in each setting, all against the score: right on plant|recall
+    # (and on plant|brevity in HX), the score on the others
+    assert (n["h_claim_k"], n["h_claim_j"], n["h_claim_n"]) == ("26", "4", "30")
+    assert (n["h_claim_lead"], n["h_claim_interval"], n["h_claim_p"]) == ("22", "[22, 22]", "<.001")
+    assert (n["h_claim_standing"], n["h_promoted"]) == ("ahead", "yes")
+    assert (n["h_b2_n"], n["h_pairs_sep"]) == ("45", "44")  # 3 x 15 pairs; codes|brevity ties in HX
+    assert (n["h_b2_x"], n["h_b2_y"], n["h_b2_test"]) == ("30", "27", "no")  # 3 contested pairs: no test
+    assert (n["h_result_best16"], n["h_result_trial"]) == ("level", "behind")
+    assert (n["h_result_best1024"], n["h_result_weighted"]) == ("level", "level")
+
+
+def test_the_robustness_numbers(made):
+    _, _, n, _ = made
+    assert (n["h_rob_leave_out"], n["h_rob_recall"], n["h_rob_setting"]) == ("none", "unchanged", "unchanged")
+    # the separated pairs without exact: 10 + 10 + 9, the score wrong on 2, 3 and 3 of them
+    assert (n["h_rob_u"], n["h_rob_v"]) == ("21", "29")
+
+
+def test_the_development_order_s_numbers(made):
+    _, _, n, _ = made
+    assert n["h_dev_same"] == "yes"
+    # its 9 pairs in each setting, less codes|brevity in HX; the score (its call) wrong on codes|plant, on codes|recall
+    # in TL and on plant|brevity in HX
+    assert (n["h_dev_y"], n["h_dev_x"]) == ("26", "21")
+    # plant|recall and the five pairs with logodds in each setting: the score wrong on plant|recall
+    assert (n["h_dev_w"], n["h_dev_z"]) == ("18", "15")
+
+
+def test_the_pass_fail_numbers(made):
+    _, tally, n, _ = made
+    lo, hi = predict.binomial_interval(15, 17)
+    assert (n["h_pf_r"], n["h_pf_of"], n["h_pf_undecided"]) == ("15", "17", "1")
+    assert n["h_pf_interval"] == f"[{report_v2.decimals(lo)}, {report_v2.decimals(hi)}]"
+    assert tally["pass_fail"]["interval"] == [lo, hi]
+    # plant and recall lie between codes and the bar; recall trains better than codes but in TL
+    assert [n[f"h_mid_{x}_tq"] for x in "nsb"] == ["2", "2", "1"]
+    assert [n[f"h_mid_{x}_tl"] for x in "nsb"] == ["2", "2", "2"]
+    assert [n[f"h_mid_{x}_hx"] for x in "nsb"] == ["2", "2", "1"]
+    assert not any(k.endswith("_ho") for k in n)  # hotel has no order test
+
+
+def test_the_order_test_s_table(made):
+    _, _, _, tables = made
+    t = tables["order"]
+    assert [len(r) for r in t["rows"]] == [len(t["head"])] * 5
+    assert sum(span for _, span in t["groups"]) == len(t["head"])
+    assert t["rows"] == [
+        ["the score", "45", "36 of 44", *[""] * 8],
+        [
+            "agreement over all candidates",
+            "30",
+            "4 of 44",
+            "30",
+            "0",
+            "0",
+            "30",
+            "26",
+            "4",
+            "22 [22, 22], <.001",
+            "ahead",
+        ],
+        [
+            "agreement on the starting model's samples",
+            "30",
+            "23 of 44",
+            "3",
+            "0",
+            "0",
+            "3",
+            "3",
+            "0",
+            "3 [3, 3], .125",
+            "level",
+        ],
+        ["best of 16 samples", "45", "33 of 44", "3", "0", "0", "3", "3", "0", "3 [3, 3], .125", "level"],
+        # on the means of seeds 2 to 5; its record over all separated pairs would count its own seed
+        ["the trial run", "45", "—", "9", "0", "0", "8", "0", "8", "−8 [−8, −8], 1.000", "behind"],
+    ]
+
+
+def test_the_pass_fail_table(made):
+    _, _, _, tables = made
+    lo, hi = predict.binomial_interval(15, 17)
+    assert tables["passfail"]["rows"] == [
+        ["ToxicSpans, Qwen3-4B", "5", "5", "4", "all but one", "2: pass/fail 1, order 1", "1 of 5", "3 of 5", "0"],
+        [
+            "ToxicSpans, Llama-3.1-8B-Instruct",
+            "5",
+            "5",
+            "5",
+            "holds",
+            "2: pass/fail 2, order 0",
+            "0 of 5",
+            "2 of 5",
+            "0",
+        ],
+        ["HateXplain, Qwen3-4B", "5", "4", "3", "all but one", "2: pass/fail 1, order 1", "1 of 4", "3 of 4", "1"],
+        ["hotel reviews, Qwen3-4B", "3", "3", "3", "holds", "—", "1 of 3", "3 of 3", "0"],
+        [
+            "over the four",
+            "18",
+            "17",
+            f"15 (.88 [{report_v2.decimals(lo)}, {report_v2.decimals(hi)}])",
+            "",
+            "",
+            "3 of 17",
+            "11 of 17",
+            "1",
+        ],
+    ]
+
+
+def test_too_few_seeds_besides_the_trial_s_and_a_measure_better_in_a_setting():
+    # with seeds 1 to 3, no setting has 3 seeds besides the trial's own; in HX, correlation orders as training does
+    preds, tally = build(seeds=3, correlation_hx={"codes": None, **{r: TRUTH[HX][r] - 0.5 for r in REWARDS[1:]}})
+    n, tables = report_v2.heldout(tally, preds)
+    assert n["h_result_trial"] == "not compared"
+    assert tables["order"]["rows"][-1] == ["the trial run", "45", "—", "9", "0", "0", *["—"] * 4, "not compared"]
+    assert n["h_rob_setting"] == "agreement over all candidates did better on HateXplain, Qwen3-4B"
+    # in HX it is right on plant|recall, plant|brevity and on the pairs the score gets right: 2 contested pairs there
+    assert (n["h_claim_k"], n["h_claim_j"], n["h_claim_n"]) == ("18", "4", "22")
+
+
+def test_what_the_inputs_lack_stops_the_report(made):
+    preds, tally, _, _ = made
+    with pytest.raises(SystemExit, match="no setting file for hotel-Qwen3-4B"):
+        report_v2.heldout(tally, {s: p for s, p in preds.items() if s != HO})
+    changed = json.loads(json.dumps(preds))
+    changed[TQ]["methods"]["correlation"]["pairs"]["plant|brevity"]["call"] = 1  # now the score's call
+    with pytest.raises(SystemExit, match="29 contested pairs in the settings' files, 30 in the tally"):
+        report_v2.heldout(tally, changed)
+    with pytest.raises(SystemExit, match="records no count"):
+        report_v2.heldout({**tally, "count": None}, preds)
+
+
+def test_the_files_the_check_and_the_day_of_the_count(made, tmp_path):
+    preds, tally, numbers, tables = made
+    (tmp_path / "tally.json").write_text(json.dumps(tally))
+    files = []
+    for s, p in preds.items():
+        files.append(tmp_path / f"{s}.json")
+        files[-1].write_text(json.dumps(p))
+    count = tmp_path / "addenda" / "count.json"
+    count.parent.mkdir()
+    count.write_text("{}")
+    args = [
+        "--tally",
+        str(tmp_path / "tally.json"),
+        "--predictions",
+        *map(str, files),
+        "--count",
+        str(count),
+        "--out",
+        str(tmp_path / "out"),
+    ]
+    with pytest.raises(SystemExit, match="not committed"):
+        report_v2.main(args)
+    git = [
+        "git",
+        "-C",
+        str(count.parent),
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+    ]
+    when = {"GIT_AUTHOR_DATE": "2026-12-14T03:00:00+00:00", "GIT_COMMITTER_DATE": "2026-12-14T03:00:00+00:00"}
+    subprocess.run(["git", "init", "-q", str(count.parent)], check=True)
+    subprocess.run([*git, "add", "count.json"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "count"], check=True, env={**os.environ, **when})
+    report_v2.main(args)
+    written = json.loads((tmp_path / "out" / "numbers.json").read_text())
+    assert written == {**numbers, "h_date_addenda": "13 December 2026"}  # 22:00 on the 13th, US Eastern
+    assert json.loads((tmp_path / "out" / "tables.json").read_text()) == tables
+    report_v2.main([*args, "--check"])
+    (tmp_path / "out" / "tables.json").write_text("{}\n")
+    with pytest.raises(SystemExit, match="not what the inputs give"):
+        report_v2.main([*args, "--check"])
+
+
+def test_the_forms_of_numbers():
+    assert [report_v2.decimals(x) for x in (0.5, 10.5, -0.05, 1.0)] == [".50", "10.50", "−.05", "1.00"]
+    assert [report_v2.bound(x) for x in (4.0, -3.0, 0.025, 2.5)] == ["4", "−3", "0.03", "2.50"]
+    # three decimals unless they would put p on the other side of .05
+    assert [report_v2.p_value(p) for p in (0.0004, 0.0503, 0.0497, 0.125, 1.0)] == [
+        "<.001",
+        ".0503",
+        ".050",
+        ".125",
+        "1.000",
+    ]
