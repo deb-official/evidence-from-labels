@@ -21,12 +21,16 @@ paper prints the table.
 | the starting-model version; the model-free score | the weighted score; the score |
 | item; held-out data | example; a held-out setting |
 | decided (a pair, a reward) | separated |
-| disagreement pair | contested pair |
+| predicted disagreement pair; disagreement pair | contested pair; separated contested pair |
 | counted (a setting, a reward, a pair) | of the order test |
 | the tally; left the tally | the order test; left the test |
 | no test (in a setting) | not tested |
-| labels; sentence-level labels; label recall | the label reward; the key-sentence reward; key-word recall |
-| exact match; half-corrupted spans; description; the frozen copy | the exact-match reward; half-corrupted marks; description overlap; the frozen-copy reward |
+| label; task; one label per task | class; dataset; one class per dataset |
+| labels; sentence-level labels; label recall (recall) | the label reward; the key-sentence reward; key-word recall |
+| labels by log-odds; labels by Rusert's ratio; first words | the log-odds reward; the frequency-ratio reward; the first-words reward |
+| exact match; half-corrupted spans; description; brevity | the exact-match reward; half-corrupted marks; description overlap; the brevity reward |
+| the frozen copy; human marks (the arm); shuffled labels | the frozen-copy reward; the human-marks reward; the shuffled-label reward |
+| one order for every model | its order is the same whatever model is trained |
 
 **How it is fixed.** The lock is one commit in the code repository. It holds:
 - this file;
@@ -479,14 +483,15 @@ reranking and the starting-model version.
   2. *Rewards that need no human marks.* The abstract may say the score beats a baseline "for rewards that need no
      human marks" only if the tally over pairs made only of such rewards meets every promotion condition, the 12-pair
      minimum included.
-  3. *Each setting.* The tally is reported per setting. If the baseline is right on more of a counted setting's
-     decided disagreement pairs than the score, the abstract names that setting as one where the baseline did better.
+  3. *Each setting.* The tally is reported per setting. If either agreement baseline, a test or not, is right on more of
+     a counted setting's decided disagreement pairs than the score, the abstract names that setting and that baseline as
+     one where the baseline did better.
 - **The other baselines set the wording.**
   - *Trial run.* Ahead: "more accurate than a one-seed trial run, without a GPU". Level: "as accurate as a trial run,
     without a GPU". Behind: "less accurate than a one-seed trial run; its advantage is cost". Against the trial run,
-    both are judged on the means of seeds other than seed 1, in the settings with at least 3 of them. If no pair there
-    is decided and called by both (no counted setting has 3 such seeds, for example), the text says the score was "not
-    compared with a trial run", and section 10's line on the trial run does not apply.
+    both are judged on the means of seeds other than seed 1, in the settings with at least 3 of them. If no counted
+    setting has 3 such seeds (the tally lists none for the trial run), the text says the score was "not compared with a
+    trial run", and section 10's line on the trial run does not apply.
   - *Development order.* Where the two make the same call on every pair development decided: "on the pairs that
     development decided, the development order agrees with the score; of the y such pairs that the held-out runs also
     decide, both are right on x" (with y = 0: "the held-out runs decide none of them"), and "the order replicated" only
@@ -539,7 +544,7 @@ reranking and the starting-model version.
     is tested on toxic English posts with evidence of a few words". With HateXplain only: "Held out, it is tested on
     toxic English posts with evidence up to much of the post". With none: "Held out, too few runs finished to test it on
     toxic English posts", and hotel's first ending then reads "on long hotel reviews, it is tested only for pass or
-    fail".
+    fail". A setting reported as exploratory (section 5) counts as one that left.
   - *Promotion fails:* no part of the paper says that the score predicts the order of training better than the
     agreement baselines. The abstract gives the tally against each baseline whose comparison is a test and names the
     condition that failed.
