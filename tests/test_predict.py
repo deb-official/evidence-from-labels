@@ -667,6 +667,19 @@ def test_the_count_and_the_pass_fail_calls_from_the_command_line(tmp_path):
         predict.main([*args[:-1], str(preview)])
     predict.main([*args[:-1], str(preview), "--preview"])  # before that, a preview
     assert json.loads(preview.read_text())["preview"] is True
+    assert json.loads(preview.read_text())["before_lock"] is False and got["before_lock"] is False
+    lock = (v2 / "lock.json").read_text()
+    (v2 / "lock.json").unlink()  # before the lock: a preview, its inputs checked against nothing
+    early = tmp_path / "early.json"
+    predict.main([*args[:-1], str(early), "--preview"])
+    written = json.loads(early.read_text())
+    assert written["before_lock"] is True and written["provenance"]["planned"] == {
+        (v2 / "runs.tsv").as_posix(): sha(v2 / "runs.tsv")
+    }
+    files[1].write_text(json.dumps(preds[1]))
+    with pytest.raises(SystemExit, match="no lock"):  # but no count without the lock
+        predict.main([*args[:-1], str(tmp_path / "no_lock.json")])
+    (v2 / "lock.json").write_text(lock)
     moved = {**preds[1], "items": preds[1]["items"][1:]}
     files[1].write_text(json.dumps(moved))
     other = [*args[:-1], str(tmp_path / "other.json")]
@@ -801,12 +814,15 @@ def test_the_bar_and_the_trial_take_the_setting_s_own_runs(tmp_path):
     listed = tmp_path / "runs.tsv"
     lines = [f"{r}_s{k}\ttrain {common} --arm {r} --seed {k}\n" for k in (1, 2) for r in ("plant", "codes")]
     lines.append("hx_plant_s1\ttrain --model Qwen3-4B --task hatexplain --arm plant --seed 1 --final test\n")
+    lines.append(f"human_s1\ttrain {common} --arm human --seed 1\n")  # a reference arm, unfinished: not a trial run
     lines.append(
         "plant450_s1\ttrain --model Qwen3-4B --task toxicspans --arm plant --seed 1 --steps 450 --final test\n"
     )
     listed.write_text("".join(lines))
     runs = tmp_path / "runs"
     for name, a in predict.listed_runs(listed):
+        if name == "human_s1":
+            continue
         folder = runs / name
         folder.mkdir(parents=True)
         made = {k: predict.as_config(v) for k, v in vars(a).items() if k != "out"} | {"code": code_id()}
