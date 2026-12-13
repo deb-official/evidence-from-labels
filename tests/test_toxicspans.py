@@ -196,6 +196,27 @@ def test_every_entry_point_runs(toxicspans_data, tokenizer_dir, tmp_path):
         ["tsd_test_0000", "toxic", True],
         ["civil_test_0000000", "toxic", False],
     ]
+    assert [r[:2] for r in read_lines(out / "replies_test_unmarked.jsonl.gz")] == [["tsd_test_0001", "toxic"]]
+    official = json.loads((out / "final_test.json").read_text())["official"]
+    assert (official["posts"], official["unmarked"]) == (2, 1) and 0.0 <= official["f1"] <= 1.0
+
+
+def test_unmarked_posts_and_the_official_measure(toxicspans_data):
+    bare = toxicspans.unmarked("test")
+    assert [(n.id, n.text) for n in bare] == [("tsd_test_0001", "fine")]
+    assert bare[0].labels == {"toxic"} and bare[0].evidence == {"toxic": ()}
+    text = "what trash"
+    assert toxicspans.predicted(text, 'Verdict: yes\nEvidence: "trash"') == set(range(5, 10))
+    assert toxicspans.predicted(text, "Verdict: no") == set()
+    assert toxicspans.predicted(text, 'Verdict: yes\nEvidence: "gone"') == set()  # not in the post
+    assert toxicspans.predicted("trashy trash", 'Verdict: yes\nEvidence: "trash"') == set(range(7, 12))  # whole words
+    perfect = {"tsd_test_0000": 'Verdict: yes\nEvidence: "trash"', "tsd_test_0001": "Verdict: no"}
+    got = toxicspans.official("test", perfect)
+    assert got == {"posts": 2, "f1": 1.0, "f1_marked": 1.0, "f1_unmarked": 1.0, "unmarked": 1, "unmarked_yes": 0.0}
+    eager = dict(perfect, tsd_test_0001='Verdict: yes\nEvidence: "fine"')  # a quote where nothing is marked
+    assert toxicspans.official("test", eager)["f1"] == 0.5
+    with pytest.raises(ValueError, match="no reply"):
+        toxicspans.official("test", {"tsd_test_0000": "Verdict: no"})
 
 
 def sha256(body: bytes) -> str:

@@ -91,6 +91,7 @@ def caches() -> list:
         toxicspans.negatives,
         toxicspans.load,
         toxicspans.corpus,
+        toxicspans.unmarked,
         hotel.annotated,
         hotel.labelled,
         hotel.load,

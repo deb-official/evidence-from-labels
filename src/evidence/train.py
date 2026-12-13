@@ -16,6 +16,10 @@ Writes to the output folder:
     replies_<split>.jsonl.gz the final greedy replies: note id, label, gold, text
     started_<split>.jsonl.gz the final greedy quotes to the items whose label is right, after the reply was begun as a
                              yes (prompt.STARTED): note id, label, text
+    replies_<split>_unmarked.jsonl.gz
+                             for a task with posts that have no marks (ToxicSpans), the final greedy replies to them:
+                             note id, label, text; final_<split>.json then holds the task's official measure over every
+                             post ("official")
     adapter.pt               the final adapter, with --save, written when training ends
     snapshot.pt              while the run is on: what it needs to resume
     done                     written last
@@ -274,6 +278,22 @@ class Run:
                 a.out / f"started_{split}.jsonl.gz",
                 ([x.note.id, x.label, t] for x, t in zip(gold, begun, strict=True)),
             )
+            source = tasks.get(a.task)
+            if hasattr(source, "unmarked"):  # ToxicSpans: the posts without marks, for the official measure
+                bare = [
+                    Item(n, label, gold_, a.task)
+                    for n in source.unmarked(split)
+                    for label, gold_ in source.proposed(n, 0)
+                ]
+                said = self.policy.greedy([self.policy.render(messages(x)) for x in bare], a.max_new, a.eval_batch)
+                write_lines(
+                    a.out / f"replies_{split}_unmarked.jsonl.gz",
+                    ([x.note.id, x.label, t] for x, t in zip(bare, said, strict=True)),
+                )
+                replies = {x.note.id: t for x, t in zip(xs, texts, strict=True) if x.gold}
+                replies |= {x.note.id: t for x, t in zip(bare, said, strict=True)}
+                rec["official"] = source.official(split, replies)
+                (a.out / f"final_{split}.json").write_text(json.dumps(rec, indent=1) + "\n")
             shown = " ".join(f"{k.replace('_f1', ' F1')} {show(rec[k])}" for k in SHOWN)
             print(f"final {split}: {shown}", flush=True)
 

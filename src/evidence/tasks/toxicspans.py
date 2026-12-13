@@ -11,8 +11,9 @@ conversion alone: the converted files can be copied to a machine that lacks it.
 
 Splits: ToxicSpans' train, trial and test files are train, dev and test. A post with at least one marked character is
 toxic, and its evidence is one mention: the marked characters, each run of consecutive ones a piece, without the white
-space at its ends. A post with no marked character is left out of the items. The task's official measure (f1) reads the
-marked characters as they are, and counts every post (posts).
+space at its ends. A post with no marked character is left out of the items (unmarked lists them). The task's official
+measure (f1) reads the marked characters as they are, and counts every post (posts): official gives it from a model's
+replies, the characters of a reply that says yes being those of its quotes (predicted).
 
 Each toxic post is followed by a comment that is not toxic, drawn for it from Civil Comments' split of the same role
 (train, validation, test): a comment that no rater found toxic (toxicity 0), of the post's length in characters, or of
@@ -35,6 +36,7 @@ import csv
 import gzip
 import hashlib
 import json
+import math
 import random
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
@@ -283,6 +285,54 @@ def described(label: str) -> tuple[str]:
 def proposed(note: Note, seed: int) -> Iterator[tuple[str, bool]]:
     """The label toxic, right if the note is a toxic post. Nothing is drawn, so the seed changes nothing."""
     yield TOXIC, TOXIC in note.labels
+
+
+@cache
+def unmarked(split: str, root: Path | None = None) -> tuple[Note, ...]:
+    """The toxic posts of a split with no marked character, in the file's order, each labelled toxic without evidence:
+    not items (load leaves them out), but the official measure counts them."""
+    return tuple(Note(p.id, p.text, frozenset({TOXIC}), {TOXIC: ()}) for p in posts(split, root) if not p.offsets)
+
+
+def predicted(text: str, reply: str) -> set[int]:
+    """The characters of the post that a reply marks as toxic: none unless it says yes; else the characters of each of
+    its quotes where the quote first occurs, as a run of whole words if it occurs as one (score.first_place)."""
+    from evidence.items import occurrences
+    from evidence.prompt import parse
+    from evidence.score import first_place
+
+    r = parse(reply)
+    out: set[int] = set()
+    if r.verdict is not True:
+        return out
+    for q in r.quotes:
+        start = first_place(text, q)
+        for a, b in occurrences(text, q):
+            if a == start:
+                out.update(range(a, b))
+                break
+    return out
+
+
+def official(split: str, replies: dict[str, str], root: Path | None = None) -> dict[str, float | int]:
+    """The official measure over every post of the split (f1, mean over posts), from a reply to each post by its id; and
+    the same over the posts with marks and over those without, with the share of the latter whose reply says yes."""
+    from evidence.prompt import parse
+
+    every = posts(split, root)
+    if missing := [p.id for p in every if p.id not in replies]:
+        raise ValueError(f"no reply to {len(missing)} posts, such as {missing[0]}")
+    scores = {p.id: f1(predicted(p.text, replies[p.id]), p.offsets) for p in every}
+    bare = [p for p in every if not p.offsets]
+    marked = [p for p in every if p.offsets]
+    return {
+        "posts": len(every),
+        "f1": sum(scores.values()) / len(every),
+        "f1_marked": sum(scores[p.id] for p in marked) / len(marked) if marked else math.nan,
+        "f1_unmarked": sum(scores[p.id] for p in bare) / len(bare) if bare else math.nan,
+        "unmarked": len(bare),
+        "unmarked_yes": sum(parse(replies[p.id]).verdict is True for p in bare) / len(bare) if bare else math.nan,
+    }
 
 
 def f1(predicted: Iterable[int], gold: Iterable[int]) -> float:
