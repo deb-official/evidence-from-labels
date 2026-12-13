@@ -57,6 +57,8 @@ The statements below were fixed, with the run list and the code that judges them
 
 Every run, with recall, specificity and the label-only score of the quotes: [results/](results/README.md).
 
+Protocol v2 was fixed on 13 December 2026, before any training run in its held-out settings, in commit `87d9673590948c44a96b1e517473569820807673` (not yet public). The SHA-256 of its `protocol/v2/lock.json` is `427b8b8953eee1687eed61e11cf33430f031d74813e3be6d17d1d2b77f08999c`, timestamped with OpenTimestamps.
+
 ## Try it
 
 ```bash
