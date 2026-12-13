@@ -40,8 +40,9 @@ of a run with the model (curve --model ...: each candidate's log-probability and
                 fewer than 2 are valid or either does not vary
 A sampled reply is valid when it passes the gate; its reward is training's (score.reward, less 1), corrupt50's as the
 corrupt arm at share curve.CORRUPT would give it on the item, and the shuffled reward's the mean over the
-permutations. A reward from a model (the frozen copy, given with --extra) gets start and rerank1024 values from its
-scores of the candidates; rerank16 and agreement make no call on its pairs.
+permutations. A reward from a model (the frozen copy: --extra frozen=evidence.predict:frozen_copy) scores each
+candidate alone for start and rerank1024, and each valid sampled reply's quotes together, as training scores a reply,
+for rerank16 and agreement.
 
 bar adds the pass bar: the starting model's greedy quote F1 per item (the replies begun as a yes in a run's update-0
 evaluation, evals/step_0000.jsonl.gz). trial adds the one-seed trial run: per reward, the same quote F1 at update
@@ -50,29 +51,39 @@ development's outcomes (each reward's runs' values, by the outcome rule; a tie i
 tally's bootstrap holds them; none for a reward development did not train. add puts any other method's values in
 (a JSON file with "method", "items" and "values"); it replaces a method whole.
 
-tally reads the predictions files (one per setting) and the outcomes (a TSV: setting, reward, seed, value; the value
-is the run's test quote F1 after 150 updates). A cell (setting, reward) with fewer than MIN_SEEDS seeds leaves the
-tally with its pairs, for every method (listed in the output). A pair's outcome: the sign of the difference of seed
-means, or a tie (the pair is dropped) when the means are fewer than OUTCOME_SE standard errors of the difference apart
-(rule "se"; rule "welch", reported beside it, puts the Welch t 97.5% quantile in place of OUTCOME_SE). A predicted tie
-is wrong. Disagreement pairs of the score and a method: the pairs not dropped that both call (a tie is a call, None is
-not) and call differently. Against the trial run, both are judged on the means of the seeds other than TRIAL_SEED.
+tally reads the predictions files (one per setting), the outcomes (a TSV: setting, reward, seed, value; the value is
+the run's test quote F1 after STEPS updates) and the planned runs (a run list, protocol/v2/runs.tsv: its training runs
+of STEPS updates, by setting_of and reward_of). Each setting's tally uses every planned seed of its counted cells
+(setting, reward) once each has a value for all of them; until then, seeds 1 to k in every counted cell, the same seeds
+in each, k the largest number for which every counted cell has values for seeds 1 to k. A setting with fewer than
+MIN_SEEDS seeds in a cell leaves the tally, for every method (reported). A value for a seed that is not planned is an
+error. Settings
+given as pass/fail only (hotel) give no pairs. A pair's outcome: the sign of the difference of seed means, or a tie (the
+pair is dropped) when the means are fewer than OUTCOME_SE standard errors of the difference apart (rule "se"; rule
+"welch", reported beside it, puts the Welch t 97.5% quantile in place of OUTCOME_SE). A predicted tie is wrong.
+Disagreement pairs of the score and a method: the pairs not dropped that both call (a tie is a call, None is not) and
+call differently. Against the trial run, both are judged on the means of the seeds other than TRIAL_SEED, in the
+settings with at least MIN_SEEDS of them.
 
 For each method against the score: the disagreement pairs, how many each gets right, the difference with its
 bootstrap interval, an exact one-sided sign test over the pairs where exactly one of the two is right, and the standing:
 "ahead" when the score is right on more of at least MIN_PAIRS pairs, the interval lies above 0 and the sign test's p is
-at most SIGN_ALPHA; "behind" when the interval lies below 0; else "level". The score is promoted when it is ahead of
-every method in PROMOTE_AGAINST. Reported beside it: the verdict with each counted reward left out in turn, and on the
-pairs of rewards that need no human marks (MARKS). The bootstrap draws items per task for the calls and seeds per cell
-(each generator seeded by its own name, so the order of the files does not matter); in each draw a call is the sign of
-the resampled difference, and predicted ties, fixed calls, dropped pairs and pairs without a call keep their status from
-the full data. Descriptive, per setting: Kendall's tau-b of each method's numbers against the outcome means, over the
-rewards it gives a number (with their count); top-1 regret, the best outcome mean less the mean outcome of the rewards
-the method ranks first (ties within curve.TIE averaged); and, for settings of one task, the pairs decided in opposite
-directions (two or more: the orders differ). Given a "bar" method: the pass/fail calls against answer only (BASELINE),
-H2 per setting (holds when right on every decided reward, fails when wrong on two or more), right of decided over all
-settings with its exact binomial interval, and the agreement baselines' own record (a predicted pass when the
-interval of their mean lies above 0, a fail when below), reported.
+at most SIGN_ALPHA; "behind" when the interval lies below 0; else "level". Each method of PROMOTE_AGAINST is a test
+unless it is in NO_TEST_BELOW and calls fewer than MIN_PAIRS of the counted pairs differently from the score in the
+predictions (before any outcome). The score is promoted when it is ahead of every method that is a test, and not
+behind any that is not. Reported beside it, for those methods: the verdict with each counted reward left out in turn
+(without the MIN_PAIRS minimum); on the pairs of rewards that need no human marks (MARKS; with it); and per setting,
+how many of its disagreement pairs each gets right. The bootstrap draws items per task for the calls and seeds per
+cell (each generator seeded by its own name, so the order of the files does not matter); in each draw a call is the
+sign of the resampled difference, and predicted ties, fixed calls, dropped pairs and pairs without a call keep their
+status from the full data. Descriptive, per setting: Kendall's tau-b of each method's numbers against the outcome
+means, over the rewards it gives a number (with their count); and, for settings of one task, the pairs decided in
+opposite directions (two or more: the orders differ). Given a "bar" method: the pass/fail calls against answer only
+(BASELINE) in every setting, the pass/fail-only ones included; H2 per setting (with fewer than H2_DECIDED decided
+rewards, no test; else it holds when the score is right on every decided reward, is right on all but one when wrong on
+one, and fails when wrong on two or more); right of decided over all settings with its exact binomial interval, and
+the undecided; and the agreement baselines' own record (a predicted pass when the interval of their mean lies above 0,
+a fail when below), reported.
 """
 
 from __future__ import annotations
@@ -84,6 +95,7 @@ import hashlib
 import itertools
 import json
 import math
+import os
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -99,10 +111,13 @@ SEED = "v2"  # the calls' bootstrap, per task
 TALLY_SEED = "v2-tally"
 MIN_ITEMS = 30  # fewer items with values on both rewards: no call
 OUTCOME_SE = 2.0  # outcome means closer than this many standard errors of the difference: a tie
-MIN_SEEDS = 3  # a cell with fewer finished seeds leaves the tally, with its pairs
+MIN_SEEDS = 3  # a setting whose tally would use fewer seeds per cell leaves it
+STEPS = 150  # the updates of a counted run
 MIN_PAIRS = 12  # being ahead of a method needs at least this many disagreement pairs with it
 SIGN_ALPHA = 0.05  # and the exact one-sided sign test at 1/2 over the pairs where exactly one is right
 PROMOTE_AGAINST = ("agreement", "correlation")
+NO_TEST_BELOW = ("agreement",)  # a test only with at least MIN_PAIRS predicted disagreement pairs with the score
+H2_DECIDED = 3  # H2 needs at least this many decided rewards in a setting
 BASELINE = "codes"  # answer only: the pass/fail outcome compares each reward with it
 TRIAL_SEED = 1  # the trial run is this seed's run; against it, outcomes are the other seeds' means
 TRIAL_STEP = 50
@@ -327,6 +342,42 @@ class SampleRewards:
         return out
 
 
+class FrozenCopy:
+    """The frozen copy (frozen.Frozen) as a reward from a model for `model`: each candidate quote scored alone, as
+    frozen.for_curves scores it, and each sampled reply's quotes together, as training scores a reply (train.py)."""
+
+    def __init__(self, frozen):
+        self.frozen = frozen
+
+    def __call__(self, item, quotes: list[str]) -> list[float]:
+        return [q for q, _, _ in self.frozen.scores([(item, (quote,)) for quote in quotes])]
+
+    def replies(self, item, replies: Sequence[Sequence[str]]) -> list[float]:
+        return [q for q, _, _ in self.frozen.scores([(item, tuple(r)) for r in replies])]
+
+
+def frozen_copy(policy=None) -> FrozenCopy:
+    """The frozen copy for --extra frozen=evidence.predict:frozen_copy. Without a policy, its model and batch budget are
+    read as frozen.for_curves reads them (EVIDENCE_FROZEN_MODEL, EVIDENCE_FROZEN_BUDGET)."""
+    from evidence.frozen import Frozen
+    from evidence.lm import Policy
+    from evidence.models import resolve
+
+    if policy is None:
+        policy = Policy.load(resolve(os.environ.get("EVIDENCE_FROZEN_MODEL", "Qwen3-4B")))
+    return FrozenCopy(Frozen(policy, int(os.environ.get("EVIDENCE_FROZEN_BUDGET", "32000"))))
+
+
+def reply_scores(name: str, scorer: curve.Scorer, item, replies: Sequence[Sequence[str]]) -> np.ndarray:
+    """A reward from a model's score of each sampled reply, the reply's quotes taken together (its replies method)."""
+    if not replies:
+        return np.zeros(0)
+    got = np.asarray(scorer.replies(item, [tuple(r) for r in replies]), dtype=float)  # type: ignore[attr-defined]
+    if got.shape != (len(replies),):
+        raise ValueError(f"reward {name!r} gave scores of shape {got.shape} for {len(replies)} replies")
+    return got
+
+
 def pearson(a: Sequence[float], b: Sequence[float]) -> float | None:
     a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
     if len(a) < 2 or a.std() <= curve.TIE or b.std() <= curve.TIE:
@@ -359,16 +410,20 @@ def item_row(d: dict, x, cand: curve.Rewards, on_samples: SampleRewards, rewards
     valid = [STARTED + t for t in d.get("samples", []) if score.gate(parse(STARTED + t), x)]
     human = np.array([score.char_f1(parse(t).quotes, x) for t in valid])
     sampled = [on_samples(x, t) for t in valid]
+    on_replies = {r: np.array([v[r] for v in sampled]) for r in on_samples.rewards}
+    for name, scorer in cand.extra.items():
+        if name in rewards:
+            on_replies[name] = reply_scores(name, scorer, x, [parse(t).quotes for t in valid])
     row: dict[str, dict[str, float | None]] = {m: {} for m in MODEL_METHODS}
     for r in rewards:
         if r in scored:
             row["start"][r] = float(np.mean([best_of(math.inf, p, v, s) for v in scored[r]]))
             row["rerank1024"][r] = float(np.mean([best_of(1024, p, v, s) for v in scored[r]]))
-        if r in on_samples.rewards:
+        if r in on_replies:
             if not valid:
                 row["rerank16"][r], row["agreement"][r] = 0.0, None
                 continue
-            q = np.array([v[r] for v in sampled])
+            q = on_replies[r]
             row["rerank16"][r] = float(human[q >= q.max() - curve.TIE].mean())
             row["agreement"][r] = pearson(q, human)
     return row
@@ -382,7 +437,10 @@ def model_values(
     extra: dict[str, curve.Scorer] | None = None,
 ) -> dict[str, dict[str, Values]]:
     """The starting model's four methods, per reward, on the given items (none for an item that the files lack). extra:
-    rewards from a model (the frozen copy), scored on the candidates only."""
+    rewards from a model (the frozen copy), each scoring the candidates one by one and, with its replies method, the
+    valid sampled replies, each reply's quotes together."""
+    if odd := sorted(n for n, f in (extra or {}).items() if n in rewards and not callable(getattr(f, "replies", None))):
+        raise ValueError(f"no score of a whole sampled reply from {', '.join(odd)}: give one with a replies method")
     xs = {(x.note.id, x.label): x for x in curve.chosen("dev", "probe", task)}
     cand = curve.Rewards(task, "dev", extra)
     on_samples = SampleRewards(task, [r for r in rewards if r in SAMPLED])
@@ -580,36 +638,102 @@ def kendall_tau_b(x: Sequence[float], y: Sequence[float]) -> float | None:
     return (conc - disc) / denom if denom else None
 
 
-def standing(score_right: int, method_right: int, n: int, interval: Sequence[float]) -> dict:
+def standing(score_right: int, method_right: int, n: int, interval: Sequence[float], minimum: int = MIN_PAIRS) -> dict:
     """The score against a method on n disagreement pairs."""
     p = sign_p(score_right, score_right + method_right)
-    ahead = n >= MIN_PAIRS and score_right > method_right and interval[0] > 0 and p <= SIGN_ALPHA
+    ahead = n >= minimum and score_right > method_right and interval[0] > 0 and p <= SIGN_ALPHA
     return {"sign_p": p, "standing": "ahead" if ahead else "behind" if interval[1] < 0 else "level"}
 
 
 Pair = tuple[str, str, str]  # setting, a, b
+Planned = dict[tuple[str, str], list[int]]  # (setting, reward) -> its planned seeds
 
 
-def tally(preds: Sequence[dict], outcomes: Cells, counted: dict[str, list[str]], rule: str = "se") -> dict:
-    """counted: per setting, the counted rewards (no reference reward)."""
+def reward_of(a: argparse.Namespace) -> str:
+    """The reward of a training run, as the predictions name it: its arm, but corrupt50 for the corrupt arm at share
+    curve.CORRUPT and annotated for the annotated arm."""
+    if a.arm == "corrupt":
+        if a.corrupt != curve.CORRUPT:
+            raise ValueError(f"the corrupt arm at share {a.corrupt}, not {curve.CORRUPT}")
+        return "corrupt50"
+    return a.arm
+
+
+def setting_of(a: argparse.Namespace) -> str:
+    """The setting of a training run: its task and model joined by a hyphen, as the predictions files name settings."""
+    return f"{a.task}-{a.model}"
+
+
+def planned_runs(path: Path) -> Planned:
+    """(setting, reward) -> the seeds of a run list's training runs of STEPS updates. A run list has one run per line:
+    its name, a tab, and the module with its arguments (slurm/runs.sbatch); lines of other modules are not read."""
+    from evidence import train  # the training module, for its arguments only
+
+    out: Planned = {}
+    for line in path.read_text().splitlines():
+        if not line or line.startswith("#"):
+            continue
+        name, args = line.split("\t")
+        module, *argv = args.split()
+        if module != "train":
+            continue
+        ap = train.arguments()
+        a = train.checked(ap, ap.parse_args([*argv, "--out", name]))
+        if a.steps != STEPS:
+            continue
+        seeds = out.setdefault((setting_of(a), reward_of(a)), [])
+        if a.seed in seeds:
+            raise ValueError(f"{path}: {setting_of(a)}, {reward_of(a)}, seed {a.seed} is planned twice")
+        seeds.append(a.seed)
+    return {k: sorted(v) for k, v in out.items()}
+
+
+def seeds_used(outcomes: Cells, counted: dict[str, list[str]], planned: Planned) -> tuple[Cells, dict[str, dict]]:
+    """Per setting, the values that its tally uses (the module docstring's rule) and how they were chosen: complete
+    (every planned seed), or k (seeds 1 to k of each cell). A setting that leaves the tally gives no cells."""
+    used: Cells = {}
+    report = {}
+    for s, rewards in counted.items():
+        plans = {}
+        for r in rewards:
+            plans[r] = planned.get((s, r), [])
+            if not plans[r]:
+                raise ValueError(f"no planned runs of {s}, {r}")
+            if extra := sorted(set(outcomes.get((s, r), {})) - set(plans[r])):
+                raise ValueError(f"{s}, {r}: values for seeds that are not planned: {extra}")
+        have = {r: set(outcomes.get((s, r), {})) for r in rewards}
+        if all(set(p) <= have[r] for r, p in plans.items()):
+            k, chosen = None, plans
+        else:
+            k = 0
+            while k < min(map(len, plans.values())) and all(set(p[: k + 1]) <= have[r] for r, p in plans.items()):
+                k += 1
+            chosen = {r: p[:k] for r, p in plans.items()}
+        fewest = min(map(len, chosen.values()))
+        report[s] = {"complete": k is None, "k": k, "in_tally": fewest >= MIN_SEEDS}
+        if fewest >= MIN_SEEDS:
+            used |= {(s, r): {seed: outcomes[s, r][seed] for seed in p} for r, p in chosen.items()}
+    return used, report
+
+
+def tally(
+    preds: Sequence[dict],
+    outcomes: Cells,
+    counted: dict[str, list[str]],
+    planned: Planned,
+    rule: str = "se",
+    pass_fail_only: Sequence[str] = (),
+) -> dict:
+    """counted: per setting, the counted rewards (no reference reward). pass_fail_only: settings that give no pairs."""
     by_setting = {p["setting"]: p for p in preds}
     if len(by_setting) != len(preds):
         raise ValueError("two predictions files for one setting")
-    settings = sorted(by_setting)
+    if unknown := set(pass_fail_only) - set(by_setting):
+        raise ValueError(f"pass/fail-only settings without predictions: {', '.join(sorted(unknown))}")
+    settings = sorted(s for s in by_setting if s not in pass_fail_only)
     methods = sorted(m for m in set.intersection(*(set(p["methods"]) for p in preds)) if m != "bar")
     if "score" not in methods:
         raise ValueError("every predictions file needs the score")
-
-    def usable(cells: Cells) -> tuple[Cells, dict[str, int]]:
-        keep, short = {}, {}
-        for s in settings:
-            for r in counted[s]:
-                got = cells.get((s, r), {})
-                if len(got) >= MIN_SEEDS:
-                    keep[s, r] = got
-                else:
-                    short[f"{s}/{r}"] = len(got)
-        return keep, short
 
     def decided(cells: Cells) -> dict[Pair, int]:
         return {
@@ -619,20 +743,30 @@ def tally(preds: Sequence[dict], outcomes: Cells, counted: dict[str, list[str]],
             if (s, a) in cells and (s, b) in cells
         }
 
-    cells, short = usable(outcomes)
+    def predicted_call(m: str, k: Pair) -> int | None:
+        return pair_call(by_setting[k[0]]["methods"][m]["pairs"], k[1], k[2])
+
+    used, seeds = seeds_used(outcomes, counted, planned)
+    cells = {k: v for k, v in used.items() if k[0] in settings}
     outs = decided(cells)
-    calls = {m: {k: pair_call(by_setting[k[0]]["methods"][m]["pairs"], k[1], k[2]) for k in outs} for m in methods}
+    calls = {m: {k: predicted_call(m, k) for k in outs} for m in methods}
     kept = [k for k, o in outs.items() if o != 0]
+    every = [(s, a, b) for s in settings for a, b in itertools.combinations(counted[s], 2)]
     result: dict = {
         "rule": rule,
+        "seeds": seeds,
         "pairs": len(outs),
         "dropped": sum(o == 0 for o in outs.values()),
-        "cells_left_out": short,
         "methods": {
             m: {
                 "right": sum(calls[m][k] == outs[k] for k in kept),
                 "of": len(kept),
                 "calls": sum(calls[m][k] is not None for k in kept),
+                # before any outcome: the counted pairs that it and the score call differently
+                "predicted_disagreements": sum(
+                    (c := predicted_call(m, k)) is not None and (d := predicted_call("score", k)) is not None and c != d
+                    for k in every
+                ),
             }
             for m in methods
         },
@@ -679,7 +813,7 @@ def tally(preds: Sequence[dict], outcomes: Cells, counted: dict[str, list[str]],
         s_drawn, m_drawn = drawn_calls("score", differ), drawn_calls(m, differ)
         each = {k: (s_drawn[k] == o_drawn[k]).astype(float) - (m_drawn[k] == o_drawn[k]).astype(float) for k in differ}
 
-        def verdict(subset: Sequence[Pair]) -> dict:
+        def verdict(subset: Sequence[Pair], minimum: int = MIN_PAIRS) -> dict:
             boots = sum((each[k] for k in subset), np.zeros(DRAWS))
             interval = [float(x) for x in np.percentile(boots, [2.5, 97.5])]
             sr, mr = sum(right_s[k] for k in subset), sum(right_m[k] for k in subset)
@@ -689,26 +823,38 @@ def tally(preds: Sequence[dict], outcomes: Cells, counted: dict[str, list[str]],
                 "method_right": mr,
                 "difference": sr - mr,
                 "interval": interval,
-                **standing(sr, mr, len(subset), interval),
+                **standing(sr, mr, len(subset), interval, minimum),
             }
 
         got = {"disagreement_pairs": [f"{s}:{a}|{b}" for s, a, b in differ], **verdict(differ)}
         if m in PROMOTE_AGAINST:
-            got["promoted"] = got["standing"] == "ahead"
+            test = m not in NO_TEST_BELOW or result["methods"][m]["predicted_disagreements"] >= MIN_PAIRS
+            got["test"] = test
+            got["promoted"] = got["standing"] == "ahead" if test else got["standing"] != "behind"
             rewards = sorted({r for s in settings for r in counted[s]})
-            got["leave_one_out"] = {r: verdict([k for k in differ if r not in k[1:]])["standing"] for r in rewards}
+            got["leave_one_out"] = {r: verdict([k for k in differ if r not in k[1:]], 0) for r in rewards}
             got["mark_free"] = verdict([k for k in differ if not set(k[1:]) & MARKS])
+            got["per_setting"] = {}
+            for s in settings:
+                mine = [k for k in differ if k[0] == s]
+                sr, mr = sum(right_s[k] for k in mine), sum(right_m[k] for k in mine)
+                got["per_setting"][s] = {
+                    "pairs": len(mine),
+                    "score_right": sr,
+                    "method_right": mr,
+                    "method_better": mr > sr,
+                }
         return got
 
-    trial_cells, trial_short = usable(
-        {k: {seed: v for seed, v in c.items() if seed != TRIAL_SEED} for k, c in outcomes.items()}
-    )
+    besides = {k: {seed: v for seed, v in c.items() if seed != TRIAL_SEED} for k, c in cells.items()}
+    fewest = {s: min(len(c) for k, c in besides.items() if k[0] == s) for s in {k[0] for k in besides}}
+    trial_cells = {k: c for k, c in besides.items() if fewest[k[0]] >= MIN_SEEDS}
     for m in methods:
         if m == "score":
             continue
         if m == "trial":
             result["methods"][m]["against_score"] = versus(m, decided(trial_cells), trial_cells, "/trial")
-            result["methods"][m]["cells_left_out"] = trial_short
+            result["methods"][m]["settings"] = sorted({s for s, _ in trial_cells})
         else:
             result["methods"][m]["against_score"] = versus(m, outs, cells, "")
     against = [result["methods"][m]["against_score"] for m in PROMOTE_AGAINST if m in result["methods"]]
@@ -716,20 +862,16 @@ def tally(preds: Sequence[dict], outcomes: Cells, counted: dict[str, list[str]],
 
     # descriptive
     means = {k: float(np.mean(list(v.values()))) for k, v in cells.items()}
-    result["tau"], result["top1_regret"] = {}, {}
+    result["tau"] = {}
     for s in settings:
         have = [r for r in counted[s] if (s, r) in cells]
-        result["tau"][s], result["top1_regret"][s] = {}, {}
+        result["tau"][s] = {}
         for m in methods:
             numbers = by_setting[s]["methods"][m]["numbers"]
             ranked = [r for r in have if numbers.get(r) is not None]
-            if len(ranked) < 2:
-                continue
-            tau = kendall_tau_b([numbers[r] for r in ranked], [means[s, r] for r in ranked])
-            result["tau"][s][m] = {"tau": tau, "n": len(ranked)}
-            best = max(numbers[r] for r in ranked)
-            top = [r for r in ranked if numbers[r] >= best - curve.TIE]
-            result["top1_regret"][s][m] = max(means[s, r] for r in have) - float(np.mean([means[s, r] for r in top]))
+            if len(ranked) >= 2:
+                tau = kendall_tau_b([numbers[r] for r in ranked], [means[s, r] for r in ranked])
+                result["tau"][s][m] = {"tau": tau, "n": len(ranked)}
 
     def decided_in(s: str, a: str, b: str) -> int:
         """The outcome of (a, b) in a setting, whichever order its counted list gives them in; 0 when not decided."""
@@ -743,16 +885,17 @@ def tally(preds: Sequence[dict], outcomes: Cells, counted: dict[str, list[str]],
             continue
         opposite = [f"{a}|{b}" for (s, a, b), o in outs.items() if s == s1 and o != 0 and decided_in(s2, a, b) == -o]
         result["orders_differ"][f"{s1}|{s2}"] = {"opposite": opposite, "differ": len(opposite) >= 2}
-    result["pass_fail"] = pass_fail(preds, outcomes, counted, rule)
+    result["pass_fail"] = pass_fail(preds, used, counted, rule)
     return result
 
 
-def pass_fail(preds: Sequence[dict], outcomes: Cells, counted: dict[str, list[str]], rule: str = "se") -> dict:
+def pass_fail(preds: Sequence[dict], cells: Cells, counted: dict[str, list[str]], rule: str = "se") -> dict:
     """Per setting with a "bar" method: each reward's predicted pass (+1), fail (-1) or tie (0, wrong), from the paired
     item-bootstrap interval of its score less the bar, and its outcome against answer only (0: dropped); H2's verdict;
-    and the agreement baselines' record. Over all settings: right of decided, with its exact interval."""
+    and the agreement baselines' record. Over all settings: right of decided, with its exact interval. cells: the
+    values that the tallies use (seeds_used); a setting without them has no decided reward."""
     out: dict = {"settings": {}}
-    total_right = total_of = 0
+    total_right = total_of = total_undecided = 0
     for p in preds:
         s = p["setting"]
         if "bar" not in p["methods"]:
@@ -760,11 +903,11 @@ def pass_fail(preds: Sequence[dict], outcomes: Cells, counted: dict[str, list[st
         bar = next(iter(p["methods"]["bar"]["values"].values()))
         idx = draws(len(p["items"]), f"{SEED}/{task_of(p)}/bar")
         zeros: Values = [0.0] * len(p["items"])
-        base = outcomes.get((s, BASELINE), {})
+        base = cells.get((s, BASELINE), {})
         rows, theirs = {}, {m: {} for m in PROMOTE_AGAINST if m in p["methods"]}
         for r in counted[s]:
-            cell = outcomes.get((s, r), {})
-            if r == BASELINE or len(cell) < MIN_SEEDS or len(base) < MIN_SEEDS:
+            cell = cells.get((s, r), {})
+            if r == BASELINE or not cell or not base:
                 continue
             happened = outcome(list(cell.values()), list(base.values()), rule)
             predicted = call(p["methods"]["score"]["values"][r], bar, idx)["call"]
@@ -778,13 +921,18 @@ def pass_fail(preds: Sequence[dict], outcomes: Cells, counted: dict[str, list[st
                 c = None if v is None else call(v, zeros, idx)["call"]
                 theirs[m][r] = {"predicted": c, "right": None if happened == 0 or c is None else c == happened}
         judged = [v["right"] for v in rows.values() if v["right"] is not None]
-        wrong = len(judged) - sum(judged)
-        verdict = "holds" if judged and not wrong else "fails" if wrong >= 2 else "neither"
+        wrong = [r for r, v in rows.items() if v["right"] is False]
+        if len(judged) < H2_DECIDED:
+            verdict = "no test"
+        else:
+            verdict = "holds" if not wrong else "all but one" if len(wrong) == 1 else "fails"
+        undecided = sum(r != BASELINE for r in counted[s]) - len(judged)
         out["settings"][s] = {
             "rewards": rows,
             "right": sum(judged),
             "of": len(judged),
-            "undecided": len(rows) - len(judged),
+            "undecided": undecided,
+            "wrong": wrong,
             "h2": verdict,
             "baselines": {
                 m: {
@@ -795,8 +943,13 @@ def pass_fail(preds: Sequence[dict], outcomes: Cells, counted: dict[str, list[st
                 for m, v in theirs.items()
             },
         }
-        total_right, total_of = total_right + sum(judged), total_of + len(judged)
+        total_right, total_of, total_undecided = (
+            total_right + sum(judged),
+            total_of + len(judged),
+            total_undecided + undecided,
+        )
     out["right"], out["of"], out["interval"] = total_right, total_of, binomial_interval(total_right, total_of)
+    out["undecided"] = total_undecided
     return out
 
 
@@ -856,6 +1009,8 @@ def main(argv: list[str] | None = None) -> None:
     y.add_argument("--predictions", type=Path, nargs="+", required=True)
     y.add_argument("--outcomes", type=Path, required=True)
     y.add_argument("--counted", action="append", required=True, help="a,b,c for every setting, or SETTING=a,b,c")
+    y.add_argument("--planned", type=Path, required=True, help="the run list (protocol/v2/runs.tsv)")
+    y.add_argument("--pass-fail-only", action="append", default=[], help="a setting tested on pass/fail only")
     y.add_argument("--rule", choices=("se", "welch"), default="se")
     y.add_argument("--out", type=Path, required=True)
     a = ap.parse_args(argv)
@@ -873,7 +1028,7 @@ def main(argv: list[str] | None = None) -> None:
     if a.command == "tally":
         preds = [json.loads(p.read_text()) for p in a.predictions]
         counted = counted_lists(a.counted, [p["setting"] for p in preds])
-        got = tally(preds, read_outcomes(a.outcomes), counted, a.rule)
+        got = tally(preds, read_outcomes(a.outcomes), counted, planned_runs(a.planned), a.rule, a.pass_fail_only)
         a.out.write_text(json.dumps(got, indent=1) + "\n")
         for name, row in got["methods"].items():
             vs = row.get("against_score")

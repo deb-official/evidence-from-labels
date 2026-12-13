@@ -167,20 +167,78 @@ def outcome_cells(truth, rng, k=5, sd=0.005, settings=("s1", "s2")):
     return {(s, r): seeds(noisy(truth[r], k, rng, sd)) for s in settings for r in REWARDS}
 
 
+def planned(cells, k=5):
+    """Every cell planned with seeds 1 to k."""
+    return {key: list(range(1, k + 1)) for key in cells}
+
+
+def test_the_planned_runs(tmp_path):
+    common = "--steps 150 --lr 5e-5 --final test"
+    rows = [
+        "# a comment",
+        f"a_s2\ttrain --model Qwen3-4B --task toxicspans --arm plant --seed 2 {common}",
+        f"a_s1\ttrain --model Qwen3-4B --task toxicspans --arm plant --seed 1 {common}",
+        f"b_s1\ttrain --model Llama-3.1-8B-Instruct --task toxicspans --arm corrupt --corrupt 0.5 --seed 1 {common}",
+        f"c_s1\ttrain --model Qwen3-4B --task toxicspans --arm annotated --annotated 990 --seed 1 {common}",
+        "d_s1\ttrain --model Qwen3-4B --task toxicspans --arm plant --seed 1 --steps 450 --final test",  # not 150
+        "e_s1\tsft --model Qwen3-4B --source best --seed 1",  # not training with a reward
+    ]
+    path = tmp_path / "runs.tsv"
+    path.write_text("\n".join(rows) + "\n")
+    assert predict.planned_runs(path) == {
+        ("toxicspans-Qwen3-4B", "plant"): [1, 2],
+        ("toxicspans-Llama-3.1-8B-Instruct", "corrupt50"): [1],
+        ("toxicspans-Qwen3-4B", "annotated"): [1],
+    }
+    path.write_text(
+        path.read_text() + f"a_s1_again\ttrain --model Qwen3-4B --task toxicspans --arm plant --seed 1 {common}\n"
+    )
+    with pytest.raises(ValueError, match="planned twice"):
+        predict.planned_runs(path)
+    path.write_text(f"x\ttrain --model Qwen3-4B --arm corrupt --corrupt 0.3 --seed 1 {common}\n")
+    with pytest.raises(ValueError, match=r"share 0\.3"):
+        predict.planned_runs(path)
+
+
+def test_each_setting_uses_its_first_k_planned_seeds():
+    plan = {("s", "a"): [1, 2, 3, 4, 5], ("s", "b"): [1, 2, 3, 4, 5, 6, 7, 8], ("t", "a"): [1, 2, 3, 4, 5]}
+    counted = {"s": ["a", "b"], "t": ["a"]}
+    full = {k: {seed: float(seed) for seed in v} for k, v in plan.items()}
+    used, report = predict.seeds_used(full, counted, plan)
+    assert used == full and report["s"] == {"complete": True, "k": None, "in_tally": True}
+    partial = {**full, ("s", "b"): dict.fromkeys(range(1, 7), 1.0)}  # seeds 7 and 8 of b missing
+    used, report = predict.seeds_used(partial, counted, plan)
+    assert report["s"] == {"complete": False, "k": 5, "in_tally": True}
+    assert sorted(used["s", "a"]) == sorted(used["s", "b"]) == [1, 2, 3, 4, 5]  # the same seeds in every cell
+    gap = {**full, ("s", "a"): {1: 0.1, 2: 0.2, 4: 0.4, 5: 0.5}}  # seed 3 of a missing
+    used, report = predict.seeds_used(gap, counted, plan)
+    assert report["s"] == {"complete": False, "k": 2, "in_tally": False} and set(used) == {("t", "a")}
+    with pytest.raises(ValueError, match="not planned: \\[9\\]"):
+        predict.seeds_used({**full, ("t", "a"): {9: 0.0}}, counted, plan)
+    with pytest.raises(ValueError, match="no planned runs of t, b"):
+        predict.seeds_used(full, {"t": ["a", "b"]}, plan)
+
+
 def test_the_tally_counts_disagreement_pairs_and_promotes(tmp_path):
     rng = random.Random(2)
     preds = [toy_setting("s1", rng, TRUTH, REVERSED), toy_setting("s2", rng, TRUTH, REVERSED)]
     outcomes = outcome_cells(TRUTH, rng)
-    got = predict.tally(preds, outcomes, {"s1": REWARDS, "s2": REWARDS})
-    assert got["pairs"] == 30 and got["dropped"] == 0 and got["cells_left_out"] == {}
+    got = predict.tally(preds, outcomes, {"s1": REWARDS, "s2": REWARDS}, planned(outcomes))
+    assert got["pairs"] == 30 and got["dropped"] == 0
+    assert got["seeds"] == {s: {"complete": True, "k": None, "in_tally": True} for s in ("s1", "s2")}
     assert got["methods"]["score"]["right"] == 30
+    assert got["methods"]["agreement"]["predicted_disagreements"] == 30
     vs = got["methods"]["correlation"]["against_score"]
     assert len(vs["disagreement_pairs"]) == 30 and vs["score_right"] == 30 and vs["method_right"] == 0
     assert vs["interval"][0] > 0 and vs["sign_p"] < 1e-8 and vs["standing"] == "ahead" and vs["promoted"]
+    assert vs["test"] and got["methods"]["agreement"]["against_score"]["test"]
     assert got["promoted"]
-    assert vs["leave_one_out"] == dict.fromkeys(REWARDS, "ahead") and vs["mark_free"]["pairs"] == 30
+    left = vs["leave_one_out"]
+    assert {r: v["standing"] for r, v in left.items()} == dict.fromkeys(REWARDS, "ahead")
+    assert left["r0"]["pairs"] == 20 and vs["mark_free"]["pairs"] == 30
+    assert vs["per_setting"]["s1"] == {"pairs": 15, "score_right": 15, "method_right": 0, "method_better": False}
     assert got["tau"]["s1"]["score"] == {"tau": 1.0, "n": 6} and got["tau"]["s1"]["correlation"]["tau"] == -1.0
-    assert got["top1_regret"]["s1"]["score"] == 0.0 and got["top1_regret"]["s1"]["correlation"] > 0.4
+    assert "top1_regret" not in got
     assert got["orders_differ"] == {"s1|s2": {"opposite": [], "differ": False}}
     rows = [(s, r, seed, v) for (s, r), cell in outcomes.items() for seed, v in cell.items()]
     path = tmp_path / "outcomes.tsv"
@@ -191,17 +249,34 @@ def test_the_tally_counts_disagreement_pairs_and_promotes(tmp_path):
         predict.read_outcomes(path)
 
 
-def test_too_few_disagreement_pairs_do_not_promote():
+def test_leaving_a_reward_out_drops_the_minimum():
+    """Five pairs, all won: not ahead with the 12-pair minimum, ahead without it if the sign test passes."""
+    rng = random.Random(5)
+    few = dict(TRUTH, r0=0.25)  # the baseline puts r0 last: wrong on its 5 pairs in each setting
+    preds = [toy_setting("s1", rng, TRUTH, few), toy_setting("s2", rng, TRUTH, few)]
+    outcomes = outcome_cells(TRUTH, rng)
+    vs = predict.tally(preds, outcomes, {"s1": REWARDS, "s2": REWARDS}, planned(outcomes))["methods"]["correlation"]
+    vs = vs["against_score"]
+    assert (vs["pairs"], vs["score_right"], vs["standing"]) == (10, 10, "level")  # 10 < 12
+    assert vs["leave_one_out"]["r5"]["pairs"] == 8 and vs["leave_one_out"]["r5"]["standing"] == "ahead"
+    assert vs["leave_one_out"]["r0"]["pairs"] == 0 and vs["leave_one_out"]["r0"]["standing"] == "level"
+
+
+def test_too_few_disagreement_pairs_do_not_promote_and_agreement_can_be_no_test():
     rng = random.Random(3)
     one_swap = dict(TRUTH, r0=0.65)  # the baseline puts r0 below r1: wrong on 1 pair per setting
     preds = [toy_setting("s1", rng, TRUTH, one_swap), toy_setting("s2", rng, TRUTH, one_swap)]
-    got = predict.tally(preds, outcome_cells(TRUTH, rng), {"s1": REWARDS, "s2": REWARDS})
+    outcomes = outcome_cells(TRUTH, rng)
+    got = predict.tally(preds, outcomes, {"s1": REWARDS, "s2": REWARDS}, planned(outcomes))
     vs = got["methods"]["correlation"]["against_score"]
     assert len(vs["disagreement_pairs"]) == 2 and vs["score_right"] == 2 and not vs["promoted"]
-    assert vs["standing"] == "level" and not got["promoted"]
+    assert vs["standing"] == "level" and vs["test"] and not got["promoted"]
+    agreement = got["methods"]["agreement"]
+    assert agreement["predicted_disagreements"] == 2  # fewer than 12: no test, so not being behind is enough
+    assert not agreement["against_score"]["test"] and agreement["against_score"]["promoted"]
 
 
-def test_the_tally_takes_the_bar_missing_pairs_and_short_cells():
+def test_the_tally_takes_the_bar_missing_pairs_and_short_settings():
     rng = random.Random(6)
     preds = [toy_setting("s1", rng, TRUTH, REVERSED), toy_setting("s2", rng, TRUTH, REVERSED)]
     items = preds[0]["items"]
@@ -209,13 +284,25 @@ def test_the_tally_takes_the_bar_missing_pairs_and_short_cells():
     agreement = preds[0]["methods"]["agreement"]["values"]
     preds[0] = predict.add(preds[0], "agreement", items, {r: agreement[r] for r in REWARDS[:-1]})  # no r5
     outcomes = outcome_cells(TRUTH, rng)
-    outcomes["s2", "r4"] = {1: 0.4, 2: 0.41}  # two finished seeds: the cell leaves the tally
-    got = predict.tally(preds, outcomes, {"s1": REWARDS, "s2": REWARDS})
-    assert "bar" not in got["methods"] and got["cells_left_out"] == {"s2/r4": 2}
-    assert got["pairs"] == 15 + 10  # s2 loses its 5 pairs with r4
+    plan = planned(outcomes)
+    outcomes["s2", "r4"] = {1: 0.4, 2: 0.41}  # two finished seeds: s2's tally would use 2, so s2 leaves it
+    got = predict.tally(preds, outcomes, {"s1": REWARDS, "s2": REWARDS}, plan)
+    assert "bar" not in got["methods"] and got["seeds"]["s2"] == {"complete": False, "k": 2, "in_tally": False}
+    assert got["pairs"] == 15
     pairs = got["methods"]["agreement"]["against_score"]["disagreement_pairs"]
-    assert len(pairs) == 25 - 5 and not any(p.startswith("s1:") and "r5" in p for p in pairs)  # no call there
-    assert set(got["pass_fail"]["settings"]) == {"s1", "s2"}
+    assert len(pairs) == 10 and not any("r5" in p for p in pairs)  # no call there
+    assert got["pass_fail"]["settings"]["s2"]["h2"] == "no test"
+
+
+def test_a_pass_fail_only_setting_gives_no_pairs():
+    rng = random.Random(9)
+    preds = [toy_setting(s, rng, TRUTH, REVERSED) for s in ("s1", "s2", "hotel")]
+    outcomes = outcome_cells(TRUTH, rng, settings=("s1", "s2", "hotel"))
+    counted = dict.fromkeys(("s1", "s2", "hotel"), REWARDS)
+    got = predict.tally(preds, outcomes, counted, planned(outcomes), pass_fail_only=["hotel"])
+    assert got["pairs"] == 30 and "hotel" not in got["tau"] and "hotel" in got["seeds"]
+    with pytest.raises(ValueError, match="without predictions: elsewhere"):
+        predict.tally(preds, outcomes, counted, planned(outcomes), pass_fail_only=["elsewhere"])
 
 
 def test_the_trial_run_is_judged_without_its_seed():
@@ -228,11 +315,16 @@ def test_the_trial_run_is_judged_without_its_seed():
         for s in ("s1", "s2")
         for r in REWARDS
     }
-    got = predict.tally(preds, outcomes, {"s1": REWARDS, "s2": REWARDS})
+    got = predict.tally(preds, outcomes, {"s1": REWARDS, "s2": REWARDS}, planned(outcomes, 4))
     assert got["dropped"] == got["pairs"] == 30  # with seed 1, every pair is an outcome tie
-    trial = got["methods"]["trial"]["against_score"]
-    assert trial["pairs"] == 30 and trial["score_right"] == 30 and trial["method_right"] == 0
+    trial = got["methods"]["trial"]
+    assert trial["settings"] == ["s1", "s2"]  # 3 seeds besides seed 1 in each
+    assert trial["against_score"]["pairs"] == 30 and trial["against_score"]["score_right"] == 30
+    assert trial["against_score"]["method_right"] == 0
     assert got["methods"]["correlation"]["against_score"]["pairs"] == 0
+    three = {k: {seed: v for seed, v in c.items() if seed < 4} for k, c in outcomes.items()}
+    got = predict.tally(preds, three, {"s1": REWARDS, "s2": REWARDS}, planned(three, 3))
+    assert got["methods"]["trial"]["settings"] == [] and got["methods"]["trial"]["against_score"]["pairs"] == 0
 
 
 def test_the_development_order_is_held_in_every_draw():
@@ -243,7 +335,8 @@ def test_the_development_order_is_held_in_every_draw():
     preds = [predict.development(p, cells) for p in preds]
     dev = preds[0]["methods"]["development"]
     assert dev["fixed"] and dev["values"] is None and dev["pairs"]["r0|r1"]["call"] == -1
-    got = predict.tally(preds, outcome_cells(TRUTH, rng), {"s1": REWARDS, "s2": REWARDS})
+    outcomes = outcome_cells(TRUTH, rng)
+    got = predict.tally(preds, outcomes, {"s1": REWARDS, "s2": REWARDS}, planned(outcomes))
     vs = got["methods"]["development"]["against_score"]
     assert vs["disagreement_pairs"] == ["s1:r0|r1", "s2:r0|r1"]  # it makes no call on rewards it did not train
     assert vs["score_right"] == 2 and vs["interval"] == [2.0, 2.0]  # its calls are held in every draw
@@ -258,30 +351,42 @@ def test_pass_fail_against_answer_only():
         "good": noisy(0.6, n, rng, 0.02),
         "bad": noisy(0.05, n, rng, 0.02),
         "edge": noisy(0.3, n, rng, 0.02),
+        "good2": noisy(0.7, n, rng, 0.02),
     }
     correlation = {
         "codes": [None] * n,
         "good": noisy(0.5, n, rng, 0.02),
         "bad": noisy(-0.3, n, rng, 0.02),
         "edge": noisy(0.0, n, rng, 0.02),
+        "good2": noisy(0.4, n, rng, 0.02),
     }
     p = predict.predictions("s", "toy", items, {"score": score_, "correlation": correlation})
     p = predict.add(p, "bar", items, {"bar": noisy(0.3, n, rng, 0.02)})
-    outcomes = {
+    counted = {"s": ["codes", "good", "bad", "edge", "good2"]}
+    passed, failed, tied = seeds([0.8, 0.81, 0.79]), seeds([0.2, 0.21, 0.19]), seeds([0.5, 0.52, 0.48])
+    cells = {
         ("s", "codes"): seeds([0.5, 0.51, 0.49]),
-        ("s", "good"): seeds([0.8, 0.81, 0.79]),
-        ("s", "bad"): seeds([0.2, 0.21, 0.19]),
-        ("s", "edge"): seeds([0.5, 0.52, 0.48]),
+        ("s", "good"): passed,
+        ("s", "bad"): failed,
+        ("s", "edge"): tied,
+        ("s", "good2"): passed,
     }
-    got = predict.pass_fail([p], outcomes, {"s": ["codes", "good", "bad", "edge"]})
+    got = predict.pass_fail([p], cells, counted)
     s = got["settings"]["s"]
     assert s["rewards"]["good"] == {"predicted": 1, "outcome": 1, "right": True}
     assert s["rewards"]["bad"] == {"predicted": -1, "outcome": -1, "right": True}
     assert s["rewards"]["edge"]["predicted"] == 0 and s["rewards"]["edge"]["outcome"] == 0  # a tie, dropped
-    assert (s["right"], s["of"], s["undecided"], s["h2"]) == (2, 2, 1, "holds")
-    assert (got["right"], got["of"]) == (2, 2) and got["interval"] == predict.binomial_interval(2, 2)
+    assert (s["right"], s["of"], s["undecided"], s["wrong"], s["h2"]) == (3, 3, 1, [], "holds")
+    assert (got["right"], got["of"], got["undecided"]) == (3, 3, 1)
+    assert got["interval"] == predict.binomial_interval(3, 3)
     theirs = s["baselines"]["correlation"]["rewards"]
     assert theirs["good"]["predicted"] == 1 and theirs["bad"]["predicted"] == -1 and theirs["edge"]["right"] is None
+    s = predict.pass_fail([p], {**cells, ("s", "good2"): failed}, counted)["settings"]["s"]
+    assert (s["of"], s["wrong"], s["h2"]) == (3, ["good2"], "all but one")
+    s = predict.pass_fail([p], {**cells, ("s", "good2"): failed, ("s", "bad"): passed}, counted)["settings"]["s"]
+    assert (s["of"], s["h2"]) == (3, "fails")
+    s = predict.pass_fail([p], {**cells, ("s", "good2"): tied}, counted)["settings"]["s"]
+    assert (s["of"], s["undecided"], s["h2"]) == (2, 2, "no test")  # fewer than 3 decided
 
 
 def test_the_pass_bar_and_the_trial_run_from_runs(corpus, tmp_path):
@@ -335,13 +440,22 @@ def test_the_starting_model_s_methods(corpus, tmp_path):
     keys = [[x.note.id, x.label] for x in xs] + [["absent", "R50.9"]]
     names = ["human", "brevity", "codes", "corrupt50", "frozen"]
 
-    def frozen(item, quotes):  # a stand-in for the frozen copy: a reward from a model
-        return [len(q) for q in quotes]
+    class Frozen:  # a stand-in for the frozen copy: a reward from a model
+        def __init__(self):
+            self.seen = []
 
+        def __call__(self, item, quotes):
+            return [len(q) for q in quotes]
+
+        def replies(self, item, replies):
+            self.seen += replies
+            return [-sum(map(len, r)) for r in replies]  # unlike its score of a candidate, to tell the two apart
+
+    frozen = Frozen()
     got = predict.model_values("codiesp", [path], names, keys, {"frozen": frozen})
     assert set(got) == set(predict.MODEL_METHODS)
-    assert "frozen" in got["start"] and "frozen" not in got["rerank16"] and "frozen" not in got["agreement"]
-    rewards = curve.Rewards("codiesp", "dev", {"frozen": frozen})
+    assert all("frozen" in got[m] for m in predict.MODEL_METHODS)
+    rewards = curve.Rewards("codiesp", "dev", {"frozen": Frozen()})
     checked = 0
     for i, (x, d) in enumerate(zip(xs, lines, strict=True)):
         quotes = [" ".join(x.note.text[a:b].split()) for a, b in d["spans"]]
@@ -361,8 +475,28 @@ def test_the_starting_model_s_methods(corpus, tmp_path):
         assert got["rerank16"]["corrupt50"][i] == pytest.approx(valid[q >= q.max() - curve.TIE].mean())
         assert got["agreement"]["codes"][i] is None  # a constant reward has no correlation
         assert got["agreement"]["human"][i] == (pytest.approx(1.0) if np.std(valid) > 0 else None)
+        q = -np.array([len(t) for t in quotes[:6]], dtype=float)  # the frozen copy's score of each reply, as a reply
+        assert got["rerank16"]["frozen"][i] == pytest.approx(valid[q >= q.max() - curve.TIE].mean())
+        want = predict.pearson(q, valid)
+        assert got["agreement"]["frozen"][i] == (None if want is None else pytest.approx(want))
         checked += 1
     assert checked >= 2
+    assert len(frozen.seen) == 6 * checked and all(type(r) is tuple for r in frozen.seen)  # the valid replies, whole
     assert all(v[-1] is None for m in got.values() for v in m.values())  # an item the files lack
     with pytest.raises(ValueError, match="frozen"):
         predict.SampleRewards("codiesp", ["frozen"])
+    with pytest.raises(ValueError, match="whole sampled reply from frozen"):  # a reward from a model must score replies
+        predict.model_values("codiesp", [path], names, keys, {"frozen": lambda item, quotes: [len(q) for q in quotes]})
+
+
+def test_the_frozen_copy_scores_a_reply_as_training_does(corpus, policy):
+    from evidence import frozen
+
+    x = next(x for x in curve.items("dev", task="codiesp") if x.gold)
+    copy = predict.frozen_copy(policy)
+    quotes = ["fiebre", "tos", "fiebre"]
+    assert copy(x, quotes) == pytest.approx(frozen.for_curves(policy)(x, quotes), abs=1e-6)  # candidates: each alone
+    replies = [("fiebre", "tos"), ("tos",)]
+    want = [q for q, _, _ in frozen.Frozen(policy).scores([(x, r) for r in replies])]  # train.py's call
+    assert copy.replies(x, replies) == pytest.approx(want, abs=1e-6)
+    assert copy.replies(x, replies)[1] == pytest.approx(copy(x, ["tos"])[0], abs=1e-6)
