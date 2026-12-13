@@ -68,4 +68,9 @@ Statement 3 is undecided if human's mean is not above codes'. Only runs that fin
 
 ## Changes after the lock
 
-None.
+Protocol v2 (protocol/v2/PROTOCOL.md) was fixed on 2026-12-13, in the commit that adds protocol/v2/lock.json, before any
+run in its held-out settings. It changes nothing here: v1's statements, their pass marks and their verdicts stand as
+fixed, judged on the 20 runs released as v0.1.0 (code id 55b8237bbd12574d). Ten files that this lock names have
+changed since, for v2: src/evidence/{data,evaluate,items,lm,models,plant,prompt,score,train,untrained}.py. v2's lock
+names their new versions, and scripts/ci/check_lock.py checks these ten as they stand in this lock's commit, 784cfc7,
+and every other file this lock names as it stands now.

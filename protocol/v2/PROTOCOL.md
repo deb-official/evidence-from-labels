@@ -1,9 +1,9 @@
 # Protocol v2
 
 Fixed before the runs. Everything below is decided before any training run in a held-out setting. Wording rule for
-every text that cites it: "fixed before the runs", never "pre-registered". Values marked [lock] are computed by the
-code at the lock and written into this file then; values marked "today" were computed on 2026-12-12 or 2026-12-13
-and are recomputed at the lock with the final code. Dates and times are US Eastern.
+every text that cites it: "fixed before the runs", never "pre-registered". The values the code computes (the ceilings
+on test, the predicted orders, the pair counts and the power facts) were computed at the lock, on 2026-12-13, by the
+locked code, and written into this file then. Dates and times are US Eastern.
 
 **Names in the fixed wordings.** A wording that this file fixes may use, in place of a name of this file, the paper's
 name for it in the table below. Nothing else in the wording changes, every other name stays as this file has it, and the
@@ -52,7 +52,7 @@ check fails on a JSON file in predictions/ or selection/ that the lock does not 
 does not name, and on a selection file or a count preview made from other predictions than those beside it.
 
 v1's files (protocol/PROTOCOL.md, runs.tsv, lock.json, rules.py) stay byte for byte as they are, and v1 takes no
-amendment: its runs are all made. v2 changes [lock; ten today] of the code files that v1's lock names (data,
+amendment: its runs are all made. v2 changes ten of the code files that v1's lock names (data,
 evaluate, items, lm, models, plant, prompt, score, train and untrained); the check reads them as they stand in v1's
 lock commit, and v1's statements are reproduced from v1's release.
 
@@ -122,7 +122,7 @@ results. No other outcome, horizon or subset may be promoted to a claim.
   P, since its preferred set is every candidate.
 - **Single-run ceiling:** on an item, the best s of one candidate; over the items, its mean.
 
-| task | L, words | probe items | shortest mention, 95th percentile, words: dev split | on the dev probe | single-run ceiling: dev probe | on test [lock; today] |
+| task | L, words | probe items | shortest mention, 95th percentile, words: dev split | on the dev probe | single-run ceiling: dev probe | on test |
 |---|---|---|---|---|---|---|
 | CodiEsp | 24 | 500 | 4 | 5 | .971 | .975 |
 | ToxicSpans | 24 | 502 | 7.7 | 7.0 | .925 | .969 |
@@ -237,7 +237,7 @@ counted setting (protocol/v2/selection/<setting>.json).
 items) and both label-plus-brevity mixes (labels' preferred set on 94% and 91% of items). The fill adds label recall (+2
 pairs), log-odds (+1), Rusert's ratio (+2) and sentence-level labels (+1); first words adds none and is left out.
 Slate: answer only, labels, brevity, exact match, half-corrupted spans, frozen copy, label recall, log-odds, Rusert's
-ratio, sentence-level labels (eight need no human marks). Predicted order today (no model): exact .732 > ratio .627 =
+ratio, sentence-level labels (eight need no human marks). Predicted order (no model): exact .732 > ratio .627 =
 log-odds .617 > labels .576 = half-corrupted .552 > sentence .324 = recall .313 > answer only .158 > brevity .100 ("=":
 a predicted tie; the frozen copy in the addendum).
 
@@ -245,7 +245,7 @@ a predicted tie; the frozen copy in the addendum).
 items), Rusert's ratio (45%) and both label-plus-brevity mixes (labels + .25 brevity has labels' preferred set on 91%
 of items; labels + .5 brevity has labels' on 87% but that of labels + .25 brevity on 96%). Ten remain, so no fill is
 needed. Slate: answer only, labels, brevity, exact match, half-corrupted spans, frozen copy, sentence-level labels,
-label recall, log-odds, first words (eight need no human marks). Predicted order today (no model): exact .760 >
+label recall, log-odds, first words (eight need no human marks). Predicted order (no model): exact .760 >
 half-corrupted .642 > sentence .463 > recall .435 = log-odds .404 > labels .332 > answer only .277 = first words .273 >
 brevity .097. The equal-weight correlation calls 8 of these pairs differently (answer only left out); the score makes a
 strict call on all 8, and 3 of them need no human marks.
@@ -258,7 +258,7 @@ human marks. HateXplain's pool, slate and
 predictions were then computed without a model, by this section's rules, unchanged. Their pair counts were known when
 it was added; no outcome was.
 
-**Power, at the lock [lock].** Today: over the three counted settings the score and the equal-weight correlation call 24
+**Power, at the lock.** Over the three counted settings the score and the equal-weight correlation call 24
 pairs differently; the score can win at most 20 (it predicts a tie on 4); promotion needs at least 12 left after outcome
 ties. Of the 16 pairs where the two make opposite strict calls, 15 involve exact match. Of the 24, 7 are made only of
 rewards that need no human marks (2 in each ToxicSpans setting, 3 on HateXplain), 3 of them with a strict call by the
@@ -371,7 +371,7 @@ addendum pass or a must run.
 - **Equal-weight correlation:** on each item, the Pearson correlation of the reward's quote score and the human score
   over all candidates, every candidate weighed the same (no model, except that the frozen copy's quote scores need
   the setting's model, in its addendum); none where the reward is the same for every candidate, 0 where the human
-  score is (which does not occur on today's items).
+  score is (which does not occur on the probe items).
 - **Reranking:** the human score of the best of the 16 samples by the reward, among those that pass the gate, ties
   averaged (0 when none passes); and the best of 1,024 in closed form over the candidates weighed by the starting
   model. Reranking is reported in the baselines' table with its standing and changes no wording of the claim; if the
@@ -501,7 +501,7 @@ reranking and the starting-model version.
     decided that the held-out runs also decide, how many each of the two calls right); ahead, say on which pairs.
     - The pairs on which the development order makes no call (a reward new to development, or a pair development did
       not decide) are reported apart.
-    - [lock; today:] the score and the development order make the same call on every pair development decided,
+    - At the lock, the score and the development order make the same call on every pair development decided,
       9 in each counted setting, so the standing is level whatever the outcomes.
   - *The swap test,* "the starting-model version beats the model-free score": promotion's conditions hold with the
     starting-model version in the score's place and the score as the baseline.
@@ -614,7 +614,7 @@ At the lock, in files the lock names:
   platform, Python, numpy and numpy's BLAS that computed them.
 - The model-free summaries these come from are not committed: each predictions file keeps their SHA-256. `curve
   --uniform` with the locked code rebuilds them from the data, byte for byte on the lock's machine under any hash
-  seed (curve sums over sets of words in sorted order; [lock: rebuilt under two hash seeds, the same bytes]). On
+  seed (curve sums over sets of words in sorted order; rebuilt at the lock under two hash seeds: the same bytes). On
   another machine the last bits of a value may differ, since numpy's BLAS sums a dot product in its own order, and so
   may the SHA-256; every command that compares numbers compares them within 1e-9. The addenda's commands run with
   numpy 2.4.6, the version that requirements.lock.txt pins and Explorer's environment has: the bootstrap's draws come
@@ -634,10 +634,10 @@ At the lock, in files the lock names:
   items, in any order. The lock refuses a selection file whose predictions file has changed since.
 - The run lists, development.tsv, and, if the 16-sample pass ran before the lock, protocol/v2/count_preview.json.
 
-Written into this file at the lock: the code id; the pair counts against the correlation, summed from the selection
-files' counts, among them the pairs on which the score makes a strict call and the correlation calls differently
-([lock; today 24 pairs, 20 strict, 8 in each setting]; 16 or more strict were required to lock); the single-run
-ceilings on test; whether the 16-sample pass ran before the lock.
+Written into this file at the lock: the code id, fd10f2a47b846423; the pair counts against the correlation, summed from
+the selection files' counts, among them the pairs on which the score makes a strict call and the correlation calls
+differently (24 pairs, 20 strict, 8 in each setting; 16 or more strict were required to lock); the single-run
+ceilings on test (section 2's table); whether the 16-sample pass ran before the lock: it did not.
 
 **The commands,** in the order of work. In them, T is a task (codiesp, toxicspans, hatexplain, hotel), L its longest
 candidate in words (24, 24, 32, 40), S a setting (toxicspans-Qwen3-4B, hatexplain-Qwen3-4B,

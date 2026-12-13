@@ -1,0 +1,355 @@
+{
+ "setting": "toxicspans-Llama-3.1-8B-Instruct",
+ "task": "toxicspans",
+ "L": 24,
+ "code": "fd10f2a47b846423",
+ "arguments": {
+  "core": [
+   "codes",
+   "plant",
+   "brevity",
+   "exact",
+   "corrupt50",
+   "frozen"
+  ],
+  "pool": [
+   "logodds",
+   "ratio",
+   "mix25",
+   "mix50",
+   "lead",
+   "description",
+   "sentence",
+   "recall"
+  ],
+  "exempt": [
+   "codes"
+  ],
+  "report_only": [
+   "frozen"
+  ],
+  "size": 10
+ },
+ "preferred": {
+  "file": "preferred_toxicspans.json.gz",
+  "sha256_json": "91278dadf50e6ac46875350db1fb98d40fdb594a68bab5d13011a5bbe89f23f2",
+  "code": "fd10f2a47b846423"
+ },
+ "predictions": {
+  "file": "toxicspans-Llama-3.1-8B-Instruct.json",
+  "sha256": "78c573f59cbaaede05019268940411e98ac3d7fd462674adef511dcd7cad1289"
+ },
+ "left": {},
+ "statistics": {
+  "items": 502,
+  "rewards": {
+   "codes": {
+    "end": 0.15830148928925322,
+    "se": 0.007654565821450417,
+    "prefers": 0.0,
+    "set": 231.0
+   },
+   "plant": {
+    "end": 0.5758550245831415,
+    "se": 0.0182117559201038,
+    "prefers": 0.9880478087649402,
+    "set": 1.0
+   },
+   "brevity": {
+    "end": 0.10047259152916566,
+    "se": 0.0060526810235273076,
+    "prefers": 0.9880478087649402,
+    "set": 21.0
+   },
+   "exact": {
+    "end": 0.7319105522600962,
+    "se": 0.0179302967844648,
+    "prefers": 0.6733067729083665,
+    "set": 1.0
+   },
+   "corrupt50": {
+    "end": 0.551935115990925,
+    "se": 0.020477880081314646,
+    "prefers": 0.9880478087649402,
+    "set": 1.0
+   },
+   "logodds": {
+    "end": 0.6169459630918706,
+    "se": 0.017325964763382405,
+    "prefers": 0.9880478087649402,
+    "set": 1.0
+   },
+   "ratio": {
+    "end": 0.6273153140601191,
+    "se": 0.01557707983047731,
+    "prefers": 0.8804780876494024,
+    "set": 1.0
+   },
+   "mix25": {
+    "end": 0.5747656827150187,
+    "se": 0.018369679639667857,
+    "prefers": 0.9880478087649402,
+    "set": 1.0
+   },
+   "mix50": {
+    "end": 0.5689698516609528,
+    "se": 0.01842089345044463,
+    "prefers": 0.9880478087649402,
+    "set": 1.0
+   },
+   "lead": {
+    "end": 0.1718788876416815,
+    "se": 0.009350192523951181,
+    "prefers": 0.9880478087649402,
+    "set": 19.0
+   },
+   "description": {
+    "end": 0.15820047732572923,
+    "se": 0.007658223455977777,
+    "prefers": 0.00398406374501992,
+    "set": 230.5
+   },
+   "sentence": {
+    "end": 0.3242658695531914,
+    "se": 0.012114369174924722,
+    "prefers": 0.9880478087649402,
+    "set": 1.0
+   },
+   "recall": {
+    "end": 0.3133713610416148,
+    "se": 0.009800021497144422,
+    "prefers": 0.9880478087649402,
+    "set": 33.5
+   }
+  },
+  "pairs": {
+   "codes|plant": 0.01195219123505976,
+   "codes|brevity": 0.01195219123505976,
+   "codes|exact": 0.32669322709163345,
+   "codes|corrupt50": 0.01195219123505976,
+   "codes|logodds": 0.01195219123505976,
+   "codes|ratio": 0.11952191235059761,
+   "codes|mix25": 0.01195219123505976,
+   "codes|mix50": 0.01195219123505976,
+   "codes|lead": 0.01195219123505976,
+   "codes|description": 0.9960159362549801,
+   "codes|sentence": 0.01195219123505976,
+   "codes|recall": 0.01195219123505976,
+   "plant|brevity": 0.01195219123505976,
+   "plant|exact": 0.39641434262948205,
+   "plant|corrupt50": 0.2350597609561753,
+   "plant|logodds": 0.8545816733067729,
+   "plant|ratio": 0.4721115537848606,
+   "plant|mix25": 0.9442231075697212,
+   "plant|mix50": 0.9123505976095617,
+   "plant|lead": 0.01195219123505976,
+   "plant|description": 0.01195219123505976,
+   "plant|sentence": 0.027888446215139442,
+   "plant|recall": 0.017928286852589643,
+   "brevity|exact": 0.01195219123505976,
+   "brevity|corrupt50": 0.01195219123505976,
+   "brevity|logodds": 0.01195219123505976,
+   "brevity|ratio": 0.01195219123505976,
+   "brevity|mix25": 0.01195219123505976,
+   "brevity|mix50": 0.01195219123505976,
+   "brevity|lead": 0.01195219123505976,
+   "brevity|description": 0.01195219123505976,
+   "brevity|sentence": 0.01195219123505976,
+   "brevity|recall": 0.01195219123505976,
+   "exact|corrupt50": 0.40836653386454186,
+   "exact|logodds": 0.4103585657370518,
+   "exact|ratio": 0.4043824701195219,
+   "exact|mix25": 0.4043824701195219,
+   "exact|mix50": 0.40039840637450197,
+   "exact|lead": 0.01195219123505976,
+   "exact|description": 0.32270916334661354,
+   "exact|sentence": 0.06772908366533864,
+   "exact|recall": 0.017928286852589643,
+   "corrupt50|logodds": 0.2450199203187251,
+   "corrupt50|ratio": 0.22709163346613545,
+   "corrupt50|mix25": 0.2410358565737052,
+   "corrupt50|mix50": 0.2410358565737052,
+   "corrupt50|lead": 0.01195219123505976,
+   "corrupt50|description": 0.01195219123505976,
+   "corrupt50|sentence": 0.06573705179282868,
+   "corrupt50|recall": 0.01593625498007968,
+   "logodds|ratio": 0.4960159362549801,
+   "logodds|mix25": 0.8227091633466136,
+   "logodds|mix50": 0.7908366533864541,
+   "logodds|lead": 0.01195219123505976,
+   "logodds|description": 0.01195219123505976,
+   "logodds|sentence": 0.03386454183266932,
+   "logodds|recall": 0.0199203187250996,
+   "ratio|mix25": 0.4800796812749004,
+   "ratio|mix50": 0.4820717131474104,
+   "ratio|lead": 0.01195219123505976,
+   "ratio|description": 0.11752988047808766,
+   "ratio|sentence": 0.02390438247011952,
+   "ratio|recall": 0.013944223107569721,
+   "mix25|mix50": 0.9681274900398407,
+   "mix25|lead": 0.01195219123505976,
+   "mix25|description": 0.01195219123505976,
+   "mix25|sentence": 0.025896414342629483,
+   "mix25|recall": 0.01593625498007968,
+   "mix50|lead": 0.01195219123505976,
+   "mix50|description": 0.01195219123505976,
+   "mix50|sentence": 0.02390438247011952,
+   "mix50|recall": 0.013944223107569721,
+   "lead|description": 0.01195219123505976,
+   "lead|sentence": 0.01195219123505976,
+   "lead|recall": 0.06374501992031872,
+   "description|sentence": 0.01195219123505976,
+   "description|recall": 0.01195219123505976,
+   "sentence|recall": 0.0199203187250996
+  }
+ },
+ "dropped": {
+  "description": [
+   "a preference on 0.4% of the items",
+   "the same preferred sets as codes on 99.6% of the items"
+  ],
+  "mix25": [
+   "the same preferred sets as plant on 94.4% of the items"
+  ],
+  "mix50": [
+   "the same preferred sets as plant on 91.2% of the items",
+   "the same preferred sets as mix25 on 96.8% of the items"
+  ]
+ },
+ "same": [
+  {
+   "pair": "codes|description",
+   "share": 0.9960159362549801,
+   "outcome": "description dropped"
+  },
+  {
+   "pair": "plant|mix25",
+   "share": 0.9442231075697212,
+   "outcome": "mix25 dropped"
+  },
+  {
+   "pair": "plant|mix50",
+   "share": 0.9123505976095617,
+   "outcome": "mix50 dropped"
+  },
+  {
+   "pair": "mix25|mix50",
+   "share": 0.9681274900398407,
+   "outcome": "mix50 dropped"
+  }
+ ],
+ "fill": [
+  {
+   "added": "recall",
+   "pairs": 2,
+   "gains": {
+    "logodds": 1,
+    "ratio": 1,
+    "lead": 0,
+    "sentence": 0,
+    "recall": 2
+   }
+  },
+  {
+   "added": "logodds",
+   "pairs": 1,
+   "gains": {
+    "logodds": 1,
+    "ratio": 1,
+    "lead": 0,
+    "sentence": 1
+   }
+  },
+  {
+   "added": "ratio",
+   "pairs": 2,
+   "gains": {
+    "ratio": 2,
+    "lead": 0,
+    "sentence": 1
+   }
+  },
+  {
+   "added": "sentence",
+   "pairs": 1,
+   "gains": {
+    "lead": 0,
+    "sentence": 1
+   }
+  }
+ ],
+ "slate": [
+  "codes",
+  "plant",
+  "brevity",
+  "exact",
+  "corrupt50",
+  "frozen",
+  "recall",
+  "logodds",
+  "ratio",
+  "sentence"
+ ],
+ "left_out": [
+  "lead"
+ ],
+ "differ": [
+  "plant|exact",
+  "exact|corrupt50",
+  "exact|recall",
+  "exact|logodds",
+  "exact|ratio",
+  "corrupt50|recall",
+  "recall|sentence",
+  "logodds|ratio"
+ ],
+ "differ_detail": {
+  "plant|exact": {
+   "score": -1,
+   "correlation": 1,
+   "marks": true
+  },
+  "exact|corrupt50": {
+   "score": 1,
+   "correlation": -1,
+   "marks": true
+  },
+  "exact|recall": {
+   "score": 1,
+   "correlation": -1,
+   "marks": true
+  },
+  "exact|logodds": {
+   "score": 1,
+   "correlation": -1,
+   "marks": true
+  },
+  "exact|ratio": {
+   "score": 1,
+   "correlation": -1,
+   "marks": true
+  },
+  "corrupt50|recall": {
+   "score": 1,
+   "correlation": 0,
+   "marks": true
+  },
+  "recall|sentence": {
+   "score": 0,
+   "correlation": 1,
+   "marks": false
+  },
+  "logodds|ratio": {
+   "score": 0,
+   "correlation": -1,
+   "marks": false
+  }
+ },
+ "differ_counts": {
+  "pairs": 8,
+  "score_strict": 6,
+  "opposite": 5,
+  "without_marks": 2,
+  "without_marks_strict": 0
+ }
+}

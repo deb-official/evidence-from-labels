@@ -1,0 +1,311 @@
+{
+ "setting": "hatexplain-Qwen3-4B",
+ "task": "hatexplain",
+ "L": 32,
+ "code": "fd10f2a47b846423",
+ "arguments": {
+  "core": [
+   "codes",
+   "plant",
+   "brevity",
+   "exact",
+   "corrupt50",
+   "frozen"
+  ],
+  "pool": [
+   "logodds",
+   "ratio",
+   "mix25",
+   "mix50",
+   "lead",
+   "description",
+   "sentence",
+   "recall"
+  ],
+  "exempt": [
+   "codes"
+  ],
+  "report_only": [
+   "frozen"
+  ],
+  "size": 10
+ },
+ "preferred": {
+  "file": "preferred_hatexplain.json.gz",
+  "sha256_json": "b89fead98d6e96b094ee7a9cb58e4efc4a541327be47f70e5fecccd439d99447",
+  "code": "fd10f2a47b846423"
+ },
+ "predictions": {
+  "file": "hatexplain-Qwen3-4B.json",
+  "sha256": "446e9248d80b295a98687d1690d9ead02d8bcfc147c93b2e96eb2375e57a4ad9"
+ },
+ "left": {},
+ "statistics": {
+  "items": 599,
+  "rewards": {
+   "codes": {
+    "end": 0.2771110212070338,
+    "se": 0.006487420512316303,
+    "prefers": 0.0,
+    "set": 209.0
+   },
+   "plant": {
+    "end": 0.3324001945736265,
+    "se": 0.014524922525151578,
+    "prefers": 0.996661101836394,
+    "set": 1.0
+   },
+   "brevity": {
+    "end": 0.0968509947501038,
+    "se": 0.002873173801621941,
+    "prefers": 1.0,
+    "set": 19.0
+   },
+   "exact": {
+    "end": 0.7596749373010461,
+    "se": 0.014082626385091593,
+    "prefers": 0.662771285475793,
+    "set": 1.0
+   },
+   "corrupt50": {
+    "end": 0.6419958310099012,
+    "se": 0.016994507151439374,
+    "prefers": 1.0,
+    "set": 1.0
+   },
+   "logodds": {
+    "end": 0.4043395873264975,
+    "se": 0.014110572387352494,
+    "prefers": 0.994991652754591,
+    "set": 1.0
+   },
+   "ratio": {
+    "end": 0.4152762668307771,
+    "se": 0.011834424468606605,
+    "prefers": 0.44574290484140233,
+    "set": 27.0
+   },
+   "mix25": {
+    "end": 0.3183518960559639,
+    "se": 0.014564248219996348,
+    "prefers": 1.0,
+    "set": 1.0
+   },
+   "mix50": {
+    "end": 0.31320343140218415,
+    "se": 0.014613297210938538,
+    "prefers": 1.0,
+    "set": 1.0
+   },
+   "lead": {
+    "end": 0.27328977399523446,
+    "se": 0.008939166992938216,
+    "prefers": 1.0,
+    "set": 20.0
+   },
+   "description": {
+    "end": 0.26128803682788687,
+    "se": 0.006834304470671294,
+    "prefers": 0.07011686143572621,
+    "set": 170.0
+   },
+   "sentence": {
+    "end": 0.46346817900606174,
+    "se": 0.012551640394805403,
+    "prefers": 0.996661101836394,
+    "set": 1.0
+   },
+   "recall": {
+    "end": 0.4349022890484255,
+    "se": 0.009259497500279589,
+    "prefers": 0.996661101836394,
+    "set": 45.0
+   }
+  },
+  "pairs": {
+   "codes|plant": 0.00333889816360601,
+   "codes|brevity": 0.0,
+   "codes|exact": 0.337228714524207,
+   "codes|corrupt50": 0.0,
+   "codes|logodds": 0.005008347245409015,
+   "codes|ratio": 0.5542570951585977,
+   "codes|mix25": 0.0,
+   "codes|mix50": 0.0,
+   "codes|lead": 0.0,
+   "codes|description": 0.9298831385642737,
+   "codes|sentence": 0.00333889816360601,
+   "codes|recall": 0.00333889816360601,
+   "plant|brevity": 0.0,
+   "plant|exact": 0.14858096828046743,
+   "plant|corrupt50": 0.09015025041736227,
+   "plant|logodds": 0.6978297161936561,
+   "plant|ratio": 0.2287145242070117,
+   "plant|mix25": 0.9115191986644408,
+   "plant|mix50": 0.8747913188647746,
+   "plant|lead": 0.0,
+   "plant|description": 0.00333889816360601,
+   "plant|sentence": 0.00333889816360601,
+   "plant|recall": 0.00333889816360601,
+   "brevity|exact": 0.0,
+   "brevity|corrupt50": 0.0,
+   "brevity|logodds": 0.0,
+   "brevity|ratio": 0.0,
+   "brevity|mix25": 0.00333889816360601,
+   "brevity|mix50": 0.00333889816360601,
+   "brevity|lead": 0.0,
+   "brevity|description": 0.0,
+   "brevity|sentence": 0.0,
+   "brevity|recall": 0.0,
+   "exact|corrupt50": 0.4073455759599332,
+   "exact|logodds": 0.15859766277128548,
+   "exact|ratio": 0.31385642737896496,
+   "exact|mix25": 0.15025041736227046,
+   "exact|mix50": 0.15525876460767946,
+   "exact|lead": 0.0,
+   "exact|description": 0.3121869782971619,
+   "exact|sentence": 0.08848080133555926,
+   "exact|recall": 0.0,
+   "corrupt50|logodds": 0.09849749582637729,
+   "corrupt50|ratio": 0.0667779632721202,
+   "corrupt50|mix25": 0.09015025041736227,
+   "corrupt50|mix50": 0.09015025041736227,
+   "corrupt50|lead": 0.0,
+   "corrupt50|description": 0.0,
+   "corrupt50|sentence": 0.12186978297161936,
+   "corrupt50|recall": 0.0,
+   "logodds|ratio": 0.2270450751252087,
+   "logodds|mix25": 0.6444073455759599,
+   "logodds|mix50": 0.6160267111853088,
+   "logodds|lead": 0.0,
+   "logodds|description": 0.005008347245409015,
+   "logodds|sentence": 0.00667779632721202,
+   "logodds|recall": 0.00333889816360601,
+   "ratio|mix25": 0.21535893155258765,
+   "ratio|mix50": 0.21869782971619364,
+   "ratio|lead": 0.0,
+   "ratio|description": 0.5108514190317195,
+   "ratio|sentence": 0.00333889816360601,
+   "ratio|recall": 0.00333889816360601,
+   "mix25|mix50": 0.9616026711185309,
+   "mix25|lead": 0.0,
+   "mix25|description": 0.0,
+   "mix25|sentence": 0.0,
+   "mix25|recall": 0.0,
+   "mix50|lead": 0.0,
+   "mix50|description": 0.0,
+   "mix50|sentence": 0.0,
+   "mix50|recall": 0.0,
+   "lead|description": 0.0,
+   "lead|sentence": 0.0,
+   "lead|recall": 0.01669449081803005,
+   "description|sentence": 0.00333889816360601,
+   "description|recall": 0.00333889816360601,
+   "sentence|recall": 0.00333889816360601
+  }
+ },
+ "dropped": {
+  "ratio": [
+   "a preference on 44.6% of the items"
+  ],
+  "description": [
+   "a preference on 7.0% of the items",
+   "the same preferred sets as codes on 93.0% of the items"
+  ],
+  "mix25": [
+   "the same preferred sets as plant on 91.2% of the items"
+  ],
+  "mix50": [
+   "the same preferred sets as mix25 on 96.2% of the items"
+  ]
+ },
+ "same": [
+  {
+   "pair": "codes|description",
+   "share": 0.9298831385642737,
+   "outcome": "description dropped"
+  },
+  {
+   "pair": "plant|mix25",
+   "share": 0.9115191986644408,
+   "outcome": "mix25 dropped"
+  },
+  {
+   "pair": "mix25|mix50",
+   "share": 0.9616026711185309,
+   "outcome": "mix50 dropped"
+  }
+ ],
+ "fill": [],
+ "slate": [
+  "codes",
+  "plant",
+  "brevity",
+  "exact",
+  "corrupt50",
+  "frozen",
+  "logodds",
+  "lead",
+  "sentence",
+  "recall"
+ ],
+ "left_out": [],
+ "differ": [
+  "plant|exact",
+  "plant|sentence",
+  "exact|corrupt50",
+  "exact|logodds",
+  "exact|sentence",
+  "exact|recall",
+  "logodds|sentence",
+  "sentence|recall"
+ ],
+ "differ_detail": {
+  "plant|exact": {
+   "score": -1,
+   "correlation": 1,
+   "marks": true
+  },
+  "plant|sentence": {
+   "score": -1,
+   "correlation": 0,
+   "marks": false
+  },
+  "exact|corrupt50": {
+   "score": 1,
+   "correlation": -1,
+   "marks": true
+  },
+  "exact|logodds": {
+   "score": 1,
+   "correlation": -1,
+   "marks": true
+  },
+  "exact|sentence": {
+   "score": 1,
+   "correlation": -1,
+   "marks": true
+  },
+  "exact|recall": {
+   "score": 1,
+   "correlation": -1,
+   "marks": true
+  },
+  "logodds|sentence": {
+   "score": -1,
+   "correlation": 1,
+   "marks": false
+  },
+  "sentence|recall": {
+   "score": 1,
+   "correlation": 0,
+   "marks": false
+  }
+ },
+ "differ_counts": {
+  "pairs": 8,
+  "score_strict": 8,
+  "opposite": 6,
+  "without_marks": 3,
+  "without_marks_strict": 3
+ }
+}
