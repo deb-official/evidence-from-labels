@@ -488,11 +488,10 @@ reranking and the starting-model version.
     is decided and called by both (no counted setting has 3 such seeds, for example), the text says the score was "not
     compared with a trial run", and section 10's line on the trial run does not apply.
   - *Development order.* Where the two make the same call on every pair development decided: "on the pairs that
-    development decided, the development order makes the same calls as the score; of the y such pairs that the held-out
-    runs also decide, both call x right" (with y = 0: "the held-out runs decide none of them"), and "the order
-    replicated" only if x = y and y > 0. Where they differ on some such pair: level or behind, the record (of the pairs
-    development decided that the held-out runs also decide, how many each of the two calls right); ahead, say on which
-    pairs.
+    development decided, the development order agrees with the score; of the y such pairs that the held-out runs also
+    decide, both are right on x" (with y = 0: "the held-out runs decide none of them"), and "the order replicated" only
+    if x = y and y > 0. Where they differ on some such pair: level or behind, the record (of the pairs development
+    decided that the held-out runs also decide, how many each of the two calls right); ahead, say on which pairs.
     - The pairs on which the development order makes no call (a reward new to development, or a pair development did
       not decide) are reported apart.
     - [lock; today:] the score and the development order make the same call on every pair development decided,
