@@ -1,0 +1,68 @@
+import importlib.util
+import json
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def load():
+    spec = importlib.util.spec_from_file_location("check_lock", ROOT / "scripts" / "ci" / "check_lock.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def git(root: Path, *args: str) -> None:
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=root, check=True, capture_output=True
+    )
+
+
+def put(root: Path, files: dict[str, str]) -> None:
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+
+
+def test_a_later_lock_may_change_what_an_earlier_one_names(tmp_path, capsys):
+    lock = load()
+    v1 = ["protocol/PROTOCOL.md", "protocol/runs.tsv", "src/evidence/train.py"]
+    put(
+        tmp_path, {"protocol/PROTOCOL.md": "v1\n", "protocol/runs.tsv": "r1\ttrain --x\n", "src/evidence/train.py": "1"}
+    )
+    lock.write_lock(tmp_path, "v1", v1, "c1")
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-qm", "v1")
+    assert lock.main([], tmp_path) == 0 and "v1 lock of" in capsys.readouterr().out
+    put(tmp_path, {"results/runs/r1/config.json": json.dumps({"code": "c1"}), "results/runs/r1/done": ""})
+    assert lock.main([], tmp_path) == 0  # the run was made by the locked code and finished
+    (tmp_path / "src/evidence/train.py").write_text("2")
+    assert lock.main([], tmp_path) == 1 and "train.py has changed since the v1 lock" in capsys.readouterr().out
+    v2 = {"protocol/v2/PROTOCOL.md": "v2\n\n## Changes after the lock\n", "protocol/v2/runs.tsv": "r2\ttrain --y\n"}
+    put(tmp_path, v2)
+    lock.write_lock(tmp_path, "v2", [*v2, "src/evidence/train.py"], "c2")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-qm", "v2")
+    assert lock.main([], tmp_path) == 0  # v1's train.py is checked as it stands in v1's commit
+    assert "1 of them as in its commit" in capsys.readouterr().out
+    put(tmp_path, {"protocol/v2/PROTOCOL.md": v2["protocol/v2/PROTOCOL.md"] + "An amendment.\n"})
+    assert lock.main([], tmp_path) == 0  # added under the last heading: not a change
+    put(tmp_path, {"protocol/v2/runs.tsv": "r2\ttrain --z\n"})
+    assert lock.main([], tmp_path) == 1 and "runs.tsv has changed since the v2 lock" in capsys.readouterr().out
+    put(tmp_path, {"protocol/v2/runs.tsv": v2["protocol/v2/runs.tsv"], "results/v2/runs/r0/done": ""})
+    assert lock.main([], tmp_path) == 1 and "results/v2/runs/r2 is missing" in capsys.readouterr().out
+    put(tmp_path, {"protocol/v2/not_run.tsv": "r2\tdropped from the end under a shortage\n"})
+    assert lock.main([], tmp_path) == 0  # a run the order of work dropped, with its reason
+    put(tmp_path, {"results/runs/r1/config.json": json.dumps({"code": "c9"})})
+    assert lock.main([], tmp_path) == 1 and "results/runs/r1 was made by other code" in capsys.readouterr().out
+
+
+def test_a_new_lock_names_the_protocol_its_lists_predictions_and_code(tmp_path):
+    lock = load()
+    names = lock.to_lock("v2", tmp_path)
+    assert names[:3] == ["protocol/v2/PROTOCOL.md", "protocol/v2/runs.tsv", "protocol/v2/addendum.tsv"]
+    assert {"src/evidence/train.py", "src/evidence/predict.py", "src/evidence/measures.py"} <= set(names)
+    put(tmp_path, {"protocol/v2/predictions/toxicspans-Qwen3-4B.json": "{}"})
+    assert "protocol/v2/predictions/toxicspans-Qwen3-4B.json" in lock.to_lock("v2", tmp_path)
