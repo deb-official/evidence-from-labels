@@ -27,9 +27,12 @@ The exempt rewards (answer only, the comparison reward of H2) and the core are n
 the file has them and change nothing (no reward is dropped for having their preferred sets, and the fill counts none
 of their pairs). Written: the arguments (the lists, in their order, which breaks the fill's ties, and the size), every
 statistic, each reward dropped and why, each pair with the same preferred sets on at least 9 items in 10, each step of
-the fill with every candidate's gain, the slate, and the slate's pairs that the two call differently. select stops
-unless the preferred sets are those of the predictions' task, L and items. The file of preferred sets is written with
-no time in its gzip header, and select records the SHA-256 of its JSON, so a rebuild gives the same hash.
+the fill with every candidate's gain, the slate, and the slate's pairs that the two call differently, each with both
+calls and whether it needs human marks (predict.MARKS), and their counts: all, those the score calls strictly (not a
+tie), those the two call in opposite directions, and those without marks, all and strict. select stops unless the
+preferred sets are those of the predictions' task, L and items (the same items, in any order: the preferred sets keep
+the probe's order, the predictions sort them). The file of preferred sets is written with no time in its gzip header,
+and select records the SHA-256 of its JSON, so a rebuild gives the same hash.
 """
 
 from __future__ import annotations
@@ -46,7 +49,7 @@ from pathlib import Path
 import numpy as np
 
 from evidence import code_id, curve, tasks
-from evidence.predict import model_of, pair_call
+from evidence.predict import MARKS, model_of, pair_call
 
 PREFERS = 0.5  # a reward with a preference on fewer than this share of the items is dropped
 SAME = 0.9  # of two rewards with the same preferred sets on at least this share of the items, the later is dropped
@@ -179,6 +182,16 @@ def select(
             rest.remove(best)
     else:
         slate = left
+    detail = {
+        f"{a}|{b}": {
+            "score": pair_call(score, a, b),
+            "correlation": pair_call(corr, a, b),
+            "marks": bool({a, b} & MARKS),
+        }
+        for a, b in itertools.combinations(slate, 2)
+        if differs(a, b)
+    }
+    rows = detail.values()
     return {
         "statistics": stats,
         "dropped": dropped,
@@ -186,7 +199,15 @@ def select(
         "fill": steps,
         "slate": slate,
         "left_out": [r for r in left if r not in slate],
-        "differ": [f"{a}|{b}" for a, b in itertools.combinations(slate, 2) if differs(a, b)],
+        "differ": list(detail),
+        "differ_detail": detail,
+        "differ_counts": {
+            "pairs": len(detail),
+            "score_strict": sum(v["score"] != 0 for v in rows),
+            "opposite": sum(v["score"] * v["correlation"] < 0 for v in rows),
+            "without_marks": sum(not v["marks"] for v in rows),
+            "without_marks_strict": sum(not v["marks"] and v["score"] != 0 for v in rows),
+        },
     }
 
 
@@ -220,7 +241,7 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(
             f"the preferred sets are of {d['task']} at L {d['L']}, the predictions of {pred['task']} at L {pred['L']}"
         )
-    if [[r["note"], r["label"]] for r in d["rows"]] != pred["items"]:
+    if sorted([r["note"], r["label"]] for r in d["rows"]) != sorted(pred["items"]):  # the same items, in any order
         raise SystemExit("the preferred sets' items are not the predictions' items")
     names = [[r for r in x.split(",") if r] for x in (a.core, a.pool, a.exempt, a.report_only)]
     got = select(d["rows"], pred, *names, size=a.size)
@@ -241,7 +262,12 @@ def main(argv: list[str] | None = None) -> None:
     for step in got["fill"]:
         print(f"added {step['added']}: +{step['pairs']} pairs")
     print(f"slate ({len(got['slate'])}): {', '.join(got['slate'])}; left out: {', '.join(got['left_out']) or 'none'}")
-    print(f"{len(got['differ'])} of the slate's pairs called differently by the score and the correlation")
+    n = got["differ_counts"]
+    print(
+        f"{n['pairs']} of the slate's pairs called differently by the score and the correlation: {n['score_strict']}"
+        f" called strictly by the score, {n['opposite']} in opposite directions, {n['without_marks']} without marks"
+        f" ({n['without_marks_strict']} strictly)"
+    )
 
 
 if __name__ == "__main__":

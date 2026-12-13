@@ -96,7 +96,35 @@ def test_the_fill_keeps_the_core_and_adds_the_reward_adding_the_most_pairs_calle
     assert got["fill"][1]["gains"] == {"p2": 1, "p3": 1, "p4": 0}
     assert got["slate"] == ["codes", "plant", "frozen", "p1", "p2"] and got["left_out"] == ["p3", "p4"]
     assert got["differ"] == ["plant|p1", "plant|p2"]
+    assert got["differ_detail"] == {
+        "plant|p1": {"score": -1, "correlation": 1, "marks": False},
+        "plant|p2": {"score": 0, "correlation": 1, "marks": False},
+    }
+    assert got["differ_counts"] == {
+        "pairs": 2,
+        "score_strict": 1,
+        "opposite": 1,
+        "without_marks": 2,
+        "without_marks_strict": 1,
+    }
     assert "frozen" not in got["statistics"]["rewards"]  # its statistics come with the model, in its addendum
+
+
+def test_each_pair_called_differently_has_both_calls_and_whether_it_needs_marks():
+    pred = predictions({"codes|exact": 1, "codes|a": -1, "exact|a": 0}, {"codes|exact": -1, "codes|a": 1, "exact|a": 1})
+    got = pool.select(rows(2, codes=[None] * 4, exact=[[0]] * 4, a=[[1]] * 4), pred, ["codes", "exact"], ["a"], size=3)
+    assert got["differ_detail"] == {
+        "codes|exact": {"score": 1, "correlation": -1, "marks": True},
+        "codes|a": {"score": -1, "correlation": 1, "marks": False},
+        "exact|a": {"score": 0, "correlation": 1, "marks": True},
+    }
+    assert got["differ_counts"] == {
+        "pairs": 3,
+        "score_strict": 2,
+        "opposite": 2,
+        "without_marks": 1,
+        "without_marks_strict": 1,
+    }
 
 
 def test_the_frozen_copy_s_statistics_are_reported_and_change_no_slate():
@@ -161,7 +189,7 @@ def test_the_command_line(corpus, tmp_path, capsys):
     assert pref.read_bytes() == first  # no time in the gzip header: a rebuild gives the same bytes
     items = [[r["note"], r["label"]] for r in made["rows"]]
     pred = tmp_path / "pred.json"
-    same = {"task": "codiesp", "L": 3, "items": items}
+    same = {"task": "codiesp", "L": 3, "items": items[::-1]}  # predict calls sorts the items: any order is the same
     pred.write_text(json.dumps(predictions({}, {}, setting="codiesp-Qwen3-4B") | same))
     pool.main(
         [
@@ -185,9 +213,13 @@ def test_the_command_line(corpus, tmp_path, capsys):
     assert got["slate"][: len(CORE)] == CORE and len(got["slate"]) <= pool.SIZE
     assert not set(got["dropped"]) & set(got["slate"]) and not set(got["dropped"]) & set(CORE)
     assert set(got["slate"]) | set(got["dropped"]) | set(got["left_out"]) == set(CORE + POOL)
-    assert "slate (" in capsys.readouterr().out
+    assert "slate (" in capsys.readouterr().out and set(got["differ_detail"]) == set(got["differ"])
     args = ["select", "--preferred", str(pref), "--predictions", str(pred), "--core", "codes", "--pool", "plant"]
-    for wrong, match in (({"L": 4}, "at L 4"), ({"items": items[1:]}, "not the predictions' items")):
+    for wrong, match in (
+        ({"L": 4}, "at L 4"),
+        ({"items": items[1:]}, "not the predictions' items"),
+        ({"items": [*items[1:], items[1]]}, "not the predictions' items"),  # as many items, one twice
+    ):
         pred.write_text(json.dumps(predictions({}, {}, setting="codiesp-Qwen3-4B") | same | wrong))
         with pytest.raises(SystemExit, match=match):
             pool.main([*args, "--out", str(out)])

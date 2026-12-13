@@ -19,6 +19,8 @@
         --counted [SETTING=]a,b,c [--pass-fail-only SETTING] [--preview] --out FILE
     python -m evidence.predict tally --predictions FILE [FILE ...] --locked protocol/v2/predictions --outcomes FILE \
         --counted [SETTING=]a,b,c --planned FILE [--pass-fail-only SETTING] [--count FILE] [--rule se|welch] --out FILE
+    python -m evidence.predict pass-fail --predictions FILE --outcomes FILE --planned FILE --counted a,b,c \
+        [--rule se|welch] --out FILE
 
 A method gives each reward a value on each item of a setting's development probe, or none (None) where it has no
 value there. Its number for a reward is the mean of its values; the difference of two rewards is the mean, over the
@@ -61,13 +63,14 @@ bar adds the pass bar: the starting model's greedy quote F1 per item (the replie
 evaluation, evals/step_0000.jsonl.gz). Every command that saves a predictions file with a bar records its pass/fail
 calls in it ("pass_fail": the score's, and each agreement baseline's; pass_fail_calls), in the addendum before the
 setting's first training run. A recorded call never changes: a reward or baseline added later gets its own, and a
-command that would change one stops. trial adds the one-seed trial run: per reward, the same quote F1 at update
-TRIAL_STEP of that reward's seed-TRIAL_SEED run. development adds the development order: fixed calls from
-development's outcomes (each reward's runs' values, by the outcome rule with OUTCOME_SE; a tie is no call, since
-development did not decide the pair), with no values, so that the tally's bootstrap holds them; none for a reward
-development did not train. development-runs writes those outcomes from the development runs' folders (each run's dev
-quote F1 after STEPS updates, from its evals.jsonl, with its name and code id). add puts any other method's values in
-(a JSON file with "method", "items" and "values"); it replaces a method whole.
+command that would change one stops (the call itself compared exactly, its difference and interval within CLOSE, since
+another machine may round a mean's last bits otherwise; the recorded entry is kept). trial adds the one-seed trial run:
+per reward, the same quote F1 at update TRIAL_STEP of that reward's seed-TRIAL_SEED run. development adds the
+development order: fixed calls from development's outcomes (each reward's runs' values, by the outcome rule with
+OUTCOME_SE; a tie is no call, since development did not decide the pair), with no values, so that the tally's bootstrap
+holds them; none for a reward development did not train. development-runs writes those outcomes from the development
+runs' folders (each run's dev quote F1 after STEPS updates, from its evals.jsonl, with its name and code id). add puts
+any other method's values in (a JSON file with "method", "items" and "values"); it replaces a method whole.
 
 outcomes writes the tally's outcomes file from a run list's training runs of STEPS updates: for each finished run
 (its folder has a "done" file), checked to have been made by the lock's code id (--lock) or one that an amendment
@@ -88,9 +91,12 @@ its file holds another count, if a method has no number for a counted reward oth
 has no number for a counted reward, if a setting that gives pairs had its rewards from a model scored on some items
 only (--extra-items, recorded by model), or if a predictions file does not keep its locked file (--locked;
 check_locked). The frozen copy's pairs are in it when the frozen copy is in H1 at that time (its P committed), and so
-in the counted lists: the count stops unless "frozen" is in a setting's list exactly when the score has its P. With
---preview it writes a preview, which decides nothing. The tally takes the file (--count) and stops if it is a
-preview, if its lists are not the tally's counted lists, or if the predictions now give other pairs on them.
+in the counted lists: the count stops unless "frozen" is in a setting's list exactly when the score has its P. It
+records, per setting, the SHA-256 of each method's entry and of the pass/fail calls, all that the addenda hold before
+the runs (method_digests; the trial run, added after them, is left out). With --preview it writes a preview, which
+decides nothing. The tally takes the file (--count) and stops if it is a preview, if its lists are not the tally's
+counted lists, if the predictions now give other pairs on them, or if a method's entry or the pass/fail calls differ
+from those the count recorded.
 
 tally reads the predictions files (one per setting), each checked against its locked file (--locked: the task, L and
 items, the score's and the correlation's values, numbers and pair entries on the locked rewards, and the development
@@ -140,6 +146,11 @@ decided, it is no test; else it holds when the score is right on every decided r
 wrong on one; a setting that left the tally reads "left the tally", which is no test too); right of decided over all
 settings with its exact binomial interval, and the undecided; and the agreement
 baselines' own record (a predicted pass when the interval of their mean lies above 0, a fail when below), reported.
+
+pass-fail gives one setting's pass/fail record alone, from its predictions file, the outcomes and the run list, as the
+tally gives it (pass_fail, the seeds chosen by the same rule): for CodiEsp with Llama, which runs after the counted
+settings, gives no pairs, has no locked file and is reported apart, descriptive. It stops unless the file has its bar
+and the pass/fail calls it recorded, still given by its data; it writes the SHA-256 of the file and the runs' code ids.
 """
 
 from __future__ import annotations
@@ -184,6 +195,7 @@ PROMOTE_AGAINST = ("agreement", "correlation")
 NO_TEST_BELOW = ("agreement",)  # a test only with at least MIN_PAIRS predicted disagreement pairs with the score
 H2_DECIDED = 3  # H2 needs at least this many decided rewards in a setting
 BASELINE = "codes"  # answer only: the pass/fail outcome compares each reward with it
+CLOSE = 1e-9  # a recorded call's difference and interval, recomputed, must be within this (the call: exactly)
 TRIAL_SEED = 1  # the trial run is this seed's run; against it, outcomes are the other seeds' means
 TRIAL_STEP = 50
 MARKS = frozenset({"human", "exact", "corrupt50", "annotated"})  # rewards built from human marks
@@ -951,10 +963,11 @@ def run_outcomes(
     return rows, missing, failed
 
 
-def outcome_codes(path: Path) -> dict[str, int]:
-    """How many runs of an outcomes file each code id made."""
+def outcome_codes(path: Path, setting: str | None = None) -> dict[str, int]:
+    """How many runs of an outcomes file (of one setting, if given) each code id made."""
     with path.open(newline="") as f:
-        codes = [row.get("code") or "not recorded" for row in csv.DictReader(f, delimiter="\t")]
+        rows = [row for row in csv.DictReader(f, delimiter="\t") if setting is None or row["setting"] == setting]
+    codes = [row.get("code") or "not recorded" for row in rows]
     return {c: codes.count(c) for c in sorted(set(codes))}
 
 
@@ -1056,7 +1069,8 @@ def disagreement_count(
     the score has no number for a counted reward; if the frozen copy is in a setting's counted list and the score has
     no values for it, or the other way round (it is in H1 exactly when its P was committed in time, and a P committed
     late stays out of the predictions files); or if a setting that gives pairs had its rewards from a model scored on
-    some items only (--extra-items, which is hotel's alone)."""
+    some items only (--extra-items, which is hotel's alone). With it, each setting's method_digests, so that the tally
+    can tell whether an addendum changed after the count."""
     by_setting = {p["setting"]: p for p in preds}
     settings = sorted(s for s in by_setting if s not in pass_fail_only)
     for s, p in sorted(by_setting.items()):
@@ -1089,14 +1103,33 @@ def disagreement_count(
         "methods": out,
         "counted": {s: list(counted[s]) for s in settings},
         "pass_fail_only": {s: list(counted[s]) for s in sorted(pass_fail_only)},
+        "digests": {s: method_digests(p) for s, p in sorted(by_setting.items())},
     }
+
+
+AFTER_RUNS = ("trial",)  # the methods added to the addenda after the runs, which the count's digests leave out
+
+
+def method_digests(pred: dict) -> dict[str, str]:
+    """The SHA-256 of each method's entry (its values, numbers, calls and anything else it holds) but those of
+    AFTER_RUNS, and of the pass/fail calls ("pass_fail"), as canonical JSON (sorted keys)."""
+
+    def digest(v) -> str:
+        return hashlib.sha256(json.dumps(v, sort_keys=True).encode()).hexdigest()
+
+    out = {m: digest(v) for m, v in sorted(pred["methods"].items()) if m not in AFTER_RUNS}
+    if "pass_fail" in pred:
+        out["pass_fail"] = digest(pred["pass_fail"])
+    return out
 
 
 def check_locked(pred: dict, locked: dict) -> None:
     """Stops unless a setting's predictions keep what its locked file (protocol/v2/predictions/<setting>.json) fixed:
-    the task, L and items; the score's and the equal-weight correlation's values and numbers of every locked reward,
-    and their entries for pairs of locked rewards, in either order (the same entries, with the same calls); and the
-    development order. What the addenda add (rewards, methods, the bar) is not compared."""
+    the task, L and items; the score's and the equal-weight correlation's values and numbers of every locked reward
+    (the values exactly, as the addenda copy them; the numbers within CLOSE, as adding a reward computes them again,
+    perhaps on another machine), and their entries for pairs of locked rewards, in either order (the same entries,
+    with the same calls); and the development order. What the addenda add (rewards, methods, the bar) is not
+    compared."""
     s = pred["setting"]
     if locked.get("setting") != s:
         raise ValueError(f"{s}: the locked file is that of {locked.get('setting')}")
@@ -1110,7 +1143,8 @@ def check_locked(pred: dict, locked: dict) -> None:
         for r, v in theirs["values"].items():
             if (mine.get("values") or {}).get(r) != v:
                 raise ValueError(f"{s}: {m}'s values of {r} are not the locked ones")
-            if (mine.get("numbers") or {}).get(r) != theirs["numbers"].get(r):
+            got, fixed_n = (mine.get("numbers") or {}).get(r), theirs["numbers"].get(r)
+            if (got is None) != (fixed_n is None) or (got is not None and abs(got - fixed_n) > CLOSE):
                 raise ValueError(f"{s}: {m}'s number of {r} is not the locked one")
         rewards = set(theirs["values"])
         fixed = {k: c["call"] for k, c in theirs["pairs"].items()}
@@ -1175,6 +1209,13 @@ def tally(
         for m in testable:
             if count["methods"].get(m) != now["methods"][m]:
                 raise ValueError(f"{m}: the predicted disagreement pairs are not those recorded before the runs")
+        recorded = count.get("digests")
+        if recorded is None:
+            raise ValueError("the count records no digests of the addenda (make it with predict count)")
+        for s in sorted(by_setting):
+            mine, theirs_d = now["digests"][s], recorded.get(s, {})
+            if changed := sorted(k for k in mine.keys() | theirs_d.keys() if mine.get(k) != theirs_d.get(k)):
+                raise ValueError(f"{s}: changed since the count: {', '.join(changed)}")
 
     def decided(cells: Cells) -> dict[Pair, int]:
         return {
@@ -1390,15 +1431,39 @@ def pass_fail_calls(pred: dict) -> dict:
     return out
 
 
+def same_call(a: dict | None, b: dict | None) -> bool:
+    """Two entries of call() agree: the same call, and the difference and interval within CLOSE (another machine may
+    round the last bits of a mean otherwise)."""
+    if a is None or b is None:
+        return a is b
+
+    def close(x, y) -> bool:
+        if x is None or y is None:
+            return x is y
+        if isinstance(x, list) or isinstance(y, list):
+            return isinstance(x, list) and isinstance(y, list) and len(x) == len(y) and all(map(close, x, y))
+        return abs(x - y) <= CLOSE
+
+    return a.keys() == b.keys() and a["call"] == b["call"] and all(close(a[k], b[k]) for k in a if k != "call")
+
+
+def same_calls(a: dict, b: dict) -> bool:
+    """Two sets of pass/fail calls (pass_fail_calls) agree, entry by entry (same_call)."""
+    return a.keys() == b.keys() and all(
+        a[m].keys() == b[m].keys() and all(same_call(a[m][r], b[m][r]) for r in a[m]) for m in a
+    )
+
+
 def with_pass_fail(pred: dict) -> dict:
     """The predictions with their pass/fail calls recorded (pass_fail_calls). A recorded call never changes: a reward
-    or baseline added later gets its own call, and an error comes if one already recorded would now be different."""
-    now = pass_fail_calls(pred)
-    for m, rows in (pred.get("pass_fail") or {}).items():
+    or baseline added later gets its own call, an error comes if one already recorded would now be different
+    (same_call), and the recorded entries are kept as they were."""
+    now, old = pass_fail_calls(pred), pred.get("pass_fail") or {}
+    for m, rows in old.items():
         for r, c in rows.items():
-            if now.get(m, {}).get(r) != c:
+            if not same_call(now.get(m, {}).get(r), c):
                 raise ValueError(f"{pred['setting']}: {m}'s recorded pass/fail call for {r} would change")
-    return {**pred, "pass_fail": now}
+    return {**pred, "pass_fail": {m: {**rows, **old.get(m, {})} for m, rows in now.items()}}
 
 
 def pass_fail(
@@ -1421,7 +1486,7 @@ def pass_fail(
             continue
         if "pass_fail" not in p:
             raise ValueError(f"{s}: no recorded pass/fail calls (predict bar records them, in the addendum)")
-        if p["pass_fail"] != pass_fail_calls(p):
+        if not same_calls(p["pass_fail"], pass_fail_calls(p)):
             raise ValueError(f"{s}: the pass/fail calls are not those the addendum recorded")
         recorded = p["pass_fail"]
         base = cells.get((s, BASELINE), {})
@@ -1567,6 +1632,13 @@ def main(argv: list[str] | None = None) -> None:
     y.add_argument("--count", type=Path, help="the count as recorded before the runs (predict count)")
     y.add_argument("--rule", choices=("se", "welch"), default="se")
     y.add_argument("--out", type=Path, required=True)
+    f = sub.add_parser("pass-fail", help="one setting's pass/fail record alone (CodiEsp with Llama), descriptive")
+    f.add_argument("--predictions", type=Path, required=True, help="the setting's file, with its bar and calls")
+    f.add_argument("--outcomes", type=Path, required=True)
+    f.add_argument("--planned", type=Path, required=True, help="the run list (protocol/v2/runs.tsv)")
+    f.add_argument("--counted", required=True, help="the setting's rewards, joined by commas")
+    f.add_argument("--rule", choices=("se", "welch"), default="se")
+    f.add_argument("--out", type=Path, required=True)
     a = ap.parse_args(argv)
 
     def locked_files(preds: list[dict]) -> tuple[dict[str, dict], dict[str, str]]:
@@ -1692,6 +1764,33 @@ def main(argv: list[str] | None = None) -> None:
                 )
             )
         print("promoted:", got["promoted"])
+        return
+    if a.command == "pass-fail":
+        raw = a.predictions.read_bytes()
+        pred = json.loads(raw)
+        s = pred["setting"]
+        if "bar" not in pred["methods"] or "pass_fail" not in pred:
+            raise SystemExit(f"{s}: no bar or no recorded pass/fail calls (predict bar records both)")
+        counted = {s: a.counted.split(",")}
+        if BASELINE not in counted[s]:
+            raise SystemExit(f"--counted needs {BASELINE}, which the outcome compares each reward with")
+        if lacking := [r for r in counted[s] if r != BASELINE and r not in pred["pass_fail"]["score"]]:
+            raise SystemExit(f"{s}: no recorded pass/fail call for {', '.join(lacking)}")
+        outcomes = read_outcomes(a.outcomes)
+        cells, seeds = seeds_used({k: v for k, v in outcomes.items() if k[0] == s}, counted, planned_runs(a.planned))
+        got = pass_fail([pred], cells, counted, a.rule, [x for x, v in seeds.items() if not v["in_tally"]])
+        got = {
+            "setting": s,
+            "predictions": {"file": a.predictions.name, "sha256": hashlib.sha256(raw).hexdigest()},
+            "counted": counted[s],
+            "rule": a.rule,
+            "seeds": seeds[s],
+            "codes": outcome_codes(a.outcomes, s),  # the code id of each of the setting's runs that gave an outcome
+            **got,
+        }
+        a.out.write_text(json.dumps(got, indent=1) + "\n")
+        row = got["settings"].get(s, {})
+        print(f"{s}: right {row.get('right', 0)}/{row.get('of', 0)}, undecided {row.get('undecided')}: {row.get('h2')}")
         return
     pred = json.loads(a.predictions.read_text())
     if a.command == "add-reward":

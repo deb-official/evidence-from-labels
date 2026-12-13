@@ -449,6 +449,11 @@ def test_the_tally_keeps_the_locked_predictions():
     renumbered["methods"]["correlation"]["numbers"]["r2"] += 0.01
     with pytest.raises(ValueError, match="s1: correlation's number of r2 is not the locked one"):
         predict.check_locked(renumbered, locked["s1"])
+    renumbered["methods"]["correlation"]["numbers"]["r2"] -= 0.01 - 1e-12  # another machine's last bits
+    predict.check_locked(renumbered, locked["s1"])
+    renumbered["methods"]["correlation"]["numbers"]["r2"] = None
+    with pytest.raises(ValueError, match="s1: correlation's number of r2 is not the locked one"):
+        predict.check_locked(renumbered, locked["s1"])
     for key, value in (("task", "other"), ("L", 99)):
         with pytest.raises(ValueError, match=f"s1: the {key} is not the locked one"):
             predict.check_locked({**preds[0], key: value}, locked["s1"])
@@ -775,6 +780,112 @@ def test_pass_fail_against_answer_only():
         predict.with_pass_fail(moved)
     more = predict.add_reward(p, "score", "late", items, noisy(0.5, n, rng, 0.02))  # a reward added after the bar
     assert predict.with_pass_fail(more)["pass_fail"]["score"]["late"]["call"] == 1
+
+
+def bar_setting(rng, setting="s", task="toy", names=None, n=100):
+    """A setting whose score passes good and good2, fails bad and ties edge with the bar, its calls recorded; names:
+    the rewards' names, by role."""
+    names = names or {r: r for r in ("codes", "good", "bad", "edge", "good2")}
+    items = [[f"i{i}", "x"] for i in range(n)]
+    means = {"codes": 0.2, "good": 0.6, "bad": 0.05, "edge": 0.3, "good2": 0.7}
+    score_ = {names[r]: noisy(m, n, rng, 0.02) for r, m in means.items()}
+    correlation = {names[r]: noisy(m - 0.2, n, rng, 0.02) for r, m in means.items()}
+    p = predict.predictions(setting, task, items, {"score": score_, "correlation": correlation})
+    return predict.with_pass_fail(predict.add(p, "bar", items, {"bar": noisy(0.3, n, rng, 0.02)}))
+
+
+def test_recorded_pass_fail_calls_are_compared_within_close():
+    p = bar_setting(random.Random(31))
+    entry = p["pass_fail"]["score"]["good"]
+    assert predict.same_call(entry, entry) and predict.same_call(None, None) and not predict.same_call(entry, None)
+    nudged = {**entry, "difference": entry["difference"] + 1e-12, "interval": [x - 1e-12 for x in entry["interval"]]}
+    assert predict.same_call(entry, nudged)  # another machine's last bits
+    assert not predict.same_call(entry, {**entry, "difference": entry["difference"] + 1e-6})
+    assert not predict.same_call(entry, {**entry, "call": 0})
+    assert not predict.same_call(entry, {**entry, "interval": entry["interval"][:1]})
+    other = {**p, "pass_fail": {**p["pass_fail"], "score": {**p["pass_fail"]["score"], "good": nudged}}}
+    kept = predict.with_pass_fail(other)
+    assert kept["pass_fail"]["score"]["good"] == nudged  # the recorded entry is kept, not the one computed now
+    cells = {("s", r): seeds([0.5, 0.51, 0.49]) for r in ("codes", "good", "bad", "edge", "good2")}
+    counted = {"s": ["codes", "good", "bad", "edge", "good2"]}
+    assert predict.pass_fail([other], cells, counted)["settings"]["s"]["of"] == 0  # every reward ties answer only
+    moved = {**entry, "difference": entry["difference"] + 1e-6}
+    changed = {**p, "pass_fail": {**p["pass_fail"], "score": {**p["pass_fail"]["score"], "good": moved}}}
+    with pytest.raises(ValueError, match="not those the addendum recorded"):
+        predict.pass_fail([changed], cells, counted)
+    with pytest.raises(ValueError, match="recorded pass/fail call for good would change"):
+        predict.with_pass_fail(changed)
+
+
+def test_the_count_records_the_addenda_and_the_tally_stops_if_one_changes():
+    rng = random.Random(32)
+    preds = [toy_setting(s, rng, TRUTH, dict(TRUTH, r0=0.65)) for s in ("s1", "s2")]
+    outcomes, counted = outcome_cells(TRUTH, rng), {"s1": REWARDS, "s2": REWARDS}
+    count = predict.disagreement_count(preds, counted)
+    assert set(count["digests"]) == {"s1", "s2"} and set(count["digests"]["s1"]) == {
+        "score",
+        "correlation",
+        "agreement",
+    }
+    n = len(preds[0]["items"])
+    trial = [predict.add(p, "trial", p["items"], {r: noisy(TRUTH[r], n, rng, 0.02) for r in REWARDS}) for p in preds]
+    predict.tally(trial, outcomes, counted, planned(outcomes), count=count)  # the trial run comes after the count
+    agreement = preds[1]["methods"]["agreement"]
+    quiet = {**agreement, "numbers": {**agreement["numbers"], "r5": agreement["numbers"]["r5"] + 1e-6}}  # same pairs
+    swapped = {**preds[1], "methods": {**preds[1]["methods"], "agreement": quiet}}
+    with pytest.raises(ValueError, match="s2: changed since the count: agreement"):
+        predict.tally([preds[0], swapped], outcomes, counted, planned(outcomes), count=count)
+    late = predict.add(preds[0], "rerank16", preds[0]["items"], {r: [0.5] * n for r in REWARDS})
+    with pytest.raises(ValueError, match="s1: changed since the count: rerank16"):  # a method added after it
+        predict.tally([late, preds[1]], outcomes, counted, planned(outcomes), count=count)
+    with pytest.raises(ValueError, match="records no digests"):
+        predict.tally(
+            preds, outcomes, counted, planned(outcomes), count={k: v for k, v in count.items() if k != "digests"}
+        )
+
+
+def test_one_setting_s_pass_fail_record_from_the_command_line(tmp_path):
+    s = "codiesp-Llama-3.1-8B-Instruct"
+    names = {"codes": "codes", "good": "plant", "bad": "brevity", "edge": "exact", "good2": "description"}
+    p = bar_setting(random.Random(33), setting=s, task="codiesp", names=names)
+    common = "--steps 150 --lr 5e-5 --final test"
+    rows = [
+        f"c_{r}_s{k}\ttrain --model Llama-3.1-8B-Instruct --task codiesp --arm {r} --seed {k} {common}"
+        for r in names.values()
+        for k in (1, 2, 3)
+    ]
+    rows += [
+        f"t_plant_s{k}\ttrain --model Qwen3-4B --task toxicspans --arm plant --seed {k} {common}" for k in (1, 2, 3)
+    ]
+    planned_ = tmp_path / "runs.tsv"
+    planned_.write_text("\n".join(rows) + "\n")
+    means = {"codes": 0.5, "plant": 0.8, "brevity": 0.2, "exact": 0.5, "description": 0.8}  # exact ties answer only
+    lines = ["setting\treward\tseed\tvalue\trun\tcode"]
+    lines += [f"{s}\t{r}\t{k}\t{m + 0.01 * (k - 2)}\tc_{r}_s{k}\tabc" for r, m in means.items() for k in (1, 2, 3)]
+    lines += [f"toxicspans-Qwen3-4B\tplant\t{k}\t0.4\tt_plant_s{k}\tother" for k in (1, 2, 3)]
+    outcomes = tmp_path / "outcomes.tsv"
+    outcomes.write_text("\n".join(lines) + "\n")
+    path, out = tmp_path / f"{s}.json", tmp_path / "codiesp_llama.json"
+    args = ["pass-fail", "--predictions", str(path), "--outcomes", str(outcomes), "--planned", str(planned_)]
+    counted = ["--counted", ",".join(names.values()), "--out", str(out)]
+    path.write_text(json.dumps({**p, "methods": {m: v for m, v in p["methods"].items() if m != "bar"}}))
+    with pytest.raises(SystemExit, match="no bar"):
+        predict.main([*args, *counted])
+    path.write_text(json.dumps(p))
+    predict.main([*args, *counted])
+    got = json.loads(out.read_text())
+    row = got["settings"][s]
+    assert got["setting"] == s and got["predictions"] == {"file": path.name, "sha256": sha(path)}
+    assert (row["right"], row["of"], row["undecided"], row["h2"]) == (3, 3, 1, "holds")
+    assert row["rewards"]["exact"]["outcome"] == 0 and got["seeds"] == {"complete": True, "k": None, "in_tally": True}
+    assert got["codes"] == {"abc": 15}  # the setting's runs only
+    with pytest.raises(SystemExit, match="needs codes"):
+        predict.main([*args, "--counted", "plant,brevity", "--out", str(out)])
+    with pytest.raises(SystemExit, match="no recorded pass/fail call for corrupt50"):
+        predict.main([*args, "--counted", "codes,plant,corrupt50", "--out", str(out)])
+    outcomes.write_text("\n".join(x for x in lines if not x.startswith(s) or "\t3\t" not in x) + "\n")
+    predict.main([*args, *counted])  # seed 3 missing in every cell: fewer than MIN_SEEDS seeds
+    assert json.loads(out.read_text())["settings"][s]["h2"] == "left the tally"
 
 
 def test_the_pass_bar_and_the_trial_run_from_runs(corpus, tmp_path):
