@@ -7,7 +7,7 @@ and are recomputed at the lock with the final code. Dates and times are US Easte
 
 **Names in the fixed wordings.** A wording that this file fixes may use, in place of a name of this file, the paper's
 name for it in the table below. Nothing else in the wording changes, every other name stays as this file has it, and the
-paper prints the table.
+paper prints the table. Where a name contains another, the longer name's row applies.
 
 | this file | the paper |
 | --- | --- |
@@ -20,6 +20,7 @@ paper prints the table.
 | reranking | best of 16 samples; best of 1,024 in closed form |
 | the starting-model version; the model-free score | the weighted score; the score |
 | item; held-out data | example; a held-out setting |
+| decided disagreement pair | separated contested pair |
 | decided (a pair, a reward) | separated |
 | predicted disagreement pair; disagreement pair | contested pair; separated contested pair |
 | counted (a setting, a reward, a pair) | of the order test |
@@ -98,7 +99,8 @@ tested.
 Qwen3-4B and with Llama-3.1-8B-Instruct; HateXplain with Qwen3-4B). There the shortest human mention is at most 7.7
 words at the 95th percentile on ToxicSpans (dev split; 7.0 on the dev probe) and 30.0 on HateXplain (31.1). One label
 per task, thinking off, 150 updates. Hotel (long reviews; evidence of 32.7 and 35.1 words) is tested on pass/fail only.
-CodiEsp is development. The title and abstract state this scope and do not say "short evidence".
+CodiEsp is development. The abstract states this scope; neither the title nor the abstract says
+"short evidence".
 
 **Reported, descriptive.** Evidence F1, verdict accuracy, ToxicSpans' official measure, words quoted, character
 precision and recall, the ceiling ratio, the audits (section 8), dev quote F1 along training, and the 450-update
