@@ -36,7 +36,7 @@ mkdir -p protocol/v2/addenda
 cp "protocol/v2/predictions/$S.json" "$file"
 echo "[$(date +%T)] $S: bar"
 "$python" -W ignore -m evidence.predict bar --predictions "$file" --run "$out/${passes}_start" \
-  --lock protocol/v2/lock.json --codes protocol/v2/codes.tsv
+  --planned protocol/v2/addendum.tsv --lock protocol/v2/lock.json --codes protocol/v2/codes.tsv
 echo "[$(date +%T)] $S: the frozen copy's summary"
 "$python" -W ignore -m evidence.predict add-reward --predictions "$file" \
   --summary "$out/${passes}_frozen/frozen_L$L.json"

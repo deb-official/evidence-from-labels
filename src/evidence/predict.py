@@ -6,8 +6,8 @@
     python -m evidence.predict add-reward --predictions FILE --summary DIR/frozen_L24.json
     python -m evidence.predict model --predictions FILE --files GLOB --rewards a,b,c \
         [--extra frozen=evidence.predict:frozen_copy:MODEL [--extra-items N]]
-    python -m evidence.predict bar --predictions FILE --run DIR --lock protocol/v2/lock.json \
-        [--codes protocol/v2/codes.tsv]
+    python -m evidence.predict bar --predictions FILE --run DIR --planned protocol/v2/addendum.tsv \
+        --lock protocol/v2/lock.json [--codes protocol/v2/codes.tsv]
     python -m evidence.predict trial --predictions FILE --planned protocol/v2/runs.tsv --runs results/v2/runs \
         --lock protocol/v2/lock.json [--codes protocol/v2/codes.tsv]
     python -m evidence.predict development-runs --runs DIR [DIR ...] --out protocol/v2/development.tsv
@@ -55,29 +55,32 @@ of a run with the model (curve --model ...: each candidate's log-probability and
     agreement   the Pearson correlation of the reward and the human score over the valid sampled replies; none when
                 fewer than 2 are valid or either does not vary
 A sampled reply is valid when it passes the gate; its reward is training's (score.reward, less 1), corrupt50's as the
-corrupt arm at share curve.CORRUPT would give it on the item, and the shuffled reward's the mean over the
-permutations. A reward from a model (the frozen copy with the setting's model: --extra
-frozen=evidence.predict:frozen_copy:MODEL) scores each candidate alone for start and rerank1024, and each valid sampled
-reply's quotes together, as training scores a reply, for rerank16 and agreement; with --extra-items N, only on the
-first N probe items (hotel's 50, where the frozen copy's model-free values are computed), and none elsewhere. The
-config beside each per-item file (config_<i>of<n>.json) must give the setting's model and task, dev's probe and the
-predictions' L, and each --extra must name the setting's model; the configs and the extras go in the provenance.
+corrupt arm at share curve.CORRUPT would give it on the item, and the shuffled reward's the mean over the permutations.
+A reward from a model (the frozen copy with the setting's model: --extra frozen=evidence.predict:frozen_copy:MODEL)
+scores each candidate alone for start and rerank1024, and each valid sampled reply's quotes together, as training scores
+a reply, for rerank16 and agreement; with --extra-items N, only on the first N probe items (hotel's 50, where the frozen
+copy's model-free values are computed), and none elsewhere. The config beside each per-item file (config_<i>of<n>.json)
+must give the setting's model (not --tiny) and task, dev's probe, the predictions' L, SAMPLES replies per item and
+weights in DTYPE, the files being the shards 0 to n-1 of one n, and each --extra must name the setting's model; the
+configs and the extras go in the provenance. The files' code id is recorded and not checked: passes made before the lock
+serve (per_item_configs).
 
 bar adds the pass bar: the starting model's greedy quote F1 per item (the replies begun as a yes in a run's update-0
-evaluation, evals/step_0000.jsonl.gz), from the setting's start run, checked (bar_run: finished, of the setting's model
-and task, no update, made by an allowed code id). Every command that saves a predictions file with a bar records its
-pass/fail calls in it ("pass_fail": the score's, and each agreement baseline's; pass_fail_calls), in the addendum before
-the setting's first training run. A recorded call never changes: a reward or baseline added later gets its own, and a
-command that would change one stops (the call itself compared exactly, its difference and interval within CLOSE, since
-another machine may round a mean's last bits otherwise; the recorded entry is kept). trial adds the one-seed trial run:
-per reward, the same quote F1 at update TRIAL_STEP of that reward's seed-TRIAL_SEED run (trial_runs: the run list's run
-of each reward that the setting's score holds, finished, not failed, and checked as outcomes checks a run). development
-adds the development order: fixed calls from development's outcomes (each reward's runs' values, by the outcome rule
-with OUTCOME_SE; a tie is no call, since development did not decide the pair), with no values, so that the tally's
-bootstrap holds them; none for a reward development did not train. development-runs writes those outcomes from the
-development runs' folders (each run's dev quote F1 after STEPS updates, from its evals.jsonl, with its name and code
-id). add puts any other method's values in (a JSON file with "method", "items" and "values"); it replaces a method
-whole.
+evaluation, evals/step_0000.jsonl.gz), from the setting's start run, checked (bar_run: the run of the setting's one line
+with no update in the addenda's run list, --planned, under that line's name, finished, and made with that line's
+arguments by an allowed code id, as outcomes checks a run). Every command that saves a predictions file with a bar
+records its pass/fail calls in it ("pass_fail": the score's, and each agreement baseline's; pass_fail_calls), in the
+addendum before the setting's first training run. A recorded call never changes: a reward or baseline added later gets
+its own, and a command that would change one stops (the call itself compared exactly, its difference and interval within
+CLOSE, since another machine may round a mean's last bits otherwise; the recorded entry is kept). trial adds the
+one-seed trial run: per reward, the same quote F1 at update TRIAL_STEP of that reward's seed-TRIAL_SEED run (trial_runs:
+the run list's run of each reward that the setting's score holds, finished, not failed, and checked as outcomes checks a
+run). development adds the development order: fixed calls from development's outcomes (each reward's runs' values, by
+the outcome rule with OUTCOME_SE; a tie is no call, since development did not decide the pair), with no values, so that
+the tally's bootstrap holds them; none for a reward development did not train. development-runs writes those outcomes
+from the development runs' folders (each run's dev quote F1 after STEPS updates, from its evals.jsonl, with its name and
+code id). add puts the values of a method that no command of its own writes in (a JSON file with "method", "items" and
+"values"); it replaces a method whole, and refuses those of OWN.
 
 outcomes writes the tally's outcomes file from a run list's training runs of STEPS updates: for each finished run
 (its folder has a "done" file), checked to have been made by the lock's code id (--lock) or one that an amendment
@@ -93,17 +96,19 @@ at LONG against the order at STEPS (long_order).
 count records, once, after every addendum and before the first counted training run, the counted pairs over the settings
 that give pairs that each method of NO_TEST_BELOW (agreement) and the score both call (a tie is a call) and call
 differently: the pairs, their count, whether the comparison is a test (at least MIN_PAIRS), and the counted lists of
-every setting it was given, the pass/fail-only ones too, with the SHA-256 of each locked file it read; it stops if its
-file holds another count, if a method has no number for a counted reward other than answer only, if the score has no
-number for a counted reward, if a setting that gives pairs had its rewards from a model scored on some items only
-(--extra-items, recorded by model), or if a predictions file does not keep its locked file (--locked; check_locked). The
-frozen copy's pairs are in it when the frozen copy is in H1 at that time (its P committed), and so in the counted lists:
-the count stops unless "frozen" is in a setting's list exactly when the score has its P. It records, per setting, the
-SHA-256 of each method's entry and of the pass/fail calls, all that the addenda hold before the runs (method_digests;
-the trial run, added after them, is left out). With --preview it writes a preview, which decides nothing; made before
-lock.json exists (the lock then names it), it checks its inputs against nothing. Without --preview, the count stops
-until every file holds its bar, its pass/fail calls and the starting model's methods (MODEL_METHODS). It reads the
-locked slates (--selection) and the run list (--planned) and stops unless each counted list is its setting's slate, or a
+every setting it was given, the pass/fail-only ones too, with the SHA-256 of lock.json and of each file it read; it
+stops if its file holds another count, if a method has no number for a counted reward other than answer only, if the
+score has no number for a counted reward, if a setting that gives pairs had its rewards from a model scored on some
+items only (--extra-items, recorded by model), or if a predictions file does not keep its locked file (--locked;
+check_locked). The frozen copy's pairs are in it when the frozen copy is in H1 at that time (its P committed), and so in
+the counted lists: the count stops unless "frozen" is in a setting's list exactly when the score has its P. It records,
+per setting, the SHA-256 of each method's entry and of the pass/fail calls, all that the addenda hold before the runs
+(method_digests; the trial run, added after them, is left out). With --preview it writes a preview, which decides
+nothing; made before lock.json exists (the lock then names it), it checks its inputs against nothing. Without --preview,
+the count stops unless every file holds its bar, its pass/fail calls and the starting model's methods (MODEL_METHODS),
+unless it is given one file for each setting of --locked and no other, and unless each file's recorded pass/fail calls
+are those its data give (same_calls); a --pass-fail-only name must be one of the settings given. It reads the locked
+slates (--selection) and the run list (--planned) and stops unless each counted list is its setting's slate, or a
 pass/fail-only setting's planned rewards, less the frozen copy without its P (check_lists), and unless the frozen copy
 is in every list or in none. Each file the lock names is checked against lock.json's SHA-256 (--lock, check_named), and
 the count gives the SHA-256 of every file it read. The tally takes the file (--count) and stops if it is a preview, if
@@ -111,23 +116,23 @@ its lists are not the tally's counted lists, if the predictions now give other p
 the pass/fail calls differ from those the count recorded.
 
 tally reads the predictions files (one per setting), each checked against its locked file (--locked: the task, L and
-items, the score's and the correlation's values, numbers and pair entries on the locked rewards, and the development
-order must be the locked ones), with the locked files and the run list checked against lock.json (--lock); tally.json
-gives the SHA-256 of every file it read. It stops unless the trial run, the starting-model version and both forms of
-reranking (COVERED) have a number for every counted reward, the outcomes (a TSV:
-setting, reward, seed, value; the value is the run's test quote F1 after STEPS updates; the runs' code ids are
-reported) and the planned runs (a run list, protocol/v2/runs.tsv: its training runs
-of STEPS updates, by setting_of and reward_of). Each setting's tally uses every planned seed of its counted cells
-(setting, reward) once each has a value for all of them; until then, seeds 1 to k in every counted cell, the same seeds
-in each, k the largest number for which every counted cell has values for seeds 1 to k. A setting with fewer than
-MIN_SEEDS seeds in a cell leaves the tally, for every method (reported). A value for a seed that is not planned is an
-error. Settings
-given as pass/fail only (hotel) give no pairs. A pair's outcome: the sign of the difference of seed means, or a tie (the
-pair is dropped) when the means are fewer than OUTCOME_SE standard errors of the difference apart (rule "se"; rule
-"welch", reported beside it, puts the Welch t 97.5% quantile in place of OUTCOME_SE). A predicted tie is wrong.
-Disagreement pairs of the score and a method: the pairs not dropped that both call (a tie is a call, None is not) and
-call differently. Against the trial run, both are judged on the means of the seeds other than TRIAL_SEED, in the
-settings with at least MIN_SEEDS of them.
+items, the score's and the correlation's values, numbers and pair calls on the locked rewards, and the development order
+must be the locked ones), with the locked files and the run list checked against lock.json (--lock); tally.json gives
+the SHA-256 of every file it read, lock.json's too. It stops unless each file names its start run (bar_run, written by
+bar) and, in a setting that gives pairs, a trial run for every counted reward (trial_runs, written by trial), unless the
+trial run, the starting-model version and both forms of reranking (COVERED) have a number for every counted reward, the
+outcomes (a TSV: setting, reward, seed, value; the value is the run's test quote F1 after STEPS updates; the runs' code
+ids are reported) and the planned runs (a run list, protocol/v2/runs.tsv: its training runs of STEPS updates, by
+setting_of and reward_of). Each setting's tally uses every planned seed of its counted cells (setting, reward) once each
+has a value for all of them; until then, seeds 1 to k in every counted cell, the same seeds in each, k the largest
+number for which every counted cell has values for seeds 1 to k. A setting with fewer than MIN_SEEDS seeds in a cell
+leaves the tally, for every method (reported). A value for a seed that is not planned is an error. Settings given as
+pass/fail only (hotel) give no pairs. A pair's outcome: the sign of the difference of seed means, or a tie (the pair is
+dropped) when the means are fewer than OUTCOME_SE standard errors of the difference apart (rule "se"; rule "welch",
+reported beside it, puts the Welch t 97.5% quantile in place of OUTCOME_SE). A predicted tie is wrong. Disagreement
+pairs of the score and a method: the pairs not dropped that both call (a tie is a call, None is not) and call
+differently. Against the trial run, both are judged on the means of the seeds other than TRIAL_SEED, in the settings
+with at least MIN_SEEDS of them.
 
 For each method against the score: the disagreement pairs, how many each gets right, the difference with its bootstrap
 interval, an exact one-sided sign test over the pairs where exactly one of the two is right, and the standing: "ahead"
@@ -541,6 +546,8 @@ def pearson(a: Sequence[float], b: Sequence[float]) -> float | None:
 
 
 MODEL_METHODS = ("start", "rerank1024", "rerank16", "agreement")
+OWN = ("score", "correlation", "development", "bar", "trial", *MODEL_METHODS)  # what a command of its own writes
+# (calls and add-reward, development, bar, trial, model), with its checks: predict add refuses them
 
 
 def item_row(d: dict, x, cand: curve.Rewards, on_samples: SampleRewards, rewards: Sequence[str]) -> dict | None:
@@ -624,9 +631,10 @@ def model_values(
 
 def per_item_configs(pred: dict, files: Sequence[Path]) -> dict[str, dict]:
     """The config beside each per-item file of curve --model (config_<i>of<n>.json beside candidates_<i>of<n>.jsonl.gz),
-    checked against the predictions: the setting's model and task, dev's probe, the predictions' L, SAMPLES replies
-    sampled per item and weights in DTYPE; and the files must be the shards 0 to n-1 of one n, so that they cover
-    the probe."""
+    checked against the predictions: the setting's model (not --tiny's small random one) and task, dev's probe, the
+    predictions' L, SAMPLES replies sampled per item and weights in DTYPE; and the files must be the shards 0 to n-1
+    of one n, so that they cover the probe. Their code id is recorded, not checked: passes made before the lock serve
+    (protocol section 7)."""
     task = task_of(pred)
     want = {
         "model": model_of(pred["setting"], task),
@@ -636,6 +644,7 @@ def per_item_configs(pred: dict, files: Sequence[Path]) -> dict[str, dict]:
         "L": pred["L"],
         "samples": SAMPLES,
         "dtype": DTYPE,
+        "tiny": False,
     }
     out, shards = {}, set()
     for f in files:
@@ -669,20 +678,25 @@ def started_values(run: Path, step: int, task: str, keys: Sequence[Sequence[str]
     return [got.get((k[0], k[1])) for k in keys]
 
 
-def bar_run(run: Path, pred: dict, allowed: Sequence[str]) -> dict:
-    """The start run's config.json, checked: finished, of the setting's model and task, with no update (steps 0), and
-    made by an allowed code id (allowed_codes)."""
+def start_line(pred: dict, planned: Path) -> tuple[str, argparse.Namespace]:
+    """The setting's start run in the addenda's run list (protocol/v2/addendum.tsv): the one training line of the
+    setting's model and task with no update, its name and arguments."""
+    lines = [(name, a) for name, a in listed_runs(planned) if a.steps == 0 and setting_of(a) == pred["setting"]]
+    if len(lines) != 1:
+        raise ValueError(f"{planned}: {len(lines)} lines with no update for {pred['setting']}, not one")
+    return lines[0]
+
+
+def bar_run(run: Path, pred: dict, planned: Path, allowed: Sequence[str]) -> dict:
+    """The start run's config.json, checked: the run of the setting's start line (start_line), under that line's
+    name, finished, and made with the line's arguments (not --tiny, not another --eval-n, ...) by an allowed code id
+    (checked_config, as outcomes checks a run)."""
+    name, a = start_line(pred, planned)
+    if run.name != name:
+        raise ValueError(f"{run}: not {pred['setting']}'s start run, {name} ({planned.name})")
     if not (run / "done").exists():
         raise ValueError(f"{run}: not finished (no done file)")
-    config = json.loads((run / "config.json").read_text())
-    task = task_of(pred)
-    for key, value in (("model", model_of(pred["setting"], task)), ("task", task), ("steps", 0)):
-        got = config.get(key, "codiesp" if key == "task" else None)
-        if got != value:
-            raise ValueError(f"{run}: {key} is {got!r}, not the setting's start run's {value!r}")
-    if config.get("code") not in allowed:
-        raise ValueError(f"{run}: made by code {config.get('code')}, not an allowed one ({', '.join(allowed)})")
-    return config
+    return checked_config(run, a, allowed)
 
 
 def trial_runs(pred: dict, planned: Path, runs: Path, allowed: Sequence[str]) -> dict[str, Path]:
@@ -1244,9 +1258,8 @@ def check_locked(pred: dict, locked: dict) -> None:
     """Stops unless a setting's predictions keep what its locked file (protocol/v2/predictions/<setting>.json) fixed:
     the task, L and items; the score's and the equal-weight correlation's values and numbers of every locked reward
     (the values exactly, as the addenda copy them; the numbers within CLOSE, as adding a reward computes them again,
-    perhaps on another machine), and their entries for pairs of locked rewards, in either order (the same entries,
-    with the same calls); and the development order. What the addenda add (rewards, methods, the bar) is not
-    compared."""
+    perhaps on another machine), and their calls on pairs of locked rewards (the same pairs, with the same calls);
+    and the development order. What the addenda add (rewards, methods, the bar) is not compared."""
     s = pred["setting"]
     if locked.get("setting") != s:
         raise ValueError(f"{s}: the locked file is that of {locked.get('setting')}")
@@ -1726,6 +1739,7 @@ def main(argv: list[str] | None = None) -> None:
     b = sub.add_parser("bar", help="the pass bar, from the setting's start run (update 0), and the pass/fail calls")
     b.add_argument("--predictions", type=Path, required=True)
     b.add_argument("--run", type=Path, required=True, help="the setting's start run (addendum.tsv: <setting>_start)")
+    b.add_argument("--planned", type=Path, required=True, help="the addenda's run list (protocol/v2/addendum.tsv)")
     b.add_argument("--lock", type=Path, required=True, help="the lock, whose code id the run needs")
     b.add_argument("--codes", type=Path, help="code ids that amendments allow (protocol/v2/codes.tsv)")
     t = sub.add_parser("trial", help="the one-seed trial run, from each reward's seed-1 run at update 50")
@@ -1881,6 +1895,8 @@ def main(argv: list[str] | None = None) -> None:
         return
     if a.command == "count":
         preds = [json.loads(p.read_text()) for p in a.predictions]
+        if odd := sorted(set(a.pass_fail_only) - {p["setting"] for p in preds}):
+            raise SystemExit(f"--pass-fail-only names a setting whose file is not given: {', '.join(odd)}")
         if not a.preview and (
             lacking := sorted(
                 f"{p['setting']}: {m}"
@@ -1896,6 +1912,15 @@ def main(argv: list[str] | None = None) -> None:
         locked, digests = locked_files(preds)
         for s, lock in locked.items():
             check_locked(next(p for p in preds if p["setting"] == s), lock)
+        if not a.preview:
+            given, want = sorted(p["setting"] for p in preds), sorted(f.stem for f in a.locked.glob("*.json"))
+            if given != want:
+                raise SystemExit(
+                    f"the count takes one file for each locked setting ({', '.join(want)}), and no other; given:"
+                    f" {', '.join(given)}"
+                )
+            if changed := [p["setting"] for p in preds if not same_calls(p["pass_fail"], pass_fail_calls(p))]:
+                raise SystemExit(f"the pass/fail calls are not those the addendum recorded: {', '.join(changed)}")
         counted = counted_lists(a.counted, [p["setting"] for p in preds])
         planned_sha = named(a.planned)
         slates, selection = {}, {}
@@ -1910,7 +1935,8 @@ def main(argv: list[str] | None = None) -> None:
         got = {
             "provenance": {
                 "code": code_id(),
-                "predictions": {p.name: sha256_of(p) for p in a.predictions},
+                "lock": {a.lock.as_posix(): sha256_of(a.lock)} if a.lock.exists() else {},
+                "predictions": {p.as_posix(): sha256_of(p) for p in a.predictions},
                 "locked": digests,
                 "selection": selection,
                 "planned": {a.planned.as_posix(): planned_sha},
@@ -1955,6 +1981,16 @@ def main(argv: list[str] | None = None) -> None:
             raise SystemExit(
                 f"a baseline the protocol words its claims by has no number for a counted reward: {lacking}"
             )
+        unnamed = [f"{p['setting']}: its start run (predict bar)" for p in preds if "bar_run" not in p["provenance"]]
+        unnamed += [
+            f"{p['setting']}: {r}'s trial run (predict trial)"
+            for p in preds
+            if p["setting"] not in a.pass_fail_only
+            for r in counted[p["setting"]]
+            if r not in (p["provenance"].get("trial_runs") or {})
+        ]
+        if unnamed:
+            raise SystemExit(f"a file does not name the run its bar or trial run comes from: {unnamed}")
         count = json.loads(a.count.read_text()) if a.count else None
         planned_sha = check_named(a.lock, a.planned)
         outcomes, plan = read_outcomes(a.outcomes), planned_runs(a.planned)
@@ -1963,6 +1999,7 @@ def main(argv: list[str] | None = None) -> None:
         got["codes"] = outcome_codes(a.outcomes)  # the number of runs that gave an outcome, per code id
         got["locked"] = digests  # the locked files read, each checked against the lock
         got["inputs"] = {  # every other file the tally read
+            "lock": {a.lock.as_posix(): sha256_of(a.lock)},
             "predictions": {p.as_posix(): sha256_of(p) for p in a.predictions},
             "outcomes": {a.outcomes.as_posix(): sha256_of(a.outcomes)},
             "count": {a.count.as_posix(): sha256_of(a.count)} if a.count else {},
@@ -1988,6 +2025,8 @@ def main(argv: list[str] | None = None) -> None:
         s = pred["setting"]
         if "bar" not in pred["methods"] or "pass_fail" not in pred:
             raise SystemExit(f"{s}: no bar or no recorded pass/fail calls (predict bar records both)")
+        if "bar_run" not in pred["provenance"]:
+            raise SystemExit(f"{s}: the file does not name the start run its bar comes from (predict bar)")
         counted = {s: a.counted.split(",")}
         if BASELINE not in counted[s]:
             raise SystemExit(f"--counted needs {BASELINE}, which the outcome compares each reward with")
@@ -2001,6 +2040,7 @@ def main(argv: list[str] | None = None) -> None:
             "setting": s,
             "predictions": {"file": a.predictions.name, "sha256": hashlib.sha256(raw).hexdigest()},
             "inputs": {
+                "lock": {a.lock.as_posix(): sha256_of(a.lock)},
                 "outcomes": {a.outcomes.as_posix(): sha256_of(a.outcomes)},
                 "planned": {a.planned.as_posix(): planned_sha},
             },
@@ -2039,9 +2079,13 @@ def main(argv: list[str] | None = None) -> None:
         }
         save(pred, f"added {', '.join(MODEL_METHODS)} from {len(files)} files")
     elif a.command == "bar":
-        config = bar_run(a.run, pred, allowed_codes(a.lock, a.codes))
+        planned_sha = check_named(a.lock, a.planned)
+        config = bar_run(a.run, pred, a.planned, allowed_codes(a.lock, a.codes))
         pred = add(pred, "bar", pred["items"], {"bar": started_values(a.run, 0, task_of(pred), pred["items"])})
-        pred["provenance"] = {**pred["provenance"], "bar_run": {"name": a.run.name, "code": config["code"]}}
+        pred["provenance"] = {
+            **pred["provenance"],
+            "bar_run": {"name": a.run.name, "code": config["code"], "planned": {a.planned.as_posix(): planned_sha}},
+        }
         save(pred, f"bar from {a.run.name}")
     elif a.command == "trial":
         check_named(a.lock, a.planned)
@@ -2057,6 +2101,8 @@ def main(argv: list[str] | None = None) -> None:
         save(development(pred, cells), f"development order of {len(cells)} rewards")
     else:
         v = json.loads(a.values.read_text())
+        if v["method"] in OWN:
+            raise SystemExit(f"{v['method']}: a command of its own writes it, with its checks (predict add: {OWN})")
         save(add(pred, v["method"], v["items"], v["values"]), f"added {v['method']}")
 
 

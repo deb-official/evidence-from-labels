@@ -2,6 +2,7 @@ import gzip
 import json
 import math
 import random
+import shutil
 
 import numpy as np
 import pytest
@@ -642,7 +643,10 @@ def test_the_count_and_the_pass_fail_calls_from_the_command_line(tmp_path):
     args += ["--counted", ",".join(REWARDS), "--out", str(out)]
     predict.main(args)
     got = json.loads(out.read_text())
-    assert got["methods"]["agreement"]["count"] == 2 and set(got["provenance"]["predictions"]) == {"s1.json", "s2.json"}
+    assert got["methods"]["agreement"]["count"] == 2 and got["provenance"]["predictions"] == {
+        f.as_posix(): sha(f) for f in files
+    }
+    assert got["provenance"]["lock"] == {(v2 / "lock.json").as_posix(): sha(v2 / "lock.json")}
     assert got["preview"] is False and got["pass_fail_only"] == {}
     locked = {s: v2 / "predictions" / f"{s}.json" for s in ("s1", "s2")}
     assert got["provenance"]["locked"] == {f.as_posix(): sha(f) for f in locked.values()}  # checked against the lock
@@ -650,7 +654,20 @@ def test_the_count_and_the_pass_fail_calls_from_the_command_line(tmp_path):
     assert got["provenance"]["selection"] == {f.as_posix(): sha(f) for f in slates}
     assert got["provenance"]["planned"] == {(v2 / "runs.tsv").as_posix(): sha(v2 / "runs.tsv")}
     predict.main(args)  # the same count again: no change
+    one = [*args[:3], *args[4:-1], str(tmp_path / "one.json")]  # s1's file only
+    with pytest.raises(SystemExit, match=r"one file for each locked setting \(s1, s2\), and no other; given: s1$"):
+        predict.main(one)  # a setting left out: no count, rather than one recorded once and refused after the runs
+    with pytest.raises(SystemExit, match="--pass-fail-only names a setting whose file is not given: hotel"):
+        predict.main([*args[:-2], "--pass-fail-only", "hotel", *args[-2:]])
+    flipped = json.loads(json.dumps(preds[1]))
+    r = next(iter(flipped["pass_fail"]["score"]))
+    flipped["pass_fail"]["score"][r]["call"] = -1 if flipped["pass_fail"]["score"][r]["call"] == 1 else 1
+    files[1].write_text(json.dumps(flipped))
+    with pytest.raises(SystemExit, match="the pass/fail calls are not those the addendum recorded: s2"):
+        predict.main([*args[:-1], str(tmp_path / "flipped.json")])
+    files[1].write_text(json.dumps(preds[1]))
     agrees = predict.add(preds[0], "agreement", preds[0]["items"], preds[0]["methods"]["score"]["values"])
+    agrees = predict.with_pass_fail({**agrees, "pass_fail": {}})  # its calls recorded anew, so the file agrees
     files[0].write_text(json.dumps(agrees))  # an addendum changed after the count: another count
     with pytest.raises(SystemExit, match="recorded once"):
         predict.main(args)
@@ -700,8 +717,18 @@ def test_the_count_and_the_pass_fail_calls_from_the_command_line(tmp_path):
     bar.write_text(json.dumps({"method": "bar", "items": items, "values": {"bar": [0.5] * len(items)}}))
     fresh = tmp_path / "fresh.json"
     fresh.write_text(json.dumps(plain))
-    predict.main(["add", "--predictions", str(fresh), "--values", str(bar)])
-    assert json.loads(fresh.read_text())["pass_fail"]["score"]["r0"]["call"] == 1  # recorded as it was saved
+    with pytest.raises(SystemExit, match="bar: a command of its own writes it"):  # predict bar, with its checks
+        predict.main(["add", "--predictions", str(fresh), "--values", str(bar)])
+    for m in ("trial", "agreement", "score"):
+        made_up = tmp_path / f"{m}.json"
+        made_up.write_text(json.dumps({"method": m, "items": items, "values": {"r0": [0.5] * len(items)}}))
+        with pytest.raises(SystemExit, match=f"{m}: a command of its own writes it"):
+            predict.main(["add", "--predictions", str(fresh), "--values", str(made_up)])
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps({"method": "other", "items": items, "values": {"r0": [0.5] * len(items)}}))
+    fresh.write_text(json.dumps(preds[0]))  # a file with its bar: each save records its pass/fail calls, as they were
+    predict.main(["add", "--predictions", str(fresh), "--values", str(other)])
+    assert json.loads(fresh.read_text())["pass_fail"] == preds[0]["pass_fail"]
 
 
 def sha(path) -> str:
@@ -795,21 +822,35 @@ def test_the_counted_lists_are_the_locked_slates_and_the_planned_rewards():
 def test_the_bar_and_the_trial_take_the_setting_s_own_runs(tmp_path):
     s = "toxicspans-Qwen3-4B"
     pred = predict.predictions(s, "toxicspans", [["i0", "x"]], {"score": {"plant": [0.5], "codes": [0.2]}})
-    run = tmp_path / "toxicspans_qwen_start"
+    start = "--task toxicspans --arm codes --seed 1 --steps 0 --eval-n 1000 --final test --save-replies"
+    addendum = tmp_path / "addendum.tsv"
+    addendum.write_text(
+        f"toxicspans_qwen_start\ttrain --model Qwen3-4B {start}\n"
+        f"toxicspans_llama_start\ttrain --model Llama-3.1-8B-Instruct {start}\n"
+        "toxicspans_qwen_samples_0of1\tcurve --model Qwen3-4B --task toxicspans --split dev --items probe --L 24\n"
+    )
+    name, line = predict.start_line(pred, addendum)
+    assert name == "toxicspans_qwen_start" and line.steps == 0 and not line.tiny
+    run = tmp_path / name
     run.mkdir()
-    config = {"model": "Qwen3-4B", "task": "toxicspans", "steps": 0, "code": code_id()}
+    config = {k: predict.as_config(v) for k, v in vars(line).items() if k != "out"} | {"code": code_id()}
     (run / "config.json").write_text(json.dumps(config))
     with pytest.raises(ValueError, match="not finished"):
-        predict.bar_run(run, pred, [code_id()])
+        predict.bar_run(run, pred, addendum, [code_id()])
     (run / "done").write_text("")
-    assert predict.bar_run(run, pred, [code_id()]) == config
-    for key, value in (("model", "Llama-3.1-8B-Instruct"), ("task", "hatexplain"), ("steps", 150)):
-        (run / "config.json").write_text(json.dumps({**config, key: value}))
+    assert predict.bar_run(run, pred, addendum, [code_id()]) == config
+    for key, value in (("tiny", True), ("eval_n", 50), ("arm", "plant"), ("seed", 7), ("steps", 150)):
+        (run / "config.json").write_text(json.dumps({**config, key: value}))  # a smoke test's run, or another run
         with pytest.raises(ValueError, match=f"{key} is"):
-            predict.bar_run(run, pred, [code_id()])
+            predict.bar_run(run, pred, addendum, [code_id()])
     (run / "config.json").write_text(json.dumps(config))
     with pytest.raises(ValueError, match="not an allowed one"):
-        predict.bar_run(run, pred, ["0" * 16])
+        predict.bar_run(run, pred, addendum, ["0" * 16])
+    with pytest.raises(ValueError, match="not toxicspans-Qwen3-4B's start run, toxicspans_qwen_start"):
+        predict.bar_run(tmp_path / "toxicspans_llama_start", pred, addendum, [code_id()])
+    hx = predict.predictions("hatexplain-Qwen3-4B", "hatexplain", [["i0", "x"]], {"score": {}})
+    with pytest.raises(ValueError, match="0 lines with no update for hatexplain-Qwen3-4B, not one"):
+        predict.bar_run(run, hx, addendum, [code_id()])
     common = "--model Qwen3-4B --task toxicspans --steps 150 --lr 5e-5 --final test"
     listed = tmp_path / "runs.tsv"
     lines = [f"{r}_s{k}\ttrain {common} --arm {r} --seed {k}\n" for k in (1, 2) for r in ("plant", "codes")]
@@ -876,6 +917,18 @@ def test_the_tally_command_needs_every_baseline_that_sets_the_wording(tmp_path):
             p = predict.add(p, m, items, {r: v for r, v in values.items() if not (gap and r == "r5")})
         files[i].write_text(json.dumps(predict.development(p, {"r0": [0.8, 0.81], "r1": [0.6, 0.61]})))
     with pytest.raises(SystemExit, match=r"has no number for a counted reward: \['s2: rerank16 for r5'\]"):
+        predict.main(args)
+    p = json.loads(files[1].read_text())
+    files[1].write_text(json.dumps(predict.add(p, "rerank16", items, p["methods"]["score"]["values"])))
+    with pytest.raises(SystemExit, match="does not name the run its bar or trial run comes from") as stop:
+        predict.main(args)  # a bar or a trial run that no command of its own wrote
+    lacking = str(stop.value)
+    assert "s1: its start run (predict bar)" in lacking and "s2: r5's trial run (predict trial)" in lacking
+    for f in files:
+        p = json.loads(f.read_text())
+        named = {"bar_run": {"name": "start"}, "trial_runs": {r: f"{r}_s1" for r in REWARDS}}
+        f.write_text(json.dumps({**p, "provenance": {**p["provenance"], **named}}))
+    with pytest.raises(SystemExit, match="no lock"):  # on to the next check, the lock's
         predict.main(args)
 
 
@@ -1063,11 +1116,16 @@ def test_one_setting_s_pass_fail_record_from_the_command_line(tmp_path):
     outcomes.write_text("\n".join(lines) + "\n")
     path, out = tmp_path / f"{s}.json", tmp_path / "codiesp_llama.json"
     args = ["pass-fail", "--predictions", str(path), "--outcomes", str(outcomes), "--planned", str(planned_)]
-    args += ["--lock", str(lock_of(tmp_path, planned_))]
+    lock = lock_of(tmp_path, planned_)
+    args += ["--lock", str(lock)]
     counted = ["--counted", ",".join(names.values()), "--out", str(out)]
     path.write_text(json.dumps({**p, "methods": {m: v for m, v in p["methods"].items() if m != "bar"}}))
     with pytest.raises(SystemExit, match="no bar"):
         predict.main([*args, *counted])
+    path.write_text(json.dumps(p))
+    with pytest.raises(SystemExit, match="does not name the start run its bar comes from"):
+        predict.main([*args, *counted])
+    p["provenance"]["bar_run"] = {"name": "codiesp_llama_start", "code": code_id()}
     path.write_text(json.dumps(p))
     predict.main([*args, *counted])
     got = json.loads(out.read_text())
@@ -1077,6 +1135,7 @@ def test_one_setting_s_pass_fail_record_from_the_command_line(tmp_path):
     assert row["rewards"]["exact"]["outcome"] == 0 and got["seeds"] == {"complete": True, "k": None, "in_tally": True}
     assert got["codes"] == {"abc": 15}  # the setting's runs only
     assert got["inputs"] == {
+        "lock": {lock.as_posix(): sha(lock)},
         "outcomes": {outcomes.as_posix(): sha(outcomes)},
         "planned": {planned_.as_posix(): sha(planned_)},
     }
@@ -1117,6 +1176,33 @@ def test_the_pass_bar_and_the_trial_run_from_runs(corpus, tmp_path):
         predict.trial_values({"plant": run}, "codiesp", keys)
     with pytest.raises(ValueError, match="toxicspans"):
         predict.started_values(run, 0, "toxicspans", keys)
+    start = tmp_path / "codiesp_qwen_start"  # predict bar: the setting's start run, as its addendum line has it
+    shutil.copytree(run / "evals", start / "evals")
+    addendum = tmp_path / "protocol" / "v2" / "addendum.tsv"
+    addendum.parent.mkdir(parents=True)
+    listed = "train --model Qwen3-4B --task codiesp --arm codes --seed 1 --steps 0 --final test"
+    addendum.write_text(f"{start.name}\t{listed}\n")
+    ((_, line),) = predict.listed_runs(addendum)
+    made = {k: predict.as_config(v) for k, v in vars(line).items() if k != "out"} | {"code": code_id()}
+    (start / "config.json").write_text(json.dumps(made))
+    (start / "done").write_text("")
+    items = keys[:-1]
+    pred = predict.predictions("codiesp-Qwen3-4B", "codiesp", items, {"score": {"plant": bar[:-1]}}, {}, 24)
+    pf = tmp_path / "codiesp-Qwen3-4B.json"
+    pf.write_text(json.dumps(pred))
+    lock = lock_of(tmp_path, addendum)
+    args = ["bar", "--predictions", str(pf), "--run", str(start), "--planned", str(addendum), "--lock", str(lock)]
+    predict.main(args)
+    got = json.loads(pf.read_text())
+    assert got["methods"]["bar"]["values"]["bar"] == bar[:-1] and "plant" in got["pass_fail"]["score"]  # recorded
+    assert got["provenance"]["bar_run"] == {
+        "name": start.name,
+        "code": code_id(),
+        "planned": {addendum.as_posix(): sha(addendum)},
+    }
+    addendum.write_text(addendum.read_text().replace("--seed 1", "--seed 2"))
+    with pytest.raises(SystemExit, match=r"protocol/v2/addendum\.tsv: not the file that"):
+        predict.main(args)  # the run list the lock names, and no other
 
 
 def test_the_starting_model_s_methods(corpus, tmp_path):
@@ -1200,7 +1286,7 @@ def test_the_starting_model_s_methods(corpus, tmp_path):
     with pytest.raises(ValueError, match=r"no config_0of1\.json beside it"):
         predict.per_item_configs(pred, [path])
     cfg = {"model": "Qwen3-4B", "task": "codiesp", "split": "dev", "items": "probe", "L": 4, "samples": 16}
-    cfg |= {"dtype": "bfloat16", "code": "c", "shard": 0, "shards": 1}
+    cfg |= {"dtype": "bfloat16", "tiny": False, "code": "c", "shard": 0, "shards": 1}
     (tmp_path / "config_0of1.json").write_text(json.dumps(cfg))
     assert predict.per_item_configs(pred, [path])["candidates_0of1.jsonl.gz"]["samples"] == 16
     assert pred["provenance"]["environment"]["numpy"] == np.__version__  # where the numbers were computed
@@ -1223,6 +1309,7 @@ def test_the_starting_model_s_methods(corpus, tmp_path):
         ("items", "50"),
         ("samples", 8),
         ("dtype", "float16"),
+        ("tiny", True),  # a smoke test's pass, with a small random model
     ):
         (tmp_path / "config_0of1.json").write_text(json.dumps({**cfg, key: value}))
         with pytest.raises(ValueError, match=f"{key} is"):

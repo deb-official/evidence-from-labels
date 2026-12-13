@@ -81,8 +81,19 @@ def to_lock(version: str, root: Path = ROOT) -> list[str]:
 
 def stale(root: Path, folder: str) -> list[str]:
     """The selection files made from a predictions file other than the one beside them now (pool select records the
-    sha256 of the file it read), as when predict development is run after pool select."""
+    sha256 of the file it read), as when predict development is run after pool select; and a count preview made from
+    other locked predictions than those beside it (predict count records the sha256 of each)."""
     out = []
+    preview = root / folder / PREVIEW
+    if preview.exists():
+        read = (json.loads(preview.read_text()).get("provenance") or {}).get("locked") or {}
+        for made, sha in sorted(read.items()):
+            pred = root / folder / "predictions" / Path(made).name
+            if not pred.exists() or hashlib.sha256(pred.read_bytes()).hexdigest() != sha:
+                out.append(
+                    f"{preview.relative_to(root).as_posix()} was made from another"
+                    f" {pred.relative_to(root).as_posix()} (make the preview again)"
+                )
     for path in sorted((root / folder / "selection").glob("*.json")):
         made = json.loads(path.read_text()).get("predictions") or {}
         pred = root / folder / "predictions" / made.get("file", path.name)

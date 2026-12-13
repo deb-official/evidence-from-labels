@@ -108,7 +108,13 @@ def test_a_new_lock_names_the_protocol_its_lists_predictions_and_code(tmp_path):
         lock.write_lock(tmp_path, "v2", names, "c1")  # the slate records no hash of these predictions: stale
     made = {"file": "toxicspans-Qwen3-4B.json", "sha256": hashlib.sha256(b"{}").hexdigest()}
     put(tmp_path, {"protocol/v2/selection/toxicspans-Qwen3-4B.json": json.dumps({"predictions": made})})
-    assert lock.write_lock(tmp_path, "v2", names[4:6], "c1").exists()  # made from the file beside it
+    seen = {"protocol/v2/predictions/toxicspans-Qwen3-4B.json": hashlib.sha256(b"[]").hexdigest()}
+    put(tmp_path, {"protocol/v2/count_preview.json": json.dumps({"provenance": {"locked": seen}})})
+    with pytest.raises(SystemExit, match=r"count_preview\.json was made from another"):
+        lock.write_lock(tmp_path, "v2", names[4:6], "c1")  # a preview of other predictions than these
+    seen = dict.fromkeys(seen, hashlib.sha256(b"{}").hexdigest())
+    put(tmp_path, {"protocol/v2/count_preview.json": json.dumps({"provenance": {"locked": seen}})})
+    assert lock.write_lock(tmp_path, "v2", names[4:6], "c1").exists()  # both made from the file beside them
 
 
 def test_only_v2_takes_amendments_and_they_change_code_only(tmp_path, capsys):
