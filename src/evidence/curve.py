@@ -66,6 +66,7 @@ TIE = 1e-12  # rewards closer than this to the best are tied with it; a reward t
 TAUS = (0.0, 0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 20.0, 40.0, math.inf)
 CAPS = (1, 2, 4, 8, 16, 24)
 PROBE = 1000  # the development items that train.py evaluates along the way (its --eval-n)
+CORRUPT = 0.5  # the share of the corrupt50 reward's items whose mentions are replaced (train.py --corrupt)
 REWARDS = (
     "human",
     "plant",
@@ -81,6 +82,7 @@ REWARDS = (
     "lead",
     "sentence",
     "recall",
+    "corrupt50",
 )
 
 Scorer = Callable[[Item, list[str]], Sequence[float]]  # a reward from a model: the scores of a batch of quotes
@@ -320,8 +322,11 @@ class Rewards:
     description: those of score.py. exact: 1 for a quote whose character F1 is 1, else 0. codes: 1 for every quote,
     as the verdict-only reward. logodds and ratio: plant with the weights of the other statistics (plant.LogOdds,
     plant.Ratio). mix25 and mix50: plant and brevity mixed (score.MIX). lead: score.lead, from where each candidate
-    first occurs as a run of words. sentence: score.sentence_f1. recall: plant's recall alone (score.py). Those of the
-    training arms are score.reward of a reply that passes the gate, less the 1 that every such reply gets.
+    first occurs as a run of words. sentence: score.sentence_f1. recall: plant's recall alone (score.py). corrupt50:
+    the corrupt arm at share CORRUPT, by training's rule (train.referee) applied to this split: on the split's items
+    with mentions that score.corrupt_choice picks, character F1 against score.corrupted's mentions; on the others,
+    against the item's own. Those of the training arms are score.reward of a reply that passes the gate, less the 1 that
+    every such reply gets.
 
     extra: rewards from a model, by name. Each is called with an item and a batch of quotes (all the item's
     candidates) and gives a score for each."""
@@ -332,6 +337,7 @@ class Rewards:
         self.shuffled = [source.statistic(permute=p) for p in PERMUTATIONS]
         self.others = {kind: source.statistic(kind=kind) for kind in ("logodds", "ratio")}
         self.leave_out = split == "train"
+        self.corrupted = score.corrupt_choice([x for x in items(split, task=task) if x.gold], CORRUPT)
         self.extra = dict(extra or {})
         if clash := set(self.extra) & set(REWARDS):
             raise ValueError(f"a reward from a model may not be called {', '.join(sorted(clash))}")
@@ -339,6 +345,13 @@ class Rewards:
     @property
     def names(self) -> tuple[str, ...]:
         return (*REWARDS, *self.extra)
+
+    def corrupt50(self, item: Item, quotes: Sequence[str], s: np.ndarray) -> np.ndarray:
+        """The corrupt50 reward of the quotes; s, their human score, is its value on an item it leaves as it is."""
+        if (item.note.id, item.label) not in self.corrupted:
+            return s.copy()
+        target = score.corrupted(item)
+        return np.array([char_f1([q], target) for q in quotes])
 
     def __call__(
         self, item: Item, quotes: Sequence[str], starts: Sequence[int] | None = None
@@ -371,6 +384,7 @@ class Rewards:
             "lead": [np.array([1 - p / len(text) if p >= 0 else 0.0 for p in starts])],
             "sentence": [np.zeros(len(quotes)) if target is None else np.array([char_f1([q], target) for q in quotes])],
             "recall": [recall(weights, quoted)],
+            "corrupt50": [self.corrupt50(item, quotes, s)],
         }
         for name, scorer in self.extra.items():
             got = np.asarray(scorer(item, list(quotes)), dtype=float)

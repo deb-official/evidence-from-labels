@@ -249,6 +249,25 @@ def test_a_candidate_s_first_run_is_where_it_first_occurs_as_words():
         assert [s for s, _, _ in found] == [score.first_place(text, q) for _, _, q in found]
 
 
+def test_the_half_corrupted_reward_is_the_corrupt_arm_s(corpus):
+    """corrupt50 follows training's referee rule on the split (score.corrupt_choice at CORRUPT over its items with
+    mentions, then score.corrupted), and each candidate gets the corrupt arm's reward, less 1, of a reply quoting it."""
+    for split in ("train", "dev"):
+        rewards = curve.Rewards("codiesp", split)
+        gold = [x for x in items(split) if x.gold]
+        chosen = score.corrupt_choice(gold, curve.CORRUPT)
+        assert rewards.corrupted == chosen and chosen
+        moved = 0
+        for x in gold:
+            quotes = [q for _, _, q in curve.candidates(x.note.text, 4)]
+            target = score.corrupted(x) if (x.note.id, x.label) in chosen else x
+            want = [score.reward("corrupt", target, f'{STARTED} "{q}"') - 1 for q in quotes]
+            got = rewards(x, quotes)
+            assert got["corrupt50"][0] == pytest.approx(want, abs=1e-12)
+            moved += not np.array_equal(got["corrupt50"][0], got["human"][0])
+        assert moved >= 1  # on some chosen item the reward differs from the human score
+
+
 def test_a_reward_from_a_model(corpus):
     calls = []
 
