@@ -7,9 +7,11 @@
 #   S=toxicspans-Qwen3-4B OUT=<the passes' folder> sbatch slurm/addenda.sbatch
 #
 # S is one of the four settings of addendum.tsv. From the environment besides: OUT (default runs/), PYTHON,
-# EVIDENCE_MODELS and EVIDENCE_DATA. The slate is the setting's locked one (protocol/v2/selection), hotel's the
-# protocol's. The addenda file must not exist yet: to begin again, remove it. Put partition, account and GPU type on
-# the sbatch line.
+# EVIDENCE_MODELS, EVIDENCE_DATA and NO_FROZEN. The slate is the setting's locked one (protocol/v2/selection), hotel's
+# the protocol's. The job works on <file>.part and moves it into place at the end, so a stopped job leaves no addenda
+# file, and one that exists already is refused. Without the frozen pass's summary the job stops, unless NO_FROZEN=1:
+# the frozen copy is then outside H1, unless its P is added before the count (protocol section 4). Put partition,
+# account and GPU type on the sbatch line.
 #SBATCH --job-name=evidence-addenda
 #SBATCH --nodes=1 --ntasks=1 --cpus-per-task=4 --mem=96G --gres=gpu:1
 #SBATCH --output=logs/%x_%j.log
@@ -30,18 +32,25 @@ if [[ -z "${slate:-}" ]]; then
   slate=$("$python" -c 'import json, sys; print(",".join(json.load(open(sys.argv[1]))["slate"]))' \
     "protocol/v2/selection/$S.json")
 fi
-file="protocol/v2/addenda/$S.json"
-if [[ -e "$file" ]]; then echo "$file: already begun (to begin again, remove it)"; exit 1; fi
+file="protocol/v2/addenda/$S.json" summary="$out/${passes}_frozen/frozen_L$L.json"
+if [[ -e "$file" ]]; then echo "$file: made already (to make it again, remove it)"; exit 1; fi
 mkdir -p protocol/v2/addenda
-cp "protocol/v2/predictions/$S.json" "$file"
+cp "protocol/v2/predictions/$S.json" "$file.part"
 echo "[$(date +%T)] $S: bar"
-"$python" -W ignore -m evidence.predict bar --predictions "$file" --run "$out/${passes}_start" \
+"$python" -W ignore -m evidence.predict bar --predictions "$file.part" --run "$out/${passes}_start" \
   --planned protocol/v2/addendum.tsv --lock protocol/v2/lock.json --codes protocol/v2/codes.tsv
-echo "[$(date +%T)] $S: the frozen copy's summary"
-"$python" -W ignore -m evidence.predict add-reward --predictions "$file" \
-  --summary "$out/${passes}_frozen/frozen_L$L.json"
+if [[ -e "$summary" ]]; then
+  echo "[$(date +%T)] $S: the frozen copy's summary"
+  "$python" -W ignore -m evidence.predict add-reward --predictions "$file.part" --summary "$summary"
+elif [[ "${NO_FROZEN:-}" == 1 ]]; then
+  echo "[$(date +%T)] $S: no frozen copy's P (NO_FROZEN=1): outside H1 unless it is added before the count"
+else
+  echo "$summary: missing (NO_FROZEN=1 goes on without the frozen copy's P)"
+  exit 1
+fi
 echo "[$(date +%T)] $S: the starting model's methods for $slate"
-"$python" -W ignore -m evidence.predict model --predictions "$file" \
+"$python" -W ignore -m evidence.predict model --predictions "$file.part" \
   --files "$out/${passes}_samples_*/candidates_*.jsonl.gz" --rewards "$slate" \
   --extra "frozen=evidence.predict:frozen_copy:$model" ${more[@]+"${more[@]}"}
+mv "$file.part" "$file"
 echo "[$(date +%T)] finished: $file"
