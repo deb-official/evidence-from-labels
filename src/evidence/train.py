@@ -53,7 +53,7 @@ from evidence.frozen import Frozen
 from evidence.items import Item, items
 from evidence.lm import Policy
 from evidence.models import REVISIONS, resolve
-from evidence.plant import Statistic, peak_f1
+from evidence.plant import Statistic, peak_f1, words
 from evidence.prompt import STARTED, messages, parse
 from evidence.score import (
     ARMS,
@@ -109,6 +109,11 @@ def common(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--final", default="", help="the splits to evaluate in full at the end, joined by commas")
     ap.add_argument("--save", action="store_true", help="keep the final adapter")
     ap.add_argument("--save-replies", action="store_true", help="keep the replies of every evaluation along the way")
+    ap.add_argument(
+        "--eval-begun",
+        action="store_true",
+        help="evaluations along the way decode only the dev subset's yes items, begun as a yes (quote F1 alone)",
+    )
     ap.add_argument("--budget", type=int, default=16000, help="tokens per forward pass in the update (memory only)")
     ap.add_argument("--checkpointing", action="store_true", help="recompute activations in the update (memory only)")
     ap.add_argument(
@@ -144,8 +149,36 @@ def arguments() -> argparse.ArgumentParser:
     ap.add_argument(
         "--loss-on", choices=("verdict",), help="verdict: the loss on the verdict line's tokens only (default: all)"
     )
+    ap.add_argument(
+        "--shadow",
+        action="append",
+        default=[],
+        type=shadow_spec,
+        help="ARM:VALUES, a dial arm (topk:K,L, power:P, trap:W,B, mixw:S) whose rewards of the sampled replies to the"
+        " yes items are logged at each update, training unchanged; may be given again",
+    )
     common(ap)
     return ap
+
+
+SHADOW_KINDS = {"topk": (int, int), "power": (float,), "trap": (int, float), "mixw": (float,)}
+
+
+def shadow_spec(text: str) -> tuple[str, dict]:
+    """A --shadow value: the dial arm and its settings (score.DIALS' names), checked as the arm's own are."""
+    arm, _, values = text.partition(":")
+    if arm not in SHADOW_KINDS:
+        raise argparse.ArgumentTypeError(f"{text!r}: the arm is one of {', '.join(SHADOW_KINDS)}")
+    parts = values.split(",")
+    if len(parts) != len(SHADOW_KINDS[arm]):
+        raise argparse.ArgumentTypeError(f"{text!r}: {arm} takes {len(SHADOW_KINDS[arm])} value(s), joined by commas")
+    try:
+        got = {n: kind(v) for n, kind, v in zip(DIALS[arm], SHADOW_KINDS[arm], parts, strict=True)}
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(f"{text!r}: {e}") from e
+    if min(got.values()) <= 0 or (arm == "mixw" and got["mix_share"] > 1):
+        raise argparse.ArgumentTypeError(f"{text!r}: the values are above 0 (and a share at most 1)")
+    return arm, got
 
 
 def evaluated_at(a: argparse.Namespace) -> set[int]:
@@ -260,17 +293,25 @@ class Run:
     def evaluate(self, step: int, log) -> None:
         a = self.a
         start = time.time()
-        summ, texts, begun = evaluation(self.policy, self.probe, self.gain, a.max_new, a.eval_batch)
+        gold = [x for x in self.probe if x.gold]
+        if a.eval_begun:  # the begun quotes alone: quote F1 is all that v3's outcomes read
+            texts = []
+            begun = self.policy.greedy(
+                [self.policy.render(messages(x)) + STARTED for x in gold], a.max_new, a.eval_batch
+            )
+            quotes = started(gold, begun)
+            summ = {"items": len(self.probe), "gold": len(gold), "quote_f1": mean(quotes) if quotes else None}
+        else:
+            summ, texts, begun = evaluation(self.policy, self.probe, self.gain, a.max_new, a.eval_batch)
         rec = {"step": step, "split": "dev", **summ}
         log.write(json.dumps({**rec, "seconds": round(time.time() - start, 1)}) + "\n")
         log.flush()
         if a.save_replies:
             (a.out / "evals").mkdir(exist_ok=True)
-            gold = [x for x in self.probe if x.gold]
-            rows = [["reply", x.note.id, x.label, t] for x, t in zip(self.probe, texts, strict=True)]
+            rows = [["reply", x.note.id, x.label, t] for x, t in zip(self.probe, texts, strict=False)]
             rows += [["started", x.note.id, x.label, t] for x, t in zip(gold, begun, strict=True)]
             write_lines(a.out / "evals" / f"step_{step:04d}.jsonl.gz", rows)
-        shown = " ".join(f"{k.replace('_f1', ' F1')} {show(rec[k])}" for k in SHOWN)
+        shown = " ".join(f"{k.replace('_f1', ' F1')} {show(rec.get(k))}" for k in SHOWN)
         print(f"step {step:3d} {shown}", flush=True)
 
     def final(self) -> None:
@@ -498,6 +539,27 @@ def main(argv: list[str] | None = None) -> None:
             cuts[x.note.id, x.label] = top_cut(x, weights_of(x), a.top_k, a.top_words)
         return cuts[x.note.id, x.label]
 
+    shadow_cuts: dict[tuple[int, str, str], float | None] = {}
+
+    def shadowed(batch: list[Item], texts: list[list[str]]) -> dict:
+        """The --shadow arms' rewards of the sampled replies to the batch's yes items (rows in the batch's order), the
+        weights from the label statistic as the dial arms read them; and a hash of every sampled reply."""
+        out: dict = {"replies_sha256": hashlib.sha256(json.dumps(texts).encode()).hexdigest()}
+        for n, (arm, values) in enumerate(a.shadow):
+            rows = []
+            for x, ts in zip(batch, texts, strict=True):
+                if not x.gold:
+                    continue
+                w = run.gain.weights(x.note, x.label, leave_out=True)
+                cut = None
+                if arm == "topk":
+                    if (n, x.note.id, x.label) not in shadow_cuts:
+                        shadow_cuts[n, x.note.id, x.label] = top_cut(x, w, values["top_k"], values["top_words"])
+                    cut = shadow_cuts[n, x.note.id, x.label]
+                rows.append([round(reward(arm, x, t, w, None, values, cut), 4) for t in ts])
+            out[f"shadow_{arm}_" + "_".join(str(v) for v in values.values())] = rows
+        return out
+
     def update(step: int, batch: list[Item]) -> dict:
         start = time.time()
         replies = policy.sample([policy.render(messages(x)) for x in batch], a.max_new, n=a.k, generator=run.generator)
@@ -554,6 +616,10 @@ def main(argv: list[str] | None = None) -> None:
             "memory": round(torch.cuda.max_memory_allocated() / 2**30, 1) if torch.cuda.is_available() else None,
         }
         times = {"sampling": sampled - start, "scoring": scored - sampled, "update": updated - scored}
+        if a.shadow:
+            rec |= shadowed(batch, replies.texts)
+            quoted = [sum(len(words(q)) for q in r.quotes) for x, r in right]
+            rec["quoted_words_mean"] = round(mean(quoted), 2) if quoted else None
         return rec | {k: round(v, 2) for k, v in times.items()} | judged
 
     run.run(update)

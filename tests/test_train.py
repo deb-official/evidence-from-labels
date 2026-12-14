@@ -1,3 +1,4 @@
+import argparse
 import json
 import random
 
@@ -292,3 +293,33 @@ def test_v3b_s_helpers(corpus, tokenizer_dir):
         assert kept.startswith("Verdict:") and kept.count("\n") <= 1
         assert kept == p.tok.decode(row) or kept.endswith("\n")  # up to the first line break, or all of it
     assert not keep[1, len(rows[1]) :].any()  # never past the reply
+
+
+def test_begun_evaluations_and_shadow_rewards_are_logged_and_leave_training_as_it_was(
+    corpus, tokenizer_dir, tmp_path, scripted
+):
+    plain, logged = tmp_path / "plain", tmp_path / "logged"
+    train.main(tiny(tokenizer_dir, plain, "--arm", "codes", "--save-replies"))
+    more = ["--shadow", "topk:2,4", "--shadow", "trap:3,1", "--eval-begun", "--save-replies"]
+    train.main(tiny(tokenizer_dir, logged, "--arm", "codes", *more))
+    a, b = lines(plain / "steps.jsonl"), lines(logged / "steps.jsonl")
+    keys = set(a[0]) - {"seconds", "sampling", "scoring", "update", "memory"}
+    assert [{k: s[k] for k in keys} for s in a] == [{k: s[k] for k in keys} for s in b]  # training unchanged
+    for s in b:
+        assert len(s["replies_sha256"]) == 64
+        assert all(len(row) == 2 and set(row) <= {0.0, 1.0, 2.0} for row in s["shadow_topk_2_4"])
+        assert all(len(row) == 2 and all(0 <= v <= 3 for v in row) for row in s["shadow_trap_3_1.0"])
+        assert len(s["shadow_topk_2_4"]) == len(s["shadow_trap_3_1.0"]) <= 2
+    assert any(s["shadow_topk_2_4"] for s in b)
+    ea, eb = lines(plain / "evals.jsonl"), lines(logged / "evals.jsonl")
+    assert [e["quote_f1"] for e in ea] == pytest.approx([e["quote_f1"] for e in eb])
+    assert set(eb[0]) == {"step", "split", "items", "gold", "quote_f1", "seconds"}
+    saved = list(read_lines(next((logged / "evals").iterdir())))
+    assert saved and all(r[0] == "started" for r in saved)
+
+
+def test_a_shadow_value_is_checked():
+    for bad in ("plant:1", "topk:2", "topk:0,4", "mixw:2", "power:x"):
+        with pytest.raises(argparse.ArgumentTypeError):
+            train.shadow_spec(bad)
+    assert train.shadow_spec("trap:12,1") == ("trap", {"trap_words": 12, "trap_bonus": 1.0})
