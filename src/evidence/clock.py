@@ -515,6 +515,9 @@ def joint_chances(rates: dict | None, family_b: dict | None) -> dict | None:
 COUNT = 35.0  # winning groups for even odds of take-off (arXiv 2611.26084's abstract; its advantage is not divided)
 DIVIDED = 1.5  # its Sec. 4: "a KL penalty or a divided advantage, about one and a half times as many" (ours divides)
 YES_GROUPS = 16.0  # groups per update on yes items: half of the 32 items of an update
+# Lyu, Zhao, Qin (arXiv 2611.29651): onset of exploitation at log t = 5.64 - 1.03 log x, x the rewarded replies per
+# step at the start (their fit, recorded before their held-out runs; residual SD .38; lr 1e-6, 32 x 8 replies)
+LYU_LOG_T0, LYU_SLOPE = 5.64, -1.03
 
 
 def item_inputs(lp: np.ndarray, paid: np.ndarray) -> dict[str, float] | None:
@@ -764,12 +767,21 @@ def family_a(task: str, files: Sequence, L: int, out=None) -> dict:
         base = dense[form]
         ok = base is not None and 0 < base < math.inf
         result[f"ratios_{form}"] = [result["per_level"][k][form] / base if ok else None for k in chosen["levels"]]
+    for k in chosen["levels"]:  # Lyu et al.'s law, with their constants, at the expected paid replies per update
+        x = YES_GROUPS * K * start[k]
+        result["per_level"][k]["exposure"] = x
+        result["per_level"][k]["exposure_updates"] = math.exp(LYU_LOG_T0) * x**LYU_SLOPE if x > 0 else None
+    densest = start[chosen["levels"][-1]]
+    result["ratios_exposure"] = [(start[k] / densest) ** LYU_SLOPE if start[k] > 0 else None for k in chosen["levels"]]
+    result["ratios_root"] = [(start[k] / densest) ** -0.5 if start[k] > 0 else None for k in chosen["levels"]]
     taus = [result["per_level"][k]["tau_log"] for k in chosen["levels"]]
     finite = all(0 < t < math.inf for t in taus)
     forms = {
         "log": result["ratios_tau_log"],
         "linear": result["ratios_tau_linear"],
         "count": result["ratios_count_updates"],
+        "exposure": result["ratios_exposure"],
+        "root": result["ratios_root"],
         "flat": [1.0] * len(taus),
     }
     result["d2c_forms"] = forms

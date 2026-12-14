@@ -620,13 +620,42 @@ def finished(planned: object, runs: object, allowed: Sequence[str]) -> dict:
     return {"cells": cells, "not_finished": missing, "failed": failed}
 
 
-def checked_take_off(folder: object, a: object, xs: Mapping, k: int, L: int, s_max: float, cuts: dict) -> float:
-    """A topk run's take-off at level k, its saved replies checked first: one per probe yes item at each evaluation
-    (started), and the evaluations those of its --eval-at."""
+def checked_shares(folder: object, a: object, xs: Mapping, k: int, L: int, cuts: dict) -> dict[int, float]:
+    """A topk run's paid share S at each evaluation at level k, its saved replies checked first: one per probe yes item
+    at each evaluation (started), and the evaluations those of its --eval-at."""
     got = started(folder, set(xs))
     if sorted(got) != sorted(a.eval_at):
         raise ValueError(f"{folder}: saved replies at {sorted(got)}, not at its --eval-at {sorted(a.eval_at)}")
-    return take_off(paid_shares(paid_by_step(folder, xs, k, L, cuts), sorted(xs)), s_max)
+    return paid_shares(paid_by_step(folder, xs, k, L, cuts), sorted(xs))
+
+
+def checked_take_off(folder: object, a: object, xs: Mapping, k: int, L: int, s_max: float, cuts: dict) -> float:
+    """A topk run's take-off at level k (checked_shares, take_off)."""
+    return take_off(checked_shares(folder, a, xs, k, L, cuts), s_max)
+
+
+ONSET_RISE, ONSET_HOLD = 0.05, 2  # Lyu et al.'s event: a rise of .05 over update 0 at two evaluations in a row
+
+
+def onset(shares: Mapping[int, float], rise: float = ONSET_RISE, hold: int = ONSET_HOLD) -> float:
+    """The second outcome, Lyu et al.'s onset: the first evaluation at which S exceeds S(0) by at least `rise`, there
+    and at the next hold - 1 evaluations; inf if never."""
+    steps = sorted(shares)
+    up = [shares[t] >= shares[steps[0]] + rise - 1e-12 for t in steps]
+    return next((float(steps[i]) for i in range(len(steps) - hold + 1) if all(up[i : i + hold])), math.inf)
+
+
+def item_fit(u: Mapping[int, Mapping[str, float]], gaps: Mapping[str, float]) -> dict:
+    """Per level, first-paid time U = t0 + slope x gap by least squares over the seeds' test items paid by the horizon
+    (the censored ones counted, not fitted). The clock: t0 near 0 and one slope across levels; a wait then a common
+    climb: t0 growing with sparsity; the count: slope 0."""
+    pts = [(gaps[i], t) for runs in u.values() for i, t in runs.items() if math.isfinite(t)]
+    censored = sum(not math.isfinite(t) for runs in u.values() for t in runs.values())
+    if len(pts) < 3 or len({g for g, _ in pts}) < 2:
+        return {"t0": None, "slope": None, "items": len(pts), "censored": censored}
+    g, t = np.array(pts).T
+    slope, t0 = np.polyfit(g, t, 1)
+    return {"t0": float(t0), "slope": float(slope), "items": len(pts), "censored": censored}
 
 
 def clipped_share(folder: object, upto: float, clip: float = 1.0) -> float | None:
@@ -648,6 +677,8 @@ JOINT = {  # section 1's decision table: (D2a met, D2c's form, B1's form, B1-SGD
     "log_no_b": "the dial's form holds; family B makes no call",
     "log_ratios_off": "not supported: log is the nearest form, but its ratios are not within 1.5",
     "count": "the count's rival on the dial",
+    "exposure": "Lyu et al.'s exposure law on the dial (paid replies per update, about 1/p)",
+    "root": "a root law on the dial (an RMS-normalized step whose noise sets the time)",
     "linear": "the linear form",
     "flat": "no dial: refuted",
     "no_call": "no call (D2c made no choice)",
@@ -711,7 +742,7 @@ def v3(
     # family A
     levels = list(fa["levels"])
     cuts: dict = {}
-    level_runs, take, quote = {}, {}, {}
+    level_runs, take, quote, onsets = {}, {}, {}, {}
     for j, k in enumerate(levels, 1):
         runs_ = cells.get(f"a_k{j}", {})
         for s, (_, a) in runs_.items():
@@ -719,7 +750,9 @@ def v3(
                 raise ValueError(f"family A's level {j} is k = {k}, but seed {s} ran top-k {a.top_k}")
         level_runs[k] = {s: folder for s, (folder, _) in runs_.items()}
         s_max = per_level(fa, k)["s_max"]
-        take[k] = {s: checked_take_off(f, a, xs, k, L, s_max, cuts) for s, (f, a) in runs_.items()}
+        shares = {s: checked_shares(f, a, xs, k, L, cuts) for s, (f, a) in runs_.items()}
+        take[k] = {s: take_off(v, s_max) for s, v in shares.items()}
+        onsets[k] = {s: onset(v) for s, v in shares.items()}
         quote[k] = f1.get(f"a_k{j}", {})
     a_out: dict = {"take_off": take, "quote_f1": quote}
     common = sorted(set.intersection(*(set(r) for r in level_runs.values()))) if levels else []
@@ -746,6 +779,15 @@ def v3(
             "D2b": d2b(take_c, {k: per_level(fa, k)["tau_log_no_gate"] for k in levels}),
             "c_dial": c_dial(take_c, tau),
             "D2c": d2c(take_c, fa["d2c_forms"]),
+            "onset": {k: {s: onsets[k][s] for s in common} for k in levels},  # the second outcome (Lyu et al.'s)
+            "D2c_onset": d2c({k: {s: onsets[k][s] for s in common} for k in levels}, fa["d2c_forms"]),
+            "exposure_absolute": {  # their law with their constants, beside the median onset (lr 1e-6 there)
+                k: {
+                    "predicted": per_level(fa, k).get("exposure_updates"),
+                    "observed": median([onsets[k][s] for s in common]),
+                }
+                for k in levels
+            },
         }
         if a4 is not None:
             times = {
@@ -758,6 +800,7 @@ def v3(
             a_out["A4_v_runs"] = len(cells["v"])  # more V runs, fewer test items
             a_out["A4b"] = a4b({k: a4[k]["u"] for k in levels}, {k: a4[k]["gaps"] for k in levels}, times)
             a_out["A4c"] = a4c({k: a4[k]["u"] for k in levels}, {k: a4[k]["gaps"] for k in levels}, times)
+            a_out["item_fit"] = {k: item_fit(a4[k]["u"], a4[k]["gaps"]) for k in levels}
     out["family_a"] = a_out
 
     # family B: the group size G at 256 replies per update and the replies per update N at G = 8, under AdamW and

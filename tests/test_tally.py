@@ -288,7 +288,9 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
     assert [t["test"][:2] for t in a["tests"]] == ["A1", "A2", "A3", "A4"]
     assert all(40 - 10 * j < a["take_off"][k][s] <= 50 - 10 * j for j, k in enumerate(levels, 1) for s in (1, 2))
     assert all(r is not None and r > 1 for r in a["D2a"]["ratios"][:-1])
-    assert {"D2a", "D2b", "c_dial", "D2c", "A4b"} <= set(a)
+    assert {"D2a", "D2b", "c_dial", "D2c", "A4b", "A4c", "item_fit", "onset", "D2c_onset", "exposure_absolute"} <= set(
+        a
+    )
     assert "B1" not in got["family_b"]  # no G = 4 or 16 runs
     assert got["family_b"]["B1_sgd"]["observed"][0][0] > 1 > got["family_b"]["B1_sgd"]["observed"][1][0]
     assert got["family_b"]["mu"]["b_g8"] == 0.5
@@ -333,6 +335,7 @@ def test_the_joint_call_follows_section_1_s_table():
     assert tally.joint(True, "log", "clock", None)["row"] == "log_scale"
     assert tally.joint(False, "log", "flat", "clock")["row"] == "log_ratios_off"
     assert tally.joint(True, "count", "flat", "clock")["row"] == "count"
+    assert all(tally.joint(True, f, "flat", "clock")["row"] == f for f in ("exposure", "root", "linear", "flat"))
     assert tally.joint(None, None, None, None)["row"] == "no_call"
     assert tally.joint(True, "log", "flat", "clock", True)["on_time"] is True
     assert tally.joint(True, "log", "clock", "clock", True)["on_time"] is None  # only a supported call is on time
@@ -357,3 +360,16 @@ def test_a4c_reads_the_shape_of_u_over_the_gap():
     late = {s: {k: (13 * 10 * g if n < 8 else INF) for n, (k, g) in enumerate(gaps.items())} for s in seeds}
     got = tally.a4c({1: late}, {1: gaps}, {1: times})[1]
     assert got["observed"][1] == (tally.HORIZON / got["bins"][0], True)  # censored bins are bounds
+
+
+def test_onset_is_a_rise_of_05_held_at_two_evaluations():
+    assert tally.onset({0: 0.10, 5: 0.16, 10: 0.12, 15: 0.16, 20: 0.17}) == 15.0  # 5 is not held
+    assert tally.onset({0: 0.10, 5: 0.12, 10: 0.149}) == INF
+
+
+def test_item_fit_splits_waiting_from_climbing():
+    gaps = {f"i{n}": float(n) for n in range(10)}
+    u = {1: {i: 20 + 5 * g for i, g in gaps.items()}, 2: {i: 20 + 5 * g for i, g in gaps.items()} | {"i9": INF}}
+    got = tally.item_fit(u, gaps)
+    assert got["t0"] == pytest.approx(20) and got["slope"] == pytest.approx(5) and got["censored"] == 1
+    assert tally.item_fit({1: {"i0": 3.0}}, gaps)["slope"] is None

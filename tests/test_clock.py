@@ -233,6 +233,8 @@ def test_family_a_reads_passes_and_predicts_every_form(corpus, tmp_path, sampled
     else:
         assert got["per_level"][got["levels"][0]]["count_updates"] is None and got["family_b"]["count"] is None
     assert set(got["F"]) == set(clock_grid()) and json.loads((tmp_path / "pred.json").read_text())["L"] == 4
+    assert set(got["d2c_forms"]) == {"log", "linear", "count", "exposure", "root", "flat"}
+    assert got["ratios_exposure"][-1] == pytest.approx(1.0) and got["ratios_exposure"][0] >= got["ratios_root"][0]
     for k in got["levels"]:
         level = got["per_level"][str(k)] if isinstance(next(iter(got["per_level"])), str) else got["per_level"][k]
         assert 0 < level["s_max"] <= 1 and level["tau_log"] >= 0
