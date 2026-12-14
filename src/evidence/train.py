@@ -21,6 +21,8 @@ Writes to the output folder:
                              note id, label, text; final_<split>.json then holds the task's official measure over every
                              post ("official")
     adapter.pt               the final adapter, with --save, written when training ends
+    adapters/<step>.pt       with --save-at, the adapter after that many updates (the step in 4 digits): the replay's
+                             check against training (protocol v3, section 4)
     snapshot.pt              while the run is on: what it needs to resume
     done                     written last
 
@@ -116,6 +118,12 @@ def common(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--eval-batch", type=int, default=128, help="prompts per batch in evaluations (memory only)")
     ap.add_argument("--final", default="", help="the splits to evaluate in full at the end, joined by commas")
     ap.add_argument("--save", action="store_true", help="keep the final adapter")
+    ap.add_argument(
+        "--save-at",
+        type=numbers,
+        default=None,  # absent from the configs of runs made before it: None reads as none and matches them
+        help="keep the adapter after these many updates, joined by commas (adapters/<step>.pt)",
+    )
     ap.add_argument("--save-replies", action="store_true", help="keep the replies of every evaluation along the way")
     ap.add_argument(
         "--eval-begun",
@@ -294,6 +302,9 @@ class Run:
         mode = "a" if resumed else "w"
         with (a.out / "evals.jsonl").open(mode) as f_eval, (a.out / "steps.jsonl").open(mode) as f_step:
             for step in range(self.start, a.steps + 1):
+                if step in (a.save_at or ()):
+                    (a.out / "adapters").mkdir(exist_ok=True)
+                    torch.save(self.policy.lora_state(), a.out / "adapters" / f"{step:04d}.pt")
                 if step in a.eval_at:
                     self.evaluate(step, f_eval)
                 if step == a.steps:

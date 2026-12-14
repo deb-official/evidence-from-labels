@@ -191,7 +191,10 @@ def test_evaluations_every_so_many_updates(corpus, tokenizer_dir, tmp_path):
 
 def test_the_replies_of_each_evaluation_and_the_final_adapter_are_kept(corpus, tokenizer_dir, tmp_path, scripted):
     out = tmp_path / "run"
-    train.main(tiny(tokenizer_dir, out, "--arm", "plant", "--eval-n", "3", "--save-replies", "--save"))
+    train.main(
+        tiny(tokenizer_dir, out, "--arm", "plant", "--eval-n", "3", "--save-replies", "--save", "--save-at", "2,3")
+    )
+    assert sorted(p.name for p in (out / "adapters").iterdir()) == ["0002.pt", "0003.pt"]  # after 2 and 3 updates
     evals = lines(out / "evals.jsonl")
     assert [e["step"] for e in evals] == [0, 2, 4]
     assert sorted(p.name for p in (out / "evals").iterdir()) == [f"step_000{s}.jsonl.gz" for s in (0, 2, 4)]

@@ -40,6 +40,7 @@ def grid(steps: int, thin: int | None = None) -> str:
     return ",".join(str(s) for s in at if s <= steps)
 
 
+SAVE_AT = " --save-at 16,32,64"  # R0's N cells: the replay's check against training (round 7)
 SHADOW = " ".join(f"--shadow topk:{{k_{j}}},{{L}}" for j in (1, 2, 3, 4))
 
 
@@ -62,25 +63,26 @@ def template() -> str:
     for seed in range(1, 6):  # family A and V, seed-major
         lines.append(run(f"v3_v_s{seed}", "--arm codes", seed))
         for j in (1, 2, 3, 4):
-            lines.append(run(f"v3_a_k{j}_s{seed}", topk.replace("{k}", f"{{k_{j}}}"), seed))
+            arm = topk.replace("{k}", f"{{k_{j}}}")
+            lines.append(run(f"v3_a_k{j}_s{seed}", arm, seed, extra=SAVE_AT if j == 3 else ""))
     k3 = topk.replace("{k}", "{k_3}")
     for seed in range(1, 6):  # family B under AdamW at k_3: G at 256 replies per update, and N = 64 at G = 8
         for g, items in ((2, 128), (16, 16)):  # G = 4 cut after novelty round 4, for the rate cross
             lines.append(run(f"v3_b_g{g}_s{seed}", f"{k3} --k {g} --prompts {items}", seed))
-        lines.append(run(f"v3_b_n64_s{seed}", f"{k3} --k 8 --prompts 8", seed))
+        lines.append(run(f"v3_b_n64_s{seed}", f"{k3} --k 8 --prompts 8", seed, extra=SAVE_AT))
     for seed in range(1, 4):  # N = 1024 at G = 8 (128 items per update): 3 seeds, 250 updates
-        lines.append(run(f"v3_b_n1024_s{seed}", f"{k3} --k 8 --prompts 128", seed, steps=250))
+        lines.append(run(f"v3_b_n1024_s{seed}", f"{k3} --k 8 --prompts 128", seed, steps=250, extra=SAVE_AT))
     sgd = f"{k3} --optimizer sgd --clip 0"
     for seed in range(1, 6):  # family B under plain SGD, unclipped, at one rate for every arm (sgd_rate.json)
         if seed <= 3:
             for g, items in ((2, 128), (16, 16)):
                 lines.append(run(f"v3_b_sgd_g{g}_s{seed}", f"{sgd} --k {g} --prompts {items}", seed, lr="{sgd_lr}"))
         # the N call's SGD leg: 5 seeds at N = 64 and its base (round 5), and N = 1024 (3 seeds, 250 updates)
-        lines.append(run(f"v3_b_sgd_g8_s{seed}", f"{sgd} --k 8 --prompts 32", seed, lr="{sgd_lr}"))
-        lines.append(run(f"v3_b_sgd_n64_s{seed}", f"{sgd} --k 8 --prompts 8", seed, lr="{sgd_lr}"))
+        lines.append(run(f"v3_b_sgd_g8_s{seed}", f"{sgd} --k 8 --prompts 32", seed, lr="{sgd_lr}", extra=SAVE_AT))
+        lines.append(run(f"v3_b_sgd_n64_s{seed}", f"{sgd} --k 8 --prompts 8", seed, lr="{sgd_lr}", extra=SAVE_AT))
         if seed <= 3:
             arm = f"{sgd} --k 8 --prompts 128"
-            lines.append(run(f"v3_b_sgd_n1024_s{seed}", arm, seed, steps=250, lr="{sgd_lr}"))
+            lines.append(run(f"v3_b_sgd_n1024_s{seed}", arm, seed, steps=250, lr="{sgd_lr}", extra=SAVE_AT))
     for seed in range(1, 4):  # the linear rule under SGD (round 6): N = 64 at a quarter of the rate, 1800 updates
         arm = f"{sgd} --k 8 --prompts 8"
         lines.append(run(f"v3_b_sgd_n64_quarter_s{seed}", arm, seed, steps=1800, lr="{sgd_lr_quarter}", thin=450))

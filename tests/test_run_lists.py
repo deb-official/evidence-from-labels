@@ -144,3 +144,5 @@ def test_v3_s_run_template_parses_filled(tmp_path):
         a = train.checked(ap, ap.parse_args([*argv, "--out", str(tmp_path / name)]))
         assert a.k * a.prompts in (64, 256, 1024) and (a.optimizer == "adamw" or a.clip == 0)
     assert len(rows) == 77
+    saved = {re.sub(r"_s\d$", "", n) for n, args in rows if "--save-at 16,32,64" in args}  # R0's N cells (round 7)
+    assert saved == {"v3_a_k3", "v3_b_n64", "v3_b_n1024", "v3_b_sgd_g8", "v3_b_sgd_n64", "v3_b_sgd_n1024"}

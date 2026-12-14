@@ -425,6 +425,11 @@ SGD); the rate cross reads half the rate alone.
       candidates against all of them (the kept sets are fixed at the start; a long walk returns mass to dropped
       candidates, which understates the drag). The rounding: in the development dry run, marks 8 and 64 read once with
       the model in float32 as well (the probe reads B through the adapter in bfloat16, and `linear` is exact).
+  - **The replay against training.** R0's trained N cells (k_3, G = 8, both optimizers at N = 64, 256 and 1024: a_k3,
+    b_n64, b_n1024, b_sgd_g8, b_sgd_n64, b_sgd_n1024) keep their adapters after 16, 32 and 64 updates (train
+    --save-at). Λ̄_k is read on them, and the observed change from the run's own start, its seed median, is printed beside
+    the replay's change(t) at the same marks. The trained runs start from their own seeds' A (the replay from seed 0's),
+    so this checks the replay's premise, frozen gradients over 64 updates, on the path; it is reported, not a test.
   - V1's ratios in the rewarded direction across the dial and G are reported beside the b-forms (velocity.m6). If they
     part from the b-forms by more than 1.5 at any level, V1's ratios are D2a's target and B1's noise form; otherwise
     the b-forms stay. Fixed here, before the runs.
