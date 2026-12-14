@@ -8,26 +8,28 @@ tables take, read from what the locked commands wrote (protocol/v2/PROTOCOL.md, 
     python scripts/report_v2.py ... --check     fail if a written file is not what the inputs give
 
 Writes, into --out:
-- numbers.json: each held-out number or word by the key that the paper gives it (its \\Slot{k}{key}), as text, and
-  the lock's numbers (lk_, lock_numbers: from the locked files, each checked against lock.json, and the data);
+- numbers.json: each held-out number or word by the key that the paper gives it (its \\Slot{k}{key}), as text; the
+  lock's numbers (lk_, lock_numbers: from the locked files, each checked against lock.json, and the data); the
+  exploratory study's (x_, exploratory and share_numbers: from the committed files of results/explore/); and the
+  design's constants (d_, design_numbers: from the locked run list and selection files, and the code the lock names);
 - tables.json: the rows of the order test's table ("order") and of the pass/fail table ("passfail"), in the form of
   report.py's tables (head, left, rows, and groups over the columns);
 - figures.json: what the figures draw: "order", Figure 1's right half (figure_order).
 
 The inputs must be those the tally read: the tally by the outcome rule that the paper reports (se), and every setting's
 file, the count, the outcomes file and the run list, each with the SHA-256 that the tally recorded. Nothing that the
-tally computed is computed again: the order test's records, standings, intervals and p-values, and the pass/fail record
-are the tally's (predict tally). Read from the settings' files is only what the tally does not write, all of it known
-before any outcome: each measure's predicted orders on the order test's pairs (the contested columns, checked against
-the tally's count of them); whether the order seen in the exploratory study makes the score's call on every pair it
-orders; and the rewards between the two points, those whose pass/fail call and whose score's call against the
-verdict-only reward are strict and opposite (the rewards scored between the two points with a predicted tie in either
-call are counted apart). Read from the outcomes file and the run list are only the means that Figure 1 draws, over the
-values the tally used (predict.seeds_used, checked against the tally's seeds). The
-day the addenda were complete is the author date, US Eastern, of the commit that first added the count's file, whose
-content (its provenance aside) must be the file's now. An input that lacks something a key needs stops the script, so
-no key is left empty; "—" marks a value that does not apply, as for a setting that left the test. Intervals are
-rounded outward.
+tally computed is computed again for a number: the order test's records, standings, intervals and p-values, and the
+pass/fail record are the tally's (predict tally). Read from the settings' files is only what the tally does not write,
+all of it known before any outcome: each measure's predicted orders on the order test's pairs (the contested columns,
+checked against the tally's count of them); whether the order seen in the exploratory study makes the score's call on
+every pair it orders; and the rewards between the two points, those whose pass/fail call and whose score's call against
+the verdict-only reward are strict and opposite (the rewards scored between the two points with a predicted tie in
+either call are counted apart). Read from the outcomes file and the run list is only what Figure 1 draws: the means
+over the values the tally used (predict.seeds_used, checked against the tally's seeds), and the pairs' outcomes, which
+must be those of the tally's pair record. The day the addenda were complete is the author date, US Eastern, of the
+commit that first added the count's file, whose content (its provenance aside) must be the file's now. An input that
+lacks something a key needs stops the script, so no key is left empty; "—" marks a value that does not apply, as for a
+setting that left the test. Intervals are rounded outward.
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import inspect
 import itertools
 import json
 import math
@@ -47,7 +50,7 @@ from math import comb
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from evidence import curve, predict
+from evidence import curve, pool, predict
 
 ROOT = Path(__file__).resolve().parents[1]
 RULE = "se"  # the outcome rule of the tally that the paper reports (the Welch tally is reported beside it)
@@ -93,7 +96,7 @@ VERDICTS = {  # predict.pass_fail's result in a setting, in the paper's words ("
     "no test": "not tested",
     "left the tally": "dropped out",
 }
-WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six"}
+WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine", 10: "ten"}
 NONE = "—"  # a value that does not apply
 EASTERN = ZoneInfo("America/New_York")
 HOTEL = "hotel-Qwen3-4B"
@@ -1100,6 +1103,118 @@ def share_numbers(root: Path = ROOT) -> dict[str, str]:
     return n
 
 
+# the design's constants (design_numbers)
+SUPERSCRIPT = str.maketrans("0123456789-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁻")
+THIN = "\u2009"  # around a power of ten's ×: scripts/paper_numbers.py writes it as \,
+FRACTIONS = {Fraction(1, 2): "half"}  # the shares the paper writes in words
+# the rewards that the appendix's "How the rewards were chosen" names as fixed in advance, and the one it says changes
+# no choice
+CORE = {"codes", "plant", "brevity", "exact", "corrupt50", "frozen"}
+REPORT_ONLY = ["frozen"]
+
+
+def scientific(x: float) -> str:
+    """A number as a power of ten, with thin spaces around the ×: 5e-05 as 5 × 10⁻⁵."""
+    mantissa, exponent = f"{x:e}".split("e")
+    return f"{mantissa.rstrip('0').rstrip('.')}{THIN}×{THIN}10{str(int(exponent)).translate(SUPERSCRIPT)}"
+
+
+def plain(x: float) -> str:
+    """32.0 as 32; a number with a fraction as Python writes it."""
+    return str(int(x)) if float(x).is_integer() else repr(x)
+
+
+def in_words(share: float) -> str:
+    """A share the paper writes in words (FRACTIONS); another stops the report."""
+    if Fraction(share) not in FRACTIONS:
+        raise SystemExit(f"a share of {share}, which the paper's wording does not take")
+    return FRACTIONS[Fraction(share)]
+
+
+def one_in(share: float) -> str:
+    """0.9 as 9 in 10: a share that is a fraction with a denominator of at most 100."""
+    f = Fraction(share).limit_denominator(100)
+    if float(f) != share:
+        raise SystemExit(f"a share of {share}, which is not a fraction with a denominator of at most 100")
+    return f"{f.numerator} in {f.denominator}"
+
+
+def one(values: set, what: str):
+    """The one value of a set; stops if there are more or none."""
+    if len(values) != 1:
+        raise SystemExit(f"{what}: {sorted(values, key=repr) or 'none'}, not one value")
+    return next(iter(values))
+
+
+def design_numbers(root: Path = ROOT) -> dict[str, str]:
+    """The design's constants (the d_ keys) that Section 4 and the appendix give. The runs' settings come from the
+    locked run list (protocol/v2/runs.tsv, read by train's own parser), each one value for all its runs; LoRA's rank
+    and alpha (train.py calls add_lora with its defaults), the gradient clip (it calls grpo.update with its default),
+    the slate's rules and the bootstrap's draws come from the code, which must be the code the lock names; the slate's
+    core from the locked selection files; the marked-subset reward's notes on CodiEsp from the exploratory runs'
+    configs. hold checks what the appendix says of the selection files beyond values."""
+    from evidence import code_id, grpo, lm  # the training code, for its defaults (needs torch)
+
+    lock = json.loads((root / "protocol" / "v2" / "lock.json").read_text())
+    if code_id() != lock["code"]:
+        raise SystemExit(f"the code here has code id {code_id()}, not the lock's {lock['code']} {COVERS}")
+    rel = "protocol/v2/runs.tsv"
+    if lock["files"].get(rel) != sha256(root / rel):
+        raise SystemExit(f"{rel}: not the file that lock.json records")
+    runs = predict.training_runs(root / rel)
+    shared = {
+        attr: one({getattr(a, attr) for _, a in runs}, f"{rel}: its runs' --{attr.replace('_', '-')}")
+        for attr in ("prompts", "k", "lr", "max_new", "eval_every")
+    }
+    selections = {}
+    for f in sorted(lock["files"]):
+        if f.startswith("protocol/v2/selection/"):
+            sel = locked_file(root, lock, f)
+            selections[sel["setting"]] = sel
+            if sel["arguments"]["size"] != pool.SIZE:
+                raise SystemExit(f"{f}: a slate of {sel['arguments']['size']}, not pool.SIZE's {pool.SIZE}")
+    core = one({tuple(s["arguments"]["core"]) for s in selections.values()}, "the selection files' cores")
+    hatexplain = selections["hatexplain-Qwen3-4B"]
+    hold(
+        {
+            "Appendix, how the rewards were chosen: the rewards fixed in advance are the verdict-only, label, brevity, "
+            "exact-match and frozen-copy rewards and half-corrupted marks": set(core) == CORE
+            and len(core) == len(CORE),
+            "Appendix, how the rewards were chosen: the frozen-copy reward changes no choice": all(
+                s["arguments"]["report_only"] == REPORT_ONLY for s in selections.values()
+            ),
+            f"Appendix, how the rewards were chosen: on HateXplain {pool.SIZE} were left, so none was added": (
+                not hatexplain["fill"] and len(hatexplain["slate"]) == pool.SIZE
+            ),
+        }
+    )
+    marked = set()
+    for config in sorted((root / "results" / "explore" / "runs").glob("*/config.json")):
+        c = json.loads(config.read_text())
+        if c["arm"] == "annotated":  # (the runs of the first code copy record no task: they predate the others)
+            if c["task"] != "codiesp":
+                raise SystemExit(f"{config}: a marked-subset run on {c['task']}, not CodiEsp")
+            marked.add(c["annotated"])
+    lora = inspect.signature(lm.Policy.add_lora).parameters
+    return {
+        "d_questions": str(shared["prompts"]),
+        "d_replies": str(shared["k"]),
+        "d_lr": scientific(shared["lr"]),
+        "d_max_new": str(shared["max_new"]),
+        "d_eval_every": str(shared["eval_every"]),
+        "d_lora_rank": plain(lora["r"].default),
+        "d_lora_alpha": plain(lora["alpha"].default),
+        "d_max_norm": plain(inspect.signature(grpo.update).parameters["max_norm"].default),
+        "d_prefers": in_words(pool.PREFERS),
+        "d_same": one_in(pool.SAME),
+        "d_size": word(pool.SIZE),
+        "d_core": word(len(core)),
+        "d_rule": word(pool.SIZE - len(core)),  # the rewards that the rule adds to the core
+        "d_boot": f"{predict.DRAWS:,}",
+        "d_annotated_codiesp": str(one(marked, "the exploratory study's CodiEsp runs of the marked-subset reward")),
+    }
+
+
 def dump(x) -> str:
     return json.dumps(x, indent=1, ensure_ascii=False) + "\n"
 
@@ -1123,7 +1238,7 @@ def main(argv: list[str] | None = None) -> None:
     preds = {p["setting"]: p for p in (json.loads(f.read_text()) for f in a.predictions)}
     numbers, tables = heldout(tally, preds)
     numbers["h_date_addenda"] = committed(a.count)
-    for more in (lock_numbers(), exploratory(), share_numbers()):
+    for more in (lock_numbers(), exploratory(), share_numbers(), design_numbers()):
         if twice := sorted(numbers.keys() & more.keys()):
             raise SystemExit(f"keys given twice: {', '.join(twice)}")
         numbers.update(more)

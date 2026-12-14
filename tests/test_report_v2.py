@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+import evidence
 from evidence import predict
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -415,7 +416,8 @@ def test_the_files_the_check_and_the_day_of_the_count(made, tmp_path, monkeypatc
     report_v2.main(args)
     written = json.loads((tmp_path / "out" / "numbers.json").read_text())
     exploratory = {**report_v2.exploratory(), **report_v2.share_numbers()}
-    assert written == {**numbers, "h_date_addenda": "13 December 2026", **lock, **exploratory}
+    design = report_v2.design_numbers()
+    assert written == {**numbers, "h_date_addenda": "13 December 2026", **lock, **exploratory, **design}
     assert json.loads((tmp_path / "out" / "tables.json").read_text()) == tables
     figures = json.loads((tmp_path / "out" / "figures.json").read_text())
     assert figures == {"order": json.loads(json.dumps(report_v2.figure_order(tally, preds, outcomes, planned)))}
@@ -961,3 +963,130 @@ def test_the_forms_of_percents():
     # a share of counts rounds exactly, halves up: 285 of 1000, 1001 of 2000, 1 of 8
     assert [report_v2.percent(Fraction(285, 1000)), report_v2.percent(Fraction(1001, 2000), 1)] == ["29%", "50.1%"]
     assert report_v2.percent(Fraction(1, 8), 1) == "12.5%" and report_v2.percent(Fraction(1, 8)) == "13%"
+
+
+DESIGN = {  # the constants Section 4 and the appendix give
+    "d_questions": "32",
+    "d_replies": "8",
+    "d_lr": "5 × 10⁻⁵",
+    "d_max_new": "128",
+    "d_eval_every": "25",
+    "d_lora_rank": "16",
+    "d_lora_alpha": "32",
+    "d_max_norm": "1",
+    "d_prefers": "half",
+    "d_same": "9 in 10",
+    "d_size": "ten",
+    "d_core": "six",
+    "d_rule": "four",
+    "d_boot": "2,000",
+    "d_annotated_codiesp": "50",
+}
+
+
+def test_the_design_s_constants_from_the_locked_files_and_code():
+    """On the locked run list and selection files, the code the lock names and the exploratory runs' configs."""
+    assert report_v2.design_numbers() == DESIGN
+
+
+def design_tree(tmp_path):
+    """A copy of what the design's constants read: the lock and its files, and the exploratory runs' configs."""
+    root = report_v2.ROOT
+    lock = json.loads((root / "protocol/v2/lock.json").read_text())
+    rels = ["protocol/v2/lock.json", *(f for f in lock["files"] if f.startswith("protocol/v2/"))]
+    rels += [str(f.relative_to(root)) for f in root.glob("results/explore/runs/*/config.json")]
+    for rel in rels:
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_bytes((root / rel).read_bytes())
+    return tmp_path
+
+
+def rewrite(root, rel, change):
+    """A file of the lock changed, and lock.json made to record the changed file, as if it were the locked one."""
+    path = root / rel
+    if rel.endswith(".json"):
+        d = json.loads(path.read_text())
+        change(d)
+        path.write_text(json.dumps(d))
+    else:
+        path.write_text(change(path.read_text()))
+    lock = json.loads((root / "protocol/v2/lock.json").read_text())
+    lock["files"][rel] = hashlib.sha256(path.read_bytes()).hexdigest()
+    (root / "protocol/v2/lock.json").write_text(json.dumps(lock))
+
+
+def test_what_does_not_fit_stops_the_design_s_constants(tmp_path, monkeypatch):
+    root = design_tree(tmp_path)
+    assert report_v2.design_numbers(root) == DESIGN
+    runs = root / "protocol/v2/runs.tsv"
+    runs.write_text(runs.read_text() + "\n")
+    with pytest.raises(SystemExit, match=r"runs\.tsv: not the file that lock\.json records"):
+        report_v2.design_numbers(root)
+
+    def other_lr(text):  # one training run of the list with another learning rate
+        lines = text.splitlines(keepends=True)
+        i = next(i for i, x in enumerate(lines) if "--steps 150" in x and "--final test" in x and "--lr 5e-5" in x)
+        lines[i] = lines[i].replace("--lr 5e-5", "--lr 1e-4")
+        return "".join(lines)
+
+    rewrite(root, "protocol/v2/runs.tsv", other_lr)
+    with pytest.raises(SystemExit, match=r"its runs' --lr: \[0\.0001, 5e-05\], not one value"):
+        report_v2.design_numbers(root)
+
+    selections = sorted(
+        f
+        for f in json.loads((report_v2.ROOT / "protocol/v2/lock.json").read_text())["files"]
+        if f.startswith("protocol/v2/selection/")
+    )
+    hatexplain = "protocol/v2/selection/hatexplain-Qwen3-4B.json"
+    root = design_tree(tmp_path)
+    rewrite(root, selections[0], lambda d: d["arguments"].update(core=d["arguments"]["core"][:-1]))
+    with pytest.raises(SystemExit, match=r"the selection files' cores: .*not one value"):
+        report_v2.design_numbers(root)
+    for rel in selections[1:]:  # every setting with the same core, but not the one the appendix names
+        rewrite(root, rel, lambda d: d["arguments"].update(core=d["arguments"]["core"][:-1]))
+    with pytest.raises(SystemExit, match="how the rewards were chosen: the rewards fixed in advance"):
+        report_v2.design_numbers(root)
+    root = design_tree(tmp_path)
+    rewrite(root, hatexplain, lambda d: d["arguments"].update(report_only=[]))
+    with pytest.raises(SystemExit, match="how the rewards were chosen: the frozen-copy reward changes no choice"):
+        report_v2.design_numbers(root)
+    root = design_tree(tmp_path)
+    rewrite(root, hatexplain, lambda d: d.update(fill=["recall"]))
+    with pytest.raises(SystemExit, match="how the rewards were chosen: on HateXplain 10 were left"):
+        report_v2.design_numbers(root)
+    root = design_tree(tmp_path)
+    rewrite(root, selections[-1], lambda d: d["arguments"].update(size=12))
+    with pytest.raises(SystemExit, match=r"a slate of 12, not pool\.SIZE's 10"):
+        report_v2.design_numbers(root)
+
+    root = design_tree(tmp_path)
+    config = root / "results/explore/runs/annotated50_s2/config.json"
+    c = json.loads(config.read_text())
+    config.write_text(json.dumps({**c, "annotated": 60}))
+    with pytest.raises(SystemExit, match=r"marked-subset reward: \[50, 60\], not one value"):
+        report_v2.design_numbers(root)
+    config.write_text(json.dumps({**c, "task": "toxicspans"}))
+    with pytest.raises(SystemExit, match="a marked-subset run on toxicspans, not CodiEsp"):
+        report_v2.design_numbers(root)
+
+    root = design_tree(tmp_path)
+    monkeypatch.setattr(evidence, "code_id", lambda: "0" * 16)
+    with pytest.raises(SystemExit, match="code id 0000000000000000, not the lock's fd10f2a47b846423"):
+        report_v2.design_numbers(root)
+
+
+def test_the_forms_of_the_design_s_constants():
+    assert report_v2.scientific(5e-5) == "5 × 10⁻⁵"
+    assert report_v2.scientific(1.5e-4) == "1.5 × 10⁻⁴"
+    assert report_v2.scientific(300.0) == "3 × 10²"
+    assert (report_v2.plain(32.0), report_v2.plain(16), report_v2.plain(0.5)) == ("32", "16", "0.5")
+    assert report_v2.in_words(0.5) == "half"
+    with pytest.raises(SystemExit, match=r"a share of 0\.25, which the paper's wording does not take"):
+        report_v2.in_words(0.25)
+    assert (report_v2.one_in(0.9), report_v2.one_in(0.95)) == ("9 in 10", "19 in 20")
+    with pytest.raises(SystemExit, match="not a fraction with a denominator of at most 100"):
+        report_v2.one_in(0.123456)
+    assert report_v2.word(10) == "ten"
+    with pytest.raises(SystemExit, match="none, not one value"):
+        report_v2.one(set(), "the runs")
