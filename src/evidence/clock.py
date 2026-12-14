@@ -607,6 +607,8 @@ def group_ratios(gap: np.ndarray, logit: np.ndarray, s_max: float, gate: float, 
     """Family B: the log clock's take-off with groups of each size against groups of K, at one level, with no constant
     (equal replies per update leave the per-item clock's time unit alone)."""
     base = share_take_off(log_times(gap, logit, gate=lambda t: gate, k=K), s_max)
+    if not 0 < base < math.inf:  # the level is paid at the start, or never: no ratio
+        return {f"rho_{k}": None for k in sizes}
     return {f"rho_{k}": share_take_off(log_times(gap, logit, gate=lambda t: gate, k=k), s_max) / base for k in sizes}
 
 
