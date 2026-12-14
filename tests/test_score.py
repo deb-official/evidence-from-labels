@@ -6,7 +6,7 @@ import pytest
 
 from evidence import plant, score
 from evidence.data import Note
-from evidence.items import Item
+from evidence.items import Item, items
 from evidence.plant import words
 
 TEXT = "Tos seca y fiebre alta. Asma conocida; fiebre de nuevo."
@@ -222,3 +222,29 @@ def test_the_sentence_arm_scores_against_one_sentence():
 def test_the_arms_that_read_label_weights():
     assert set(score.STATISTIC_OF) <= set(score.ARMS) and set(score.MIX) <= set(score.STATISTIC_OF)
     assert set(score.STATISTIC_OF.values()) <= set(plant.STATISTICS)
+
+
+def test_v3b_s_arms(corpus):
+    x = next(x for x in items("train") if x.gold and x.mentions)
+    q = x.note.text[x.mentions[0][0][0] : x.mentions[0][0][1]]
+    weights = dict.fromkeys(score.words(q), 1.0)
+    right, wrong = f'Verdict: yes\nEvidence: "{q}"', "Verdict: no"
+    outside = 'Verdict: yes\nEvidence: "no está en la nota"'
+    assert score.reward("answer", x, outside) == 1.0 and score.reward("answer", x, wrong) == 0.0  # no gate
+    assert score.reward("gate", x, right) == 1.0 and score.reward("gate", x, outside) == 0.0
+    assert score.reward("gate", x, f'Verdict: no\nEvidence: "{q}"') == 1.0  # the verdict is not read
+    with pytest.raises(ValueError, match=r"drawn by train\.py"):
+        score.reward("random", x, right)
+    labels = score.peak_f1([q], weights)
+    setting = {"power": 4.0, "trap_words": 1, "trap_bonus": 0.5, "mix_share": 0.9}
+    assert score.reward("power", x, right, weights, setting=setting) == pytest.approx(1 + labels**4)
+    assert score.reward("trap", x, right, weights, setting=setting) == pytest.approx(1 + labels + 0.5)
+    long = {**setting, "trap_words": 10**6}
+    assert score.reward("trap", x, right, weights, setting=long) == pytest.approx(1 + labels)
+    mixed = 0.1 * labels + 0.9 * score.brevity([q])
+    assert score.reward("mixw", x, right, weights, setting=setting) == pytest.approx(1 + mixed)
+    assert score.reward("topk", x, right, weights, setting={}, cut=labels) == 2.0
+    assert score.reward("topk", x, right, weights, setting={}, cut=labels + 0.01) == 1.0
+    assert score.reward("topk", x, right, weights, setting={}) == 1.0  # no cut: no candidate is paid
+    assert score.reward("power", x, outside, weights, setting=setting) == 0.0  # the gate, as for every other arm
+    assert all(a in score.ARMS for a in ("answer", "gate", "random", *score.DIALS))

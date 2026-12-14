@@ -31,9 +31,11 @@ def update(
     *,
     max_norm: float = 1.0,
     budget: int = 16000,
+    keep: torch.Tensor | None = None,
 ) -> dict[str, float]:
     """One optimizer step on one batch. `budget` bounds the tokens (with padding) in each forward pass, not the
-    gradient."""
+    gradient. keep: if given, a mask of the reply tokens that the loss reads (protocol v3b's --loss-on verdict); the
+    mean is still over every reply token, so a reply's weight does not grow when fewer of its tokens are kept."""
     adv = advantages(rewards).flatten().to(policy.device)
     mixed = (rewards.amax(1) > rewards.amin(1)).repeat_interleave(rewards.shape[1]).to(policy.device)
     info = {"mixed_groups": float(mixed.float().mean()), "grad_norm": 0.0}
@@ -50,6 +52,8 @@ def update(
                 replies.prompt[rows, width - a :], replies.prompt_mask[rows, width - a :], replies.reply[rows, :b], mask
             )
             weight = adv[rows][:, None].expand(-1, b)[mask]
+            if keep is not None:
+                weight = weight * keep[rows, :b][mask].to(weight.dtype)
             (-(weight * logp).sum() / tokens).backward()
             gap += float((logp.detach() - replies.logp[rows, :b][mask]).abs().sum())
             seen += int(mask.sum())

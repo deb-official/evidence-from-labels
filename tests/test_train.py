@@ -89,6 +89,14 @@ def scripted(monkeypatch):
         ("lead", []),
         ("sentence", []),
         ("recall", []),
+        ("answer", []),
+        ("answer", ["--loss-on", "verdict"]),
+        ("gate", []),
+        ("random", ["--random-rate", "0.5"]),
+        ("topk", ["--top-k", "2", "--top-words", "4"]),
+        ("power", ["--power", "4"]),
+        ("trap", ["--trap-words", "1", "--trap-bonus", "0.5"]),
+        ("mixw", ["--mix-share", "0.9"]),
     ],
 )
 def test_the_new_arms_train(corpus, tokenizer_dir, tmp_path, scripted, monkeypatch, arm, more):
@@ -96,6 +104,15 @@ def test_the_new_arms_train(corpus, tokenizer_dir, tmp_path, scripted, monkeypat
     fever = next(n for n in codiesp.load("train") if n.id == "S1").text.index("fiebre")
     silver = tmp_path / "silver.jsonl"
     silver.write_text(json.dumps({"note": "S1", "label": "R50.9", "spans": [[fever, fever + 6]]}) + "\n")
+    if arm == "answer":  # replies that say yes and no in turn, so that a verdict-only reward differs within a group
+        scripted_sample = Policy.sample
+
+        def sample(self, prompts, max_new, n=1, temperature=1.0, generator=None):
+            r = scripted_sample(self, prompts, max_new, n, temperature, generator)
+            r.texts = [[t if j % 2 else "Verdict: no" for j, t in enumerate(ts)] for ts in r.texts]
+            return r
+
+        monkeypatch.setattr(Policy, "sample", sample)
     out = tmp_path / "run"
     train.main(tiny(tokenizer_dir, out, "--arm", arm, *(str(silver) if m == "SILVER" else m for m in more)))
     steps = lines(out / "steps.jsonl")
@@ -123,6 +140,16 @@ def test_arm_settings_are_checked(tokenizer_dir, tmp_path):
         ["--arm", "corrupt", "--corrupt", "1.5"],
         ["--arm", "silver", "--silver", str(tmp_path / "none.jsonl")],
         ["--arm", "plant", "--eval-at", "0,2", "--eval-every", "2"],
+        ["--arm", "topk", "--top-k", "2"],  # without --top-words
+        ["--arm", "plant", "--top-k", "2", "--top-words", "4"],
+        ["--arm", "topk", "--top-k", "0", "--top-words", "4"],
+        ["--arm", "power", "--power", "0"],
+        ["--arm", "trap", "--trap-words", "5"],
+        ["--arm", "mixw", "--mix-share", "1.5"],
+        ["--arm", "random"],
+        ["--arm", "random", "--random-rate", "1"],
+        ["--arm", "codes", "--random-rate", "0.5"],
+        ["--arm", "codes", "--loss-on", "all"],
     ):
         with pytest.raises(SystemExit):
             train.main(tiny(tokenizer_dir, tmp_path / "run", *wrong))
@@ -239,3 +266,29 @@ def test_the_items_come_in_the_order_of_before(corpus, tokenizer_dir, tmp_path):
         batch, order = order[:3], order[3:]
         want.append([(x.note.id, x.label) for x in batch])
     assert got == want
+
+
+def test_v3b_s_helpers(corpus, tokenizer_dir):
+    from evidence.curve import candidates
+    from evidence.plant import peak_f1
+
+    x = next(x for x in items("train") if x.gold and x.mentions)
+    weights = {"fiebre": 1.0, "tos": 0.6}
+    values = sorted((peak_f1([q], weights) for _, _, q in candidates(x.note.text, 4)), reverse=True)
+    assert train.top_cut(x, weights, 1, 4) == values[0] and train.top_cut(x, weights, 3, 4) == values[2]
+    assert train.top_cut(x, weights, 10**6, 4) == values[-1] and train.top_cut(x, None, 1, 4) is None
+    draws = [train.drawn(1, 3, x, j, 0.3) for j in range(4000)]
+    assert draws == [train.drawn(1, 3, x, j, 0.3) for j in range(4000)]  # the same after a resume
+    assert 0.27 < sum(draws) / len(draws) < 0.33 and draws != [train.drawn(2, 3, x, j, 0.3) for j in range(4000)]
+    p = Policy.load(tokenizer_dir, tiny=True)
+    texts = ['Verdict: yes\nEvidence: "fiebre"', "Verdict: no", 'Verdict: yes\nEvidence:\n"tos"']
+    rows = [p.tok.encode(t, add_special_tokens=False) for t in texts]
+    width = max(map(len, rows))
+    reply = torch.tensor([r + [0] * (width - len(r)) for r in rows])
+    mask = torch.tensor([[i < len(r) for i in range(width)] for r in rows])
+    keep = train.verdict_lines(p.tok, reply, mask)
+    for row, r, k in zip(rows, reply, keep, strict=True):
+        kept = p.tok.decode(r[k].tolist())
+        assert kept.startswith("Verdict:") and kept.count("\n") <= 1
+        assert kept == p.tok.decode(row) or kept.endswith("\n")  # up to the first line break, or all of it
+    assert not keep[1, len(rows[1]) :].any()  # never past the reply

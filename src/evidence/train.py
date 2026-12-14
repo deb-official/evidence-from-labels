@@ -57,6 +57,7 @@ from evidence.plant import Statistic, peak_f1
 from evidence.prompt import STARTED, messages, parse
 from evidence.score import (
     ARMS,
+    DIALS,
     STATISTIC_OF,
     annotated_notes,
     char_f1,
@@ -132,6 +133,17 @@ def arguments() -> argparse.ArgumentParser:
     ap.add_argument("--corrupt", type=float, help="corrupt arm: the share of training items whose evidence is random")
     ap.add_argument("--annotated", type=int, help=f"annotated arm: training notes with annotations ({ANNOTATED})")
     ap.add_argument("--silver", type=Path, help="silver arm: a JSON-lines file of silver evidence (score.read_silver)")
+    # protocol v3b's settings; each defaults to None, so that the runs of earlier lists read the same
+    ap.add_argument("--top-k", type=int, help="topk arm: how many of the item's best candidates are paid")
+    ap.add_argument("--top-words", type=int, help="topk arm: the most words in a candidate (the task's L)")
+    ap.add_argument("--power", type=float, help="power arm: the power of the label reward")
+    ap.add_argument("--trap-words", type=int, help="trap arm: the fewest words quoted that earn the bonus")
+    ap.add_argument("--trap-bonus", type=float, help="trap arm: the bonus")
+    ap.add_argument("--mix-share", type=float, help="mixw arm: the weight of brevity, against the label reward's")
+    ap.add_argument("--random-rate", type=float, help="random arm: the chance that a reply is paid 1")
+    ap.add_argument(
+        "--loss-on", choices=("verdict",), help="verdict: the loss on the verdict line's tokens only (default: all)"
+    )
     common(ap)
     return ap
 
@@ -386,7 +398,65 @@ def checked(ap: argparse.ArgumentParser, a: argparse.Namespace) -> argparse.Name
             ap.error("--annotated is a number of notes")
     if a.arm == "silver" and (a.silver is None or not a.silver.is_file()):
         ap.error("the silver arm needs --silver, a file of silver evidence")
+    owners = {name: arm for arm, names in DIALS.items() for name in names} | {"random_rate": "random"}
+    for name, arm in owners.items():
+        given = getattr(a, name) is not None
+        if given and a.arm != arm:
+            ap.error(f"--{name.replace('_', '-')} is a setting of the {arm} arm")
+        if not given and a.arm == arm:
+            ap.error(f"the {arm} arm needs --{name.replace('_', '-')}")
+    if a.arm == "topk" and (a.top_k < 1 or a.top_words < 1):
+        ap.error("--top-k and --top-words are at least 1")
+    if a.arm == "power" and a.power <= 0:
+        ap.error("--power is above 0")
+    if a.arm == "trap" and (a.trap_words < 1 or a.trap_bonus <= 0):
+        ap.error("--trap-words is at least 1 and --trap-bonus above 0")
+    if a.arm == "mixw" and not 0 <= a.mix_share <= 1:
+        ap.error("--mix-share is between 0 and 1")
+    if a.arm == "random" and not 0 < a.random_rate < 1:
+        ap.error("--random-rate is between 0 and 1")
     return a
+
+
+def top_cut(x: Item, weights: dict[str, float] | None, k: int, L: int) -> float | None:
+    """The topk arm's cut on an item: the label reward of its k-th best candidate of at most L words (ties kept, as
+    curve's preferred set keeps them); None when the label reward pays no candidate."""
+    from evidence.curve import candidates
+
+    if not weights:
+        return None
+    values = sorted((peak_f1([q], weights) for _, _, q in candidates(x.note.text, L)), reverse=True)
+    if not values or values[0] <= 0:
+        return None
+    return values[min(k, len(values)) - 1]
+
+
+def drawn(seed: int, step: int, x: Item, j: int, rate: float) -> float:
+    """The random arm's reward of reply j to an item at an update: 1 with chance rate, the same in every process and
+    after a resume, whatever the reply says."""
+    h = hashlib.sha256(f"random/{seed}/{step}/{x.note.id}/{x.label}/{j}".encode()).digest()
+    return float(int.from_bytes(h[:8], "little") / 2**64 < rate)
+
+
+_BREAKS: dict[int, torch.Tensor] = {}
+
+
+def line_breaks(tok) -> torch.Tensor:
+    """Which of the tokenizer's tokens hold a line break, decoded one by one; computed once per tokenizer."""
+    if id(tok) not in _BREAKS:
+        _BREAKS[id(tok)] = torch.tensor(["\n" in tok.decode([t]) for t in range(len(tok))], dtype=torch.bool)
+    return _BREAKS[id(tok)]
+
+
+def verdict_lines(tok, reply: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+    """For --loss-on verdict: the reply tokens up to and including the first that holds a line break (all of them if
+    none does), as a mask of reply's shape."""
+    breaks = line_breaks(tok)
+    ids = reply.clamp(0, len(breaks) - 1)
+    hit = breaks[ids.cpu()].to(reply.device) & mask
+    first = torch.where(hit.any(1), hit.float().argmax(1), torch.full_like(hit[:, 0], reply.shape[1], dtype=torch.long))
+    keep = torch.arange(reply.shape[1], device=reply.device)[None, :] <= first[:, None]
+    return keep & mask
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -398,7 +468,7 @@ def main(argv: list[str] | None = None) -> None:
     policy = run.policy
     if a.arm == "permuted":
         arm_gain = run.task.statistic(permute=a.seed)
-    elif STATISTIC_OF.get(a.arm) == "gain":
+    elif STATISTIC_OF.get(a.arm) == "gain" or a.arm in DIALS:
         arm_gain = run.gain
     elif a.arm in STATISTIC_OF:
         arm_gain = run.task.statistic(kind=STATISTIC_OF[a.arm])
@@ -417,6 +487,16 @@ def main(argv: list[str] | None = None) -> None:
     frozen = Frozen(policy, a.budget) if a.arm == "frozen" else None
     if frozen is not None:
         run.keep = (frozen.state, frozen.load)
+
+    setting = {name: getattr(a, name) for name in DIALS.get(a.arm, ())}
+    cuts: dict[tuple[str, str], float | None] = {}
+
+    def cut_of(x: Item) -> float | None:
+        if a.arm != "topk" or not x.gold:
+            return None
+        if (x.note.id, x.label) not in cuts:
+            cuts[x.note.id, x.label] = top_cut(x, weights_of(x), a.top_k, a.top_words)
+        return cuts[x.note.id, x.label]
 
     def update(step: int, batch: list[Item]) -> dict:
         start = time.time()
@@ -437,14 +517,26 @@ def main(argv: list[str] | None = None) -> None:
                 "sufficiency": round(mean(s for _, s, _ in got), 4) if got else None,
                 "necessity": round(mean(n for _, _, n in got), 4) if got else None,
             }
-        rewards = torch.tensor(
-            [
-                [reward(a.arm, reference(x), t, weights_of(x), q[i][j]) for j, t in enumerate(ts)]
-                for i, (x, ts) in enumerate(zip(batch, replies.texts, strict=True))
-            ]
-        )
+        if a.arm == "random":
+            rewards = torch.tensor(
+                [
+                    [drawn(a.seed, step, x, j, a.random_rate) for j in range(len(ts))]
+                    for x, ts in zip(batch, replies.texts, strict=True)
+                ]
+            )
+        else:
+            rewards = torch.tensor(
+                [
+                    [
+                        reward(a.arm, reference(x), t, weights_of(x), q[i][j], setting, cut_of(x))
+                        for j, t in enumerate(ts)
+                    ]
+                    for i, (x, ts) in enumerate(zip(batch, replies.texts, strict=True))
+                ]
+            )
         scored = time.time()
-        info = grpo.update(policy, run.optimizer, run.params, replies, rewards, budget=a.budget)
+        keep = verdict_lines(policy.tok, replies.reply, replies.reply_mask) if a.loss_on == "verdict" else None
+        info = grpo.update(policy, run.optimizer, run.params, replies, rewards, budget=a.budget, keep=keep)
         updated = time.time()
         flat = [(x, r) for x, rs in zip(batch, parsed, strict=True) for r in rs]
         right = [(x, r) for x, r in flat if x.gold and gate(r, x)]

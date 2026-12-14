@@ -65,6 +65,14 @@ ARMS = (  # codes: the verdict only, in every task
     "lead",
     "sentence",
     "recall",
+    # protocol v3b's arms (dial settings in DIALS; train.py's --top-k, --power, --trap-words, --trap-bonus, --mix-share)
+    "answer",  # the verdict only, with no gate on the quotes: 1 for a right verdict
+    "gate",  # the gate on the quotes only: on a yes item, 1 for quotes that are all in the note, whatever the verdict
+    "random",  # 1 with a fixed chance, drawn for each reply whatever it says (train.py --random-rate)
+    "topk",  # 1 more for a right yes whose label reward reaches its item's k-th best candidate's (train.py)
+    "power",  # the label reward raised to a power
+    "trap",  # the label reward, plus a bonus for quoting at least W words
+    "mixw",  # the label reward and brevity mixed, brevity's weight given
 )
 STATISTIC_OF = {  # the arms that read label-only weights, and which statistic of plant.STATISTICS gives them
     "plant": "gain",
@@ -74,6 +82,12 @@ STATISTIC_OF = {  # the arms that read label-only weights, and which statistic o
     "mix50": "gain",
     "sentence": "gain",
     "recall": "gain",
+}
+DIALS = {
+    "topk": ("top_k", "top_words"),
+    "power": ("power",),
+    "trap": ("trap_words", "trap_bonus"),
+    "mixw": ("mix_share",),
 }
 MIX = {"mix25": 0.25, "mix50": 0.5}  # the weight of brevity in the mixed arms
 AS_HUMAN = ("human", "corrupt", "annotated", "silver")  # character F1 against the mentions that the item carries
@@ -245,15 +259,48 @@ def silvered(item: Item, silver: dict[tuple[str, str], tuple[Mention, ...]]) -> 
     return with_mentions(item, mentions)
 
 
-def reward(arm: str, item: Item, text: str, weights: dict[str, float] | None = None, q: float | None = None) -> float:
+def dial(
+    arm: str, quotes: Sequence[str], weights: dict[str, float] | None, setting: dict, cut: float | None = None
+) -> float:
+    """What a v3b dial arm adds to the 1 of a right yes whose quotes pass the gate. setting: the arm's settings (DIALS),
+    by name; cut: for topk, the label reward of the item's k-th best candidate (train.top_cut), None if none is paid."""
+    labels = peak_f1(quotes, weights) if weights else 0.0
+    if arm == "topk":  # no cut: the label reward pays no candidate of the item, so neither does topk
+        return float(cut is not None and labels > 0 and labels >= cut - 1e-12)
+    if arm == "power":
+        return labels ** setting["power"]
+    if arm == "trap":
+        return labels + setting["trap_bonus"] * (sum(len(words(q)) for q in quotes) >= setting["trap_words"])
+    if arm == "mixw":
+        return (1 - setting["mix_share"]) * labels + setting["mix_share"] * brevity(quotes)
+    raise ValueError(f"{arm!r} is not a dial arm")
+
+
+def reward(
+    arm: str,
+    item: Item,
+    text: str,
+    weights: dict[str, float] | None = None,
+    q: float | None = None,
+    setting: dict | None = None,
+    cut: float | None = None,
+) -> float:
     """1 for a right verdict whose quotes pass the gate; for a right yes, plus how good the quotes are in the arm's
     terms. weights: the item's evidence weights for the arms that read them (plant, permuted and STATISTIC_OF's; None:
     the statistic has nothing).
     For corrupt, annotated and silver, the item carries the mentions that the arm scores against (corrupted,
     annotated_notes, silvered). q: the frozen arm's score of the quotes, which its model computes (frozen.py)."""
     reply = parse(text)
+    if arm == "answer":  # the verdict alone
+        return float(reply.verdict is not None and reply.verdict == item.gold)
+    if arm == "gate":  # the quotes' gate alone: what verdict-only training pays on a yes item beyond the verdict
+        return float(not item.gold or (bool(reply.quotes) and verbatim(reply.quotes, item.note.text)))
+    if arm == "random":
+        raise ValueError("the random arm's reward is drawn by train.py, not scored")
     if not gate(reply, item):
         return 0.0
+    if arm in DIALS:
+        return 1.0 + (dial(arm, reply.quotes, weights, setting or {}, cut) if item.gold else 0.0)
     if not item.gold or arm == "codes":
         return 1.0
     if arm in AS_HUMAN:
