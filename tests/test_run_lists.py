@@ -80,7 +80,19 @@ def lines(path: Path) -> dict[str, list[str]]:
 
 @pytest.mark.parametrize("path", LISTS, ids=lambda p: str(p.relative_to(ROOT)))
 def test_every_run_of_a_run_list_parses(path, tmp_path):
-    for name, (module, *args) in lines(path).items():
+    if path == ROOT / "protocol" / "v3" / "runs.tsv":  # v3's template: parse it filled, with and without C1's levels
+        spec = importlib.util.spec_from_file_location("v3_runs", ROOT / "scripts" / "v3_runs.py")
+        v3 = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(v3)
+        levels = {"L": 24, "k_1": 1, "k_2": 4, "k_3": 16, "k_4": 64, "R1": 20, "R2": 42, "mix": 0.35}
+        filled = {}
+        for extra in ({"S1": None, "S2": None}, {"S1": 56, "S2": 60}):
+            filled |= dict(v3.resolve(path.read_text(), levels | extra))
+        runs = {name: args.split() for name, args in filled.items()}
+        assert len(runs) == 68
+    else:
+        runs = lines(path)
+    for name, (module, *args) in runs.items():
         assert hasattr(importlib.import_module(f"evidence.{module}"), "main")
         argv = [*args, "--out", str(tmp_path / name)]
         if module == "train":
