@@ -83,3 +83,15 @@ def test_take_off_and_reaches_interpolate_and_refuse_a_flat_curve():
     assert clock.take_off(t, [0.5, 0.4, 0.3, 0.3]) is None
     assert clock.reaches(t, [0.0, 0.1, 0.3, 0.5], 0.2) == pytest.approx(1.5)
     assert clock.reaches(t, [0.0, 0.1, 0.1, 0.1], 0.2) is None
+
+
+def test_the_plain_form_is_damped_by_each_candidate_s_probability_and_slower_for_a_rare_set():
+    pi0, s = np.array([0.001, 0.009, 0.99]), np.array([1.0, 0.8, 0.0])
+    paid = np.array([True, True, False])
+    plain = clock.plain_binary_path(pi0, paid, s, 200, dt=0.1)
+    natural = clock.binary_path(0.01, 200, dt=0.1)
+    assert np.all(np.diff(plain["paid"]) >= 0) and plain["paid"][-1] < natural[-1]
+    pi = np.exp(np.log(pi0) + 0.1 * pi0 * np.where(paid, *clock.binary_advantages(0.01)))
+    assert plain["paid"][1] == pytest.approx(pi[paid].sum() / pi.sum())
+    # the likelier member of the paid set gains on the other: pi_0's weights inside the set are not kept
+    assert plain["quality"][-1] / plain["paid"][-1] < (0.001 * 1.0 + 0.009 * 0.8) / 0.01

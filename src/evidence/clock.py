@@ -145,3 +145,22 @@ def reaches(times: Sequence[float], curve: Sequence[float], level: float) -> flo
     if i == 0:
         return float(t[0])
     return float(t[i - 1] + (level - q[i - 1]) / (q[i] - q[i - 1]) * (t[i] - t[i - 1]))
+
+
+def plain_binary_path(
+    pi0: np.ndarray, paid: np.ndarray, s: np.ndarray, steps: int, dt: float = DT, k: int = K, eps: float = EPS
+) -> dict[str, np.ndarray]:
+    """The plain-gradient form for a binary reward (the theory's remark; D2c): each candidate's logit moves by
+    dt · pi(c) · a_k(c), so the step is damped by the candidate's own probability and pi_0's weights inside the paid
+    set are not kept. Quality and the paid set's mass at times 0, dt, ..., steps·dt; its time is not the natural
+    form's, so only ratios of its times are compared."""
+    theta = np.log(pi0)
+    out = {"quality": np.empty(steps + 1), "paid": np.empty(steps + 1)}
+    for i in range(steps + 1):
+        pi = np.exp(theta - theta.max())
+        pi /= pi.sum()
+        out["quality"][i], out["paid"][i] = pi @ s, pi[paid].sum()
+        if i < steps:
+            on, off = binary_advantages(out["paid"][i], k, eps)
+            theta = theta + dt * pi * np.where(paid, on, off)
+    return out
