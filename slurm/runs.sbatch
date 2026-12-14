@@ -17,6 +17,14 @@ export PYTHONPATH="src${PYTHONPATH:+:$PYTHONPATH}" HF_HUB_OFFLINE="${HF_HUB_OFFL
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 out="${OUT:-runs}" python="${PYTHON:-python}" i=0 failed=0
 grep -q '^[^#]' "$RUNS" || { echo "no runs in $RUNS"; exit 1; }
+# A run list locked by a protocol (a lock.json beside it) runs only on the code that the lock names: a run started from
+# other code would be rejected by the analysis only after its GPU hours were spent.
+lock="$(dirname "$RUNS")/lock.json"
+if [[ -e "$lock" ]]; then
+  want="$("$python" -c 'import json, sys; print(json.load(open(sys.argv[1]))["code"])' "$lock")"
+  have="$("$python" -c 'from evidence import code_id; print(code_id())')"
+  [[ "$want" == "$have" ]] || { echo "the code id is $have; $lock names $want: check out the locked code"; exit 1; }
+fi
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
 while IFS=$'\t' read -r name args; do
   # ONLY is a pattern, so it is not quoted
