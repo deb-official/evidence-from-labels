@@ -225,7 +225,9 @@ def test_family_a_reads_passes_and_predicts_every_form(corpus, tmp_path, sampled
     if sampled:
         assert 0.5 < got["g0"] < 1 and got["per_level"][got["levels"][0]]["count_updates"] > 0
         b = got["family_b"]
-        assert b["G"] == [8, 4, 16] and b["flat"] == {"G4": 1.0, "G16": 1.0}
+        assert b["G"] == [8, 2, 4, 16] and b["flat"] == {"G2": 1.0, "G4": 1.0, "G16": 1.0}
+        assert b["N"] == [256, 64, 1024] and b["n_forms"]["count"] == {"N64": 4.0, "N1024": 0.25}
+        assert set(b["n_chances"]["table"]) == {"flat", "root", "count"}
         if b["count"]["G4"] is not None and b["clock"]["G4"] is not None:
             assert set(b["chances"]["table"]) == {"clock", "count", "flat"} == set(b["chances_sgd"]["table"])
     else:
@@ -308,7 +310,7 @@ def test_the_win_from_samples_is_unbiased_and_the_count_s_ratios_are_on_the_othe
     assert got["G4"] < 1 < got["G16"]
     w = {g: clock.win_from_samples(paid, of, g) for g in (4, 8, 16)}
     assert got["G4"] == pytest.approx(4 * w[8] / (8 * w[4]))
-    assert clock.count_ratios([0] * 10, of) == {"G4": None, "G16": None}
+    assert clock.count_ratios([0] * 10, of) == {"G2": None, "G4": None, "G16": None}
 
 
 def test_b_chances_pick_each_form_when_it_is_the_truth():
@@ -430,7 +432,7 @@ def test_sgd_rate_is_the_geometric_mean_of_the_measuring_run_s_rates(tmp_path):
 
     fa = {"L": 24, "family_b": {"level": 16}}
     config = {"arm": "topk", "top_k": 16, "top_words": 24, "k": 8, "prompts": 32, "optimizer": "sgd", "lr": 0.0}
-    config |= {"steps": clock.SGD_BATCHES, "code": code_id()}
+    config |= {"steps": clock.SGD_BATCHES, "code": code_id(), "clip": 0.0}
     (tmp_path / "config.json").write_text(json.dumps(config))
     rates = [0.5, 2.0] * (clock.SGD_BATCHES // 2)
     (tmp_path / "steps.jsonl").write_text(

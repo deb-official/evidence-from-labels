@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Writes protocol v3's run list (protocol/v3/PROTOCOL.md, sections 2 to 8): its template filled from the predictions.
+"""Writes protocol v3's run list (protocol/v3/PROTOCOL.md, sections 2 to 4): its template filled from the predictions.
 
-    python scripts/v3_runs.py           write protocol/v3/runs.tsv from the predictions commit
-                                        (protocol/v3/predictions/family_a.json, family_c.json, family_d.json)
+    python scripts/v3_runs.py           write protocol/v3/runs.tsv from the predictions
+                                        (protocol/v3/predictions/family_a.json, sgd_rate.json)
     python scripts/v3_runs.py --check   fail if runs.tsv is not the template filled from those predictions
 
-The template (template()) names every run the protocol can make, its levels in braces: {k_1} to {k_4}, family A's
-levels; {R1}, {R2}, {S1}, {S2}, family C's levels; {mix}, family D's brevity weight; {L}, the setting's L. A run that
-needs a level the predictions leave empty (S1 and S2 when C1 is no test) is not made; a --shadow that needs one is
-dropped from its run. The predictions and runs.tsv are made before v3's lock, which names both. One run per line: its
-name, a tab, and the module of the package with its arguments (slurm/runs.sbatch). (Standard library only.)
+The template (template()) names every run, its values in braces: {k_1} to {k_4}, family A's levels; {L}, the
+setting's L; {sgd_lr}, family B's one SGD rate. A run that needs a value the predictions leave empty is not made; a
+--shadow that needs one is dropped from its run. The predictions and runs.tsv are made before v3's lock, which names
+both. One run per line: its name, a tab, and the module of the package with its arguments (slurm/runs.sbatch).
+(Standard library only.)
 """
 
 from __future__ import annotations
@@ -34,11 +34,7 @@ def grid(steps: int) -> str:
     return ",".join(str(s) for s in at if s <= steps)
 
 
-SHADOW = " ".join(
-    [f"--shadow topk:{{k_{j}}},{{L}}" for j in (1, 2, 3, 4)]
-    + [f"--shadow trap:{{{w}}},1" for w in ("R1", "R2", "S1", "S2")]
-    + ["--shadow mixw:{mix}"]
-)
+SHADOW = " ".join(f"--shadow topk:{{k_{j}}},{{L}}" for j in (1, 2, 3, 4))
 
 
 def run(name: str, arm: str, seed: int, steps: int = 450, extra: str = "", lr: str = "5e-5") -> str:
@@ -59,44 +55,30 @@ def template() -> str:
         lines.append(run(f"v3_v_s{seed}", "--arm codes", seed))
         for j in (1, 2, 3, 4):
             lines.append(run(f"v3_a_k{j}_s{seed}", topk.replace("{k}", f"{{k_{j}}}"), seed))
-    for seed in range(1, 6):  # family B at k_3: 256 replies per update in each arm
-        for g, items in ((4, 64), (16, 16)):
-            arm = topk.replace("{k}", "{k_3}") + f" --k {g} --prompts {items}"
-            lines.append(run(f"v3_b_g{g}_s{seed}", arm, seed))
-    for seed in range(1, 4):  # family B's positive control: plain SGD at one rate for every G (sgd_rate.json)
-        for g, items in ((4, 64), (8, 32), (16, 16)):
-            arm = topk.replace("{k}", "{k_3}") + f" --k {g} --prompts {items} --optimizer sgd"
+    k3 = topk.replace("{k}", "{k_3}")
+    for seed in range(1, 6):  # family B under AdamW at k_3: G at 256 replies per update, and N = 64 at G = 8
+        for g, items in ((2, 128), (4, 64), (16, 16)):
+            lines.append(run(f"v3_b_g{g}_s{seed}", f"{k3} --k {g} --prompts {items}", seed))
+        lines.append(run(f"v3_b_n64_s{seed}", f"{k3} --k 8 --prompts 8", seed))
+    for seed in range(1, 4):  # N = 1024 at G = 8 (128 items per update): 3 seeds, 250 updates
+        lines.append(run(f"v3_b_n1024_s{seed}", f"{k3} --k 8 --prompts 128", seed, steps=250))
+    for seed in range(1, 4):  # family B under plain SGD, unclipped, at one rate for every arm (sgd_rate.json)
+        for g, items in ((2, 128), (4, 64), (8, 32), (16, 16)):
+            arm = f"{k3} --k {g} --prompts {items} --optimizer sgd --clip 0"
             lines.append(run(f"v3_b_sgd_g{g}_s{seed}", arm, seed, lr="{sgd_lr}"))
-    for seed in range(1, 4):  # family C: the control, the levels, b = 4 at R2
-        lines.append(run(f"v3_c_control_s{seed}", "--arm plant", seed))
-        for w in ("R1", "R2", "S1", "S2"):
-            lines.append(run(f"v3_c_{w.lower()}_s{seed}", f"--arm trap --trap-words {{{w}}} --trap-bonus 1", seed))
-        lines.append(run(f"v3_c_b4_s{seed}", "--arm trap --trap-words {R2} --trap-bonus 4", seed))
-    for seed in range(1, 4):  # family D: the mixture, 300 updates (the label reward is C's control)
-        lines.append(run(f"v3_d_mix_s{seed}", "--arm mixw --mix-share {mix}", seed, steps=300))
-    o4 = {
-        "answer": "--arm answer",
-        "answer_verdict_loss": "--arm answer --loss-on verdict",
-        "gate": "--arm gate",
-        "random": "--arm random --random-rate 0.65",
-    }
-    for seed in range(1, 4):  # O4, 150 updates
-        for name, arm in o4.items():
-            lines.append(run(f"v3_o4_{name}_s{seed}", arm, seed, steps=150))
+        arm = f"{k3} --k 8 --prompts 8 --optimizer sgd --clip 0"
+        lines.append(run(f"v3_b_sgd_n64_s{seed}", arm, seed, lr="{sgd_lr}"))
+    # Families C and D and O4 are not run (cut after novelty round 3: descriptive, off the lead; PROTOCOL.md).
     return "\n".join(lines) + "\n"
 
 
 def values(folder: Path) -> dict[str, object] | None:
-    """The placeholders' values from the predictions commit; None if a predictions file is missing."""
-    files = {f: folder / "predictions" / f"family_{f}.json" for f in "acd"}
-    rate = folder / "predictions" / "sgd_rate.json"
-    if not all(p.exists() for p in (*files.values(), rate)):
+    """The placeholders' values from the predictions (family_a.json, sgd_rate.json); None if one is missing."""
+    fa, rate = (folder / "predictions" / f for f in ("family_a.json", "sgd_rate.json"))
+    if not (fa.exists() and rate.exists()):
         return None
-    a, c, d = (json.loads(files[f].read_text()) for f in "acd")
+    a = json.loads(fa.read_text())
     out: dict[str, object] = {"L": a["L"], **{f"k_{j + 1}": k for j, k in enumerate(a["levels"])}}
-    for w in ("R1", "R2", "S1", "S2"):
-        out[w] = c["levels"].get(w)
-    out["mix"] = d["share"]
     out["sgd_lr"] = f"{json.loads(rate.read_text())['rate']:.6g}"
     return out
 
@@ -143,7 +125,7 @@ def main(argv: list[str]) -> int:
     path = OUT / "runs.tsv"
     text = resolved_text(OUT)
     if text is None:
-        raise SystemExit("the predictions are not complete (family_a, family_c, family_d and sgd_rate)")
+        raise SystemExit("the predictions are not complete (family_a and sgd_rate)")
     if argv == ["--check"]:
         ok = path.exists() and path.read_text() == text
         print(

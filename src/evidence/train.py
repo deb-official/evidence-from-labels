@@ -37,6 +37,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import platform
 import random
 import time
@@ -100,6 +101,7 @@ def common(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--steps", type=int, default=150)
     ap.add_argument("--prompts", type=int, default=32, help="items per update")
     ap.add_argument("--lr", type=float, default=5e-5)
+    ap.add_argument("--clip", type=float, default=1.0, help="the gradient's largest norm (0: not clipped)")
     ap.add_argument(
         "--optimizer",
         choices=("adamw", "sgd"),
@@ -617,7 +619,15 @@ def main(argv: list[str] | None = None) -> None:
         scored = time.time()
         keep = verdict_lines(policy.tok, replies.reply, replies.reply_mask) if a.loss_on == "verdict" else None
         info = grpo.update(
-            policy, run.optimizer, run.params, replies, rewards, budget=a.budget, keep=keep, before_step=run.before_step
+            policy,
+            run.optimizer,
+            run.params,
+            replies,
+            rewards,
+            max_norm=a.clip if a.clip > 0 else math.inf,
+            budget=a.budget,
+            keep=keep,
+            before_step=run.before_step,
         )
         updated = time.time()
         flat = [(x, r) for x, rs in zip(batch, parsed, strict=True) for r in rs]

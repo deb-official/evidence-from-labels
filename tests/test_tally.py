@@ -215,8 +215,9 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
         for j, k in enumerate(levels, 1)
         for s in (1, 2)
     ]
-    sgd = f"--arm topk --top-k 3 --top-words {L} --optimizer sgd --seed 1"
+    sgd = f"--arm topk --top-k 3 --top-words {L} --optimizer sgd --clip 0 --seed 1"
     lines += [f"v3_b_sgd_g{g}_s1\ttrain {common} {sgd} --k {g} --prompts {32 * 8 // g}" for g in (4, 8, 16)]
+    lines += [f"v3_b_n64_s1\ttrain {common} --arm topk --top-k 3 --top-words {L} --k 8 --prompts 8 --seed 1"]
     lines += [f"v3_c_control_s1\ttrain {common} --arm plant --seed 1"]
     lines += [f"v3_c_r2_s1\ttrain {common} --arm trap --trap-words 2 --trap-bonus 1 --seed 1"]
     lines += [f"v3_o4_answer_s{s}\ttrain {common} --arm answer --seed {s}" for s in (1, 2)]
@@ -242,7 +243,7 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
         (folder / "done").write_text("")
 
     switch = {"v": 99, "c_control": 99, "c_r2": 10, "o4_answer": 0, "o4_gate": 99}
-    switch |= {f"a_k{j}": 50 - 10 * j for j in levels} | {"b_sgd_g4": 30, "b_sgd_g8": 20, "b_sgd_g16": 10}
+    switch |= {f"a_k{j}": 50 - 10 * j for j in levels} | {"b_sgd_g4": 30, "b_sgd_g8": 20, "b_sgd_g16": 10, "b_n64": 30}
     for name, a in predict.listed_runs(planned):
         made(name, a, switch[tally.NAME.fullmatch(name)["cell"]])
     (runs / "v3_o4_gate_s1" / "done").unlink()  # not finished
@@ -277,6 +278,7 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
             "clock": {"G4": 1.5, "G16": 0.7},
             "count": {"G4": 0.5, "G16": 1.8},
             "flat": {"G4": 1, "G16": 1},
+            "n_forms": {"flat": {"N64": 1.0}, "root": {"N64": 2.0}, "count": {"N64": 4.0}},
         },
     }
     fc = {"levels": {"R1": None, "R2": 2}, "b4_level": "R2", "c1_is_a_test": False, "rho_G": 0.8, "rho_R": 0.25}
@@ -289,11 +291,14 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
     assert {"D2a", "D2b", "c_dial", "D2c", "A4b"} <= set(a)
     assert "B1" not in got["family_b"]  # no G = 4 or 16 runs
     assert got["family_b"]["B1_sgd"]["observed"][0][0] > 1 > got["family_b"]["B1_sgd"]["observed"][1][0]
-    assert got["family_b"]["mu"][8] == 0.5 and got["family_b"]["flat_correction"] == {4: None, 16: None}
+    assert got["family_b"]["mu"]["b_g8"] == 0.5
+    assert got["family_b"]["flat_correction"] == {2: None, 4: None, 16: None}
     c = got["family_c"]
     assert c["divergence"]["r2"][1] <= 10 or c["divergence"]["r2"][1] == INF
     assert "C1" not in c and c["C1_description"]["runs"] == 1 and "family_d" not in got
-    assert got["joint"]["row"] in tally.JOINT and got["family_b"]["sgd_clipped"][8] == {1: 0.0}
+    assert got["joint"]["row"] in tally.JOINT and got["family_b"]["clipped"]["b_sgd_g8"] == {1: 0.0}
+    assert got["family_b"]["BN"]["N"] == [64] and got["family_b"]["BN"]["chosen"] in ("flat", "root", "count", None)
+    assert set(got["family_b"]["dissociation"]) == {"adamw_G", "adamw_N", "sgd_G", "sgd_N"}
     gone = runs.parent / "gone"
     (runs / "v3_v_s1").rename(gone)
     (runs / "v3_v_s2" / "done").unlink()

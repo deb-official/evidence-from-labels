@@ -263,19 +263,22 @@ def a4b(
 
 
 def b1(
-    take_off: Mapping[int, Mapping[int, float]], forms: Mapping[str, Mapping[str, float | None]], base: int = 8
+    take_off: Mapping[int, Mapping[int, float]],
+    forms: Mapping[str, Mapping[str, float | None]],
+    base: int = 8,
+    key: str = "G",
 ) -> dict:
-    """B1: the ratios of seed-median take-offs at each group size G to G = base's, and the form (clock, count, flat;
-    each {"G4": ..., "G16": ...} from the commit) with the smallest sum of squared log errors. A censored median makes
-    no choice."""
+    """B1 (and BN, key "N"): the ratios of seed-median take-offs at each size (group size G, or replies per update N)
+    to the base's, and the form (each {"G4": ..., "G16": ...} from the commit) with the smallest sum of squared log
+    errors, over the sizes that have runs. A censored median makes no choice."""
     sizes = sorted(g for g in take_off if g != base)
     got = bounded(take_off, sizes, base)
     obs = got if got is not None else [None] * len(sizes)
-    preds = {n: (None if f is None else [f[f"G{g}"] for g in sizes]) for n, f in forms.items()}
+    preds = {n: (None if f is None else [f[f"{key}{g}"] for g in sizes]) for n, f in forms.items()}
     return {
-        "G": sizes,
+        key: sizes,
         "observed": obs,
-        "intervals": ratio_intervals(take_off, sizes, base, "v3/b1"),
+        "intervals": ratio_intervals(take_off, sizes, base, f"v3/b1/{key}"),
         **nearest(obs, preds),
     }
 
@@ -502,7 +505,8 @@ def c1(
 # -- the driver: the finished runs' folders to every criterion above ---------------------------------------------------
 
 NAME = re.compile(
-    r"v3_(?P<cell>v|a_k[1-4]|b_g(?:4|16)|b_sgd_g(?:4|8|16)|c_(?:control|r1|r2|s1|s2|b4)|d_mix|o4_[a-z_]+)_s(?P<seed>\d+)"
+    r"v3_(?P<cell>v|a_k[1-4]|b_g(?:2|4|16)|b_n(?:64|1024)|b_sgd_g(?:2|4|8|16)|b_sgd_n64"
+    r"|c_(?:control|r1|r2|s1|s2|b4)|d_mix|o4_[a-z_]+)_s(?P<seed>\d+)"
 )
 B_BASE = 8  # family B's G = 8 arm is family A's k_3 cell
 O4_AT = 150  # O4's update, its runs' last
@@ -678,7 +682,14 @@ def per_level(pred: Mapping, k: int) -> Mapping:
     return got[str(k)] if str(k) in got else got[k]
 
 
-def v3(planned: object, runs: object, allowed: Sequence[str], fa: Mapping, fc: Mapping, fd: Mapping | None) -> dict:
+def v3(
+    planned: object,
+    runs: object,
+    allowed: Sequence[str],
+    fa: Mapping,
+    fc: Mapping | None = None,
+    fd: Mapping | None = None,
+) -> dict:
     """Every v3 tally from the finished runs, against the predictions commit (fa, fc, fd: clock.family_a, family_c,
     family_d). Family A: per level and seed the dev quote F1 and the paid share's take-off; A1 to A4 in their order
     (regime.family_a_tests, A4 from a4_inputs and regime.per_item), D2a, D2b, c_dial, D2c and A4b. Family B: B1 on
@@ -749,41 +760,63 @@ def v3(planned: object, runs: object, allowed: Sequence[str], fa: Mapping, fc: M
             a_out["A4c"] = a4c({k: a4[k]["u"] for k in levels}, {k: a4[k]["gaps"] for k in levels}, times)
     out["family_a"] = a_out
 
-    # family B
+    # family B: the group size G at 256 replies per update and the replies per update N at G = 8, under AdamW and
+    # under plain SGD (one rate, unclipped); G = 8 at N = 256 under AdamW is family A's k_3 cell
     fb = fa["family_b"]
     k3 = fb["level"]
     s_max3 = per_level(fa, k3)["s_max"]
-    b_take = {B_BASE: take.get(k3, {})}
-    mixed = {B_BASE: {s: mixed_early(folder) for s, folder in level_runs.get(k3, {}).items()}}
-    for g in (4, 16):
-        runs_ = cells.get(f"b_g{g}", {})
+    arms = {  # cell -> (optimizer, G, items per update)
+        **{f"b_g{g}": ("adamw", g, 256 // g) for g in (2, 4, 16)},
+        **{f"b_n{n}": ("adamw", 8, n // 8) for n in (64, 1024)},
+        **{f"b_sgd_g{g}": ("sgd", g, 256 // g) for g in (2, 4, 8, 16)},
+        "b_sgd_n64": ("sgd", 8, 8),
+    }
+    took: dict = {"b_g8": take.get(k3, {})}
+    runs_b: dict = {"b_g8": {s: (f, cells["a_k3"][s][1]) for s, f in level_runs.get(k3, {}).items()}}
+    for cell, (opt, g, items) in arms.items():
+        runs_ = cells.get(cell, {})
         for s, (_, a) in runs_.items():
-            if (a.k, a.top_k, a.optimizer) != (g, k3, "adamw"):
-                raise ValueError(f"family B's G = {g} arm, seed {s}: ran groups of {a.k} at top-k {a.top_k}")
-        b_take[g] = {s: checked_take_off(f, a, xs, k3, L, s_max3, cuts) for s, (f, a) in runs_.items()}
-        mixed[g] = {s: mixed_early(f) for s, (f, _) in runs_.items()}
-    mu = {g: float(np.mean(list(v.values()))) if v and None not in v.values() else None for g, v in mixed.items()}
-    b_out: dict = {"take_off": b_take, "mixed_groups_0_24": mixed, "mu": mu}
-    sgd: dict = {}
-    for g in (4, B_BASE, 16):
-        runs_ = cells.get(f"b_sgd_g{g}", {})
-        for s, (_, a) in runs_.items():
-            if (a.k, a.top_k, a.optimizer) != (g, k3, "sgd"):
-                raise ValueError(f"family B's SGD arm at G = {g}, seed {s}: ran {a.optimizer}, {a.k}, top-k {a.top_k}")
-        sgd[g] = {s: checked_take_off(f, a, xs, k3, L, s_max3, cuts) for s, (f, a) in runs_.items()}
-        b_out.setdefault("sgd_clipped", {})[g] = {  # a clipped SGD step has norm lr whatever G: it cancels G too
-            s: clipped_share(f, sgd[g][s]) for s, (f, _) in runs_.items()
-        }
-    b_out["sgd_take_off"] = sgd
-    if all(sgd.values()):  # the positive control: plain SGD should not cancel G, so B1 should choose the clock
-        b_out["B1_sgd"] = b1(sgd, {n: fb[n] for n in ("clock", "count", "flat")}, base=B_BASE)
-    if mu.get(B_BASE):
+            if (a.optimizer, a.k, a.prompts, a.top_k) != (opt, g, items, k3):
+                raise ValueError(
+                    f"family B's {cell}, seed {s}: ran {a.optimizer}, G {a.k}, {a.prompts} items, k {a.top_k}"
+                )
+            if opt == "sgd" and a.clip != 0:
+                raise ValueError(f"family B's {cell}, seed {s}: SGD clipped at {a.clip}")
+        runs_b[cell] = runs_
+        took[cell] = {s: checked_take_off(f, a, xs, k3, L, s_max3, cuts) for s, (f, a) in runs_.items()}
+    clipped = {c: {s: clipped_share(f, took[c][s]) for s, (f, _) in r.items()} for c, r in runs_b.items()}
+    mixed = {c: {s: mixed_early(f) for s, (f, _) in r.items()} for c, r in runs_b.items()}
+    mu = {c: float(np.mean(list(v.values()))) if v and None not in v.values() else None for c, v in mixed.items()}
+    g_forms = {n: fb[n] for n in ("clock", "count", "flat")}
+    dials = {
+        "B1": ({g: took.get(f"b_g{g}", {}) for g in (2, 4, 8, 16)}, g_forms, B_BASE, "G"),
+        "BN": (
+            {64: took.get("b_n64", {}), 256: took["b_g8"], 1024: took.get("b_n1024", {})},
+            fb.get("n_forms"),
+            256,
+            "N",
+        ),
+        "B1_sgd": ({g: took.get(f"b_sgd_g{g}", {}) for g in (2, 4, 8, 16)}, g_forms, B_BASE, "G"),
+        "BN_sgd": ({64: took.get("b_sgd_n64", {}), 256: took.get("b_sgd_g8", {})}, fb.get("n_forms"), 256, "N"),
+    }
+    b_out: dict = {"take_off": took, "clipped": clipped, "mixed_groups_0_24": mixed, "mu": mu}
+    for name, (t, forms, base, key) in dials.items():
+        t = {size: v for size, v in t.items() if v}
+        if forms and base in t and len(t) > 1:
+            b_out[name] = b1(t, forms, base=base, key=key)
+    if mu.get("b_g8"):
         b_out["flat_correction"] = {
-            g: math.sqrt(mu[g] * (g - 1) * B_BASE / (mu[B_BASE] * (B_BASE - 1) * g)) if mu.get(g) else None
-            for g in (4, 16)
+            g: math.sqrt(mu[f"b_g{g}"] * (g - 1) * B_BASE / (mu["b_g8"] * (B_BASE - 1) * g))
+            if mu.get(f"b_g{g}")
+            else None
+            for g in (2, 4, 16)
         }
-    if all(b_take.values()):
-        b_out["B1"] = b1(b_take, {n: fb[n] for n in ("clock", "count", "flat")}, base=B_BASE)
+    b_out["dissociation"] = {  # AdamW feels neither G (B1 flat) nor N as the count does; SGD feels G (B1-SGD clock)
+        "adamw_G": (b_out.get("B1") or {}).get("chosen"),
+        "adamw_N": (b_out.get("BN") or {}).get("chosen"),
+        "sgd_G": (b_out.get("B1_sgd") or {}).get("chosen"),
+        "sgd_N": (b_out.get("BN_sgd") or {}).get("chosen"),
+    }
     out["family_b"] = b_out
     out["joint"] = joint(
         (a_out.get("D2a") or {}).get("met"),
@@ -793,10 +826,10 @@ def v3(planned: object, runs: object, allowed: Sequence[str], fa: Mapping, fc: M
         (a_out.get("D2b") or {}).get("met"),
     )
 
-    # family C
-    lv = dict(fc["levels"])
+    # family C (not run in v3 as cut; read if its runs and predictions exist)
+    lv = dict((fc or {}).get("levels") or {})
     width = {"r1": lv.get("R1"), "r2": lv.get("R2"), "s1": lv.get("S1"), "s2": lv.get("S2")}
-    width["b4"] = lv.get(fc["b4_level"]) if fc.get("b4_level") else lv.get("R2")
+    width["b4"] = lv.get(fc["b4_level"]) if (fc or {}).get("b4_level") else lv.get("R2")
     control = cells.get("c_control", {})
     texts = {s: started(folder, set(keys)) for s, (folder, _) in control.items()}
     shares_c: dict = {}
@@ -818,14 +851,19 @@ def v3(planned: object, runs: object, allowed: Sequence[str], fa: Mapping, fc: M
                 last = max(set(mine) & set(theirs))
                 if name != "b4":
                     pairs[s, name.upper()] = (mine[last], theirs[last])
-    c_out: dict = {"W": width, "trap_shares": shares_c, "divergence": div, "c1_is_a_test": bool(fc["c1_is_a_test"])}
+    c_out: dict = {
+        "W": width,
+        "trap_shares": shares_c,
+        "divergence": div,
+        "c1_is_a_test": bool((fc or {}).get("c1_is_a_test")),
+    }
     if pairs and c_out["c1_is_a_test"]:
         c_out["C1"] = c1(pairs, ("S1", "S2"), ("R1", "R2"))
     elif pairs:  # no test: the count of sign-consistent runs, described
         got = c1(pairs, ("S1", "S2"), ("R1", "R2"))
         c_out["C1_description"] = {"count": got["count"], "runs": got["runs"]}
     if div.get("r2") and div.get("b4"):
-        c_out["D3b"] = d3b({1.0: div["r2"], 4.0: div["b4"]}, fc.get("rho_G"), fc.get("rho_R"))
+        c_out["D3b"] = d3b({1.0: div["r2"], 4.0: div["b4"]}, fc.get("rho_G"), fc.get("rho_R"))  # fc exists here
     out["family_c"] = c_out
 
     # family D and O4
@@ -857,8 +895,11 @@ def main(argv: list[str] | None = None) -> None:
     planned = a.protocol / "runs.tsv"
     named = {"planned": predict.check_named(lock, planned)}
     preds = {}
-    for f in ("a", "c", "d"):
+    for f in ("a", "c", "d"):  # C and D are cut in v3: their files may be absent
         path = a.protocol / "predictions" / f"family_{f}.json"
+        if f != "a" and not path.exists():
+            preds[f] = None
+            continue
         named[f"family_{f}"] = predict.check_named(lock, path)
         preds[f] = json.loads(path.read_text())
     got = v3(planned, a.runs, predict.allowed_codes(lock, a.codes), preds["a"], preds["c"], preds["d"])

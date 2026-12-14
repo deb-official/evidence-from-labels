@@ -747,6 +747,13 @@ def family_a(task: str, files: Sequence, L: int, out=None) -> dict:
                 **forms,
                 "chances": {"seeds": 5, "sd": B_SD, "table": b_chances(listed) if ok else None},
                 "chances_sgd": {"seeds": 3, "sd": B_SD, "table": b_chances(listed, seeds=3) if ok else None},
+                "N": [N_BASE, *N_SIZES],
+                "n_forms": n_forms(),
+                "n_chances": {
+                    "seeds": 3,
+                    "sd": B_SD,
+                    "table": b_chances({f: [v[f"N{n}"] for n in N_SIZES] for f, v in n_forms().items()}, seeds=3),
+                },
             }
     for k in chosen["levels"]:  # A4b's chance table per level: its scored forms (finite, positive ratios), 5 seeds
         a = result["per_level"][k]["a4b"]
@@ -986,7 +993,21 @@ def family_c(task: str, files: Sequence, bonus: float = 1.0, draws: int = PULL_D
     return result
 
 
-SIZES = (4, 16)  # family B's group sizes G, against groups of K
+SIZES = (2, 4, 16)  # family B's group sizes G at equal replies per update, against groups of K
+N_BASE, N_SIZES = 256, (64, 1024)  # family B's replies per update at G = K (8, 32, 128 items), against N_BASE
+
+
+def n_forms() -> dict[str, dict[str, float]]:
+    """Family B's replies-per-update dial, three forms of T(N)/T(N_BASE) at G = K: flat (the clock: the loss is a mean
+    over the batch, so N sets only the noise), root (an RMS-normalizing step whose noise falls as 1/sqrt(N)), and the
+    count, or Lyu et al.'s exposure (arXiv 2611.29651), both standing on the paid replies per update N·p: 1/N."""
+    return {
+        "flat": {f"N{n}": 1.0 for n in N_SIZES},
+        "root": {f"N{n}": math.sqrt(N_BASE / n) for n in N_SIZES},
+        "count": {f"N{n}": N_BASE / n for n in N_SIZES},
+    }
+
+
 B_SD, B_SIMS = 0.3, 200_000  # the chance table's per-run log-SD and draws
 
 
@@ -1051,9 +1072,9 @@ SGD_BATCHES = 8  # the measuring run's updates (at --lr 0 the model never moves:
 
 
 def sgd_rate(run: object, family_a: dict, out=None) -> dict:
-    """Family B's SGD rate, one for every G: from the measuring run (train --arm topk --top-k k_3 --k 8 --prompts 32
-    --optimizer sgd --lr 0 --steps SGD_BATCHES, by this code), the geometric mean over its updates of the rate that
-    matches AdamW's first step (grpo.matched_rate, logged as matched_rate in steps.jsonl)."""
+    """Family B's SGD rate, one for every arm: from the measuring run (train --arm topk --top-k k_3 --k 8 --prompts 32
+    --optimizer sgd --clip 0 --lr 0 --steps SGD_BATCHES, by this code), the geometric mean over its updates of the
+    rate that matches AdamW's first step (grpo.matched_rate, logged as matched_rate in steps.jsonl)."""
     import json
     from pathlib import Path
 
@@ -1062,7 +1083,8 @@ def sgd_rate(run: object, family_a: dict, out=None) -> dict:
     folder = Path(run)
     config = json.loads((folder / "config.json").read_text())
     want = {"arm": "topk", "top_k": family_a["family_b"]["level"], "top_words": family_a["L"], "k": 8, "prompts": 32}
-    want |= {"optimizer": "sgd", "lr": 0.0, "steps": SGD_BATCHES}
+    want |= {"optimizer": "sgd", "lr": 0.0, "steps": SGD_BATCHES, "clip": 0.0}  # SGD runs unclipped (a clipped step
+    # has norm lr whatever G, which cancels G too)
     if odd := sorted(k for k, v in want.items() if config.get(k) != v):
         raise ValueError(f"{folder}: not the measuring run ({', '.join(odd)} differ)")
     if config.get("code") != code_id():
