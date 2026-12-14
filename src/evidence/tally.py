@@ -103,7 +103,8 @@ def nearest(observed: Sequence, forms: Mapping[str, Sequence[float | None]]) -> 
     scored = {n: e for n, e in errors.items() if e is not None}
     best = min(scored.values()) if scored else None
     winners = [n for n, e in scored.items() if best is not None and e <= best + 1e-12]
-    return {"errors": errors, "chosen": winners[0] if len(winners) == 1 else None}
+    chosen = winners[0] if len(winners) == 1 and len(scored) >= 2 else None  # a choice needs two forms scored
+    return {"errors": errors, "chosen": chosen}
 
 
 def d2a(take_off: Mapping[int, Mapping[int, float]], predicted: Sequence[float], page_p: float) -> dict:
@@ -500,7 +501,7 @@ def take_off(shares: Mapping[int, float], s_max: float) -> float:
     steps = sorted(shares)
     if not steps or steps[0] != 0:
         raise ValueError("a run's paid shares need its evaluation at update 0")
-    return first_time(steps, [shares[s] for s in steps], (shares[0] + s_max) / 2)
+    return first_time(steps, [shares[s] for s in steps], (shares[0] + s_max) / 2 - 1e-12)  # a tie reaches it
 
 
 def trap_shares(texts: Mapping[int, Mapping[str, str]], xs: Mapping[str, object], w: int) -> dict[int, float]:
@@ -552,6 +553,59 @@ def finished(planned: object, runs: object, allowed: Sequence[str]) -> dict:
     return {"cells": cells, "not_finished": missing, "failed": failed}
 
 
+def checked_take_off(folder: object, a: object, xs: Mapping, k: int, L: int, s_max: float, cuts: dict) -> float:
+    """A topk run's take-off at level k, its saved replies checked first: one per probe yes item at each evaluation
+    (started), and the evaluations those of its --eval-at."""
+    got = started(folder, set(xs))
+    if sorted(got) != sorted(a.eval_at):
+        raise ValueError(f"{folder}: saved replies at {sorted(got)}, not at its --eval-at {sorted(a.eval_at)}")
+    return take_off(paid_shares(paid_by_step(folder, xs, k, L, cuts), sorted(xs)), s_max)
+
+
+def clipped_share(folder: object, upto: float, clip: float = 1.0) -> float | None:
+    """The share of a run's updates up to `upto` (its take-off; all if censored) whose gradient norm was clipped."""
+    import json
+    from pathlib import Path
+
+    rows = [json.loads(line) for line in (Path(folder) / "steps.jsonl").read_text().splitlines() if line]
+    norms = [r["grad_norm"] for r in rows if r.get("step", 0) <= upto and r.get("grad_norm")]
+    return float(np.mean([n > clip for n in norms])) if norms else None
+
+
+JOINT = {  # section 1's decision table: (D2a met, D2c's form, B1's form, B1-SGD's form) -> the call
+    "supported_cause_optimizer": "(log, flat) supported, with the optimizer as the cause (B1-SGD chose the clock)",
+    "supported_cause_open": "(log, flat) supported; the cause is open (B1-SGD chose flat too)",
+    "supported_control_uninformative": "(log, flat) supported; the SGD control is uninformative (no choice or count)",
+    "log_scale": "(log, scale): the dial's form holds; the optimizer does not cancel G",
+    "log_count": "(log, count): the flat half is refuted",
+    "log_no_b": "the dial's form holds; family B makes no call",
+    "log_ratios_off": "not supported: log is the nearest form, but its ratios are not within 1.5",
+    "count": "the count's rival on the dial",
+    "linear": "the linear form",
+    "flat": "no dial: refuted",
+    "no_call": "no call (D2c made no choice)",
+}
+
+
+def joint(d2a_met: bool | None, d2c: str | None, b1_form: str | None, b1_sgd: str | None) -> dict:
+    """The joint call (section 1's table) from D2a, D2c, B1 and B1-SGD."""
+    if d2c is None:
+        row = "no_call"
+    elif d2c != "log":
+        row = d2c
+    elif not d2a_met:
+        row = "log_ratios_off"
+    elif b1_form == "flat":
+        row = {"clock": "supported_cause_optimizer", "flat": "supported_cause_open"}.get(
+            b1_sgd, "supported_control_uninformative"
+        )
+    elif b1_form in ("clock", "count"):
+        row = f"log_{'scale' if b1_form == 'clock' else 'count'}"
+    else:
+        row = "log_no_b"
+    return {"row": row, "called": JOINT[row], "inputs": [d2a_met, d2c, b1_form, b1_sgd]}
+
+
 def per_level(pred: Mapping, k: int) -> Mapping:
     got = pred["per_level"]
     return got[str(k)] if str(k) in got else got[k]
@@ -587,36 +641,44 @@ def v3(planned: object, runs: object, allowed: Sequence[str], fa: Mapping, fc: M
                 raise ValueError(f"family A's level {j} is k = {k}, but seed {s} ran top-k {a.top_k}")
         level_runs[k] = {s: folder for s, (folder, _) in runs_.items()}
         s_max = per_level(fa, k)["s_max"]
-        take[k] = {
-            s: take_off(paid_shares(paid_by_step(f, xs, k, L, cuts), keys), s_max) for s, f in level_runs[k].items()
-        }
+        take[k] = {s: checked_take_off(f, a, xs, k, L, s_max, cuts) for s, (f, a) in runs_.items()}
         quote[k] = f1.get(f"a_k{j}", {})
     a_out: dict = {"take_off": take, "quote_f1": quote}
-    if all(level_runs.values()) and "v" in cells:
-        v_runs = [folder for folder, _ in cells["v"].values()]
-        predicted = {k: per_level(fa, k)["item_times_log"] for k in levels}
-        gaps = {k: per_level(fa, k)["item_gaps"] for k in levels}
-        a4 = a4_inputs(level_runs, v_runs, predicted, gaps, xs, L)
-        a4_test = regime.per_item({k: a4[k]["per_item"] for k in levels})
-        tests = regime.family_a_tests(quote, take, a4_test["p"], a3_test=bool(fa["check"]))
+    common = sorted(set.intersection(*(set(r) for r in level_runs.values()))) if levels else []
+    a_out["seeds"] = common  # every family A statistic uses the seeds that every level has
+    a_out["seeds_left_out"] = {k: sorted(set(r) - set(common)) for k, r in level_runs.items()}
+    if common:
+        take_c = {k: {s: take[k][s] for s in common} for k in levels}
+        quote_c = {k: {s: quote[k][s] for s in common} for k in levels}
+        runs_c = {k: {s: level_runs[k][s] for s in common} for k in levels}
+        a4 = a4_test = None
+        if "v" in cells:  # only A4 and A4b need V (its runs define the test items)
+            v_runs = [folder for folder, _ in cells["v"].values()]
+            predicted = {k: per_level(fa, k)["item_times_log"] for k in levels}
+            gaps = {k: per_level(fa, k)["item_gaps"] for k in levels}
+            a4 = a4_inputs(runs_c, v_runs, predicted, gaps, xs, L)
+            a4_test = regime.per_item({k: a4[k]["per_item"] for k in levels})
+        tests = regime.family_a_tests(quote_c, take_c, a4_test["p"] if a4_test else None, a3_test=bool(fa["check"]))
         page_p = next(t["p"] for t in tests if t["test"].startswith("A2"))
         tau = {k: per_level(fa, k)["tau_log"] for k in levels}
-        times = {
-            k: {"log": per_level(fa, k)["item_times_log"], "linear": per_level(fa, k)["item_times_linear"]}
-            for k in levels
-        }
         a_out |= {
             "tests": tests,
             "A4": a4_test,
-            "A4_items": {
-                k: {"test_items": len(a4[k]["test_items"]), "v_flipped": len(a4[k]["v_flipped"])} for k in levels
-            },
-            "D2a": d2a(take, fa["ratios_tau_log"], page_p),
-            "D2b": d2b(take, {k: per_level(fa, k)["tau_log_no_gate"] for k in levels}),
-            "c_dial": c_dial(take, tau),
-            "D2c": d2c(take, fa["d2c_forms"]),
-            "A4b": a4b({k: a4[k]["u"] for k in levels}, {k: a4[k]["gaps"] for k in levels}, times),
+            "D2a": d2a(take_c, fa["ratios_tau_log"], page_p),
+            "D2b": d2b(take_c, {k: per_level(fa, k)["tau_log_no_gate"] for k in levels}),
+            "c_dial": c_dial(take_c, tau),
+            "D2c": d2c(take_c, fa["d2c_forms"]),
         }
+        if a4 is not None:
+            times = {
+                k: {"log": per_level(fa, k)["item_times_log"], "linear": per_level(fa, k)["item_times_linear"]}
+                for k in levels
+            }
+            a_out["A4_items"] = {
+                k: {"test_items": len(a4[k]["test_items"]), "v_flipped": len(a4[k]["v_flipped"])} for k in levels
+            }
+            a_out["A4_v_runs"] = len(cells["v"])  # more V runs, fewer test items
+            a_out["A4b"] = a4b({k: a4[k]["u"] for k in levels}, {k: a4[k]["gaps"] for k in levels}, times)
     out["family_a"] = a_out
 
     # family B
@@ -630,10 +692,7 @@ def v3(planned: object, runs: object, allowed: Sequence[str], fa: Mapping, fc: M
         for s, (_, a) in runs_.items():
             if (a.k, a.top_k, a.optimizer) != (g, k3, "adamw"):
                 raise ValueError(f"family B's G = {g} arm, seed {s}: ran groups of {a.k} at top-k {a.top_k}")
-        b_take[g] = {
-            s: take_off(paid_shares(paid_by_step(f, xs, k3, L, cuts), keys), per_level(fa, k3)["s_max"])
-            for s, (f, _) in runs_.items()
-        }
+        b_take[g] = {s: checked_take_off(f, a, xs, k3, L, s_max3, cuts) for s, (f, a) in runs_.items()}
         mixed[g] = {s: mixed_early(f) for s, (f, _) in runs_.items()}
     mu = {g: float(np.mean(list(v.values()))) if v and None not in v.values() else None for g, v in mixed.items()}
     b_out: dict = {"take_off": b_take, "mixed_groups_0_24": mixed, "mu": mu}
@@ -643,8 +702,9 @@ def v3(planned: object, runs: object, allowed: Sequence[str], fa: Mapping, fc: M
         for s, (_, a) in runs_.items():
             if (a.k, a.top_k, a.optimizer) != (g, k3, "sgd"):
                 raise ValueError(f"family B's SGD arm at G = {g}, seed {s}: ran {a.optimizer}, {a.k}, top-k {a.top_k}")
-        sgd[g] = {
-            s: take_off(paid_shares(paid_by_step(f, xs, k3, L, cuts), keys), s_max3) for s, (f, _) in runs_.items()
+        sgd[g] = {s: checked_take_off(f, a, xs, k3, L, s_max3, cuts) for s, (f, a) in runs_.items()}
+        b_out.setdefault("sgd_clipped", {})[g] = {  # a clipped SGD step has norm lr whatever G: it cancels G too
+            s: clipped_share(f, sgd[g][s]) for s, (f, _) in runs_.items()
         }
     b_out["sgd_take_off"] = sgd
     if all(sgd.values()):  # the positive control: plain SGD should not cancel G, so B1 should choose the clock
@@ -657,6 +717,12 @@ def v3(planned: object, runs: object, allowed: Sequence[str], fa: Mapping, fc: M
     if all(b_take.values()):
         b_out["B1"] = b1(b_take, {n: fb[n] for n in ("clock", "count", "flat")}, base=B_BASE)
     out["family_b"] = b_out
+    out["joint"] = joint(
+        (a_out.get("D2a") or {}).get("met"),
+        (a_out.get("D2c") or {}).get("chosen"),
+        (b_out.get("B1") or {}).get("chosen"),
+        (b_out.get("B1_sgd") or {}).get("chosen"),
+    )
 
     # family C
     lv = dict(fc["levels"])
@@ -684,8 +750,11 @@ def v3(planned: object, runs: object, allowed: Sequence[str], fa: Mapping, fc: M
                 if name != "b4":
                     pairs[s, name.upper()] = (mine[last], theirs[last])
     c_out: dict = {"W": width, "trap_shares": shares_c, "divergence": div, "c1_is_a_test": bool(fc["c1_is_a_test"])}
-    if pairs:
+    if pairs and c_out["c1_is_a_test"]:
         c_out["C1"] = c1(pairs, ("S1", "S2"), ("R1", "R2"))
+    elif pairs:  # no test: the count of sign-consistent runs, described
+        got = c1(pairs, ("S1", "S2"), ("R1", "R2"))
+        c_out["C1_description"] = {"count": got["count"], "runs": got["runs"]}
     if div.get("r2") and div.get("b4"):
         c_out["D3b"] = d3b({1.0: div["r2"], 4.0: div["b4"]}, fc.get("rho_G"), fc.get("rho_R"))
     out["family_c"] = c_out

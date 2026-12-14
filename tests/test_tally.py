@@ -289,9 +289,45 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
     assert got["family_b"]["mu"][8] == 0.5 and got["family_b"]["flat_correction"] == {4: None, 16: None}
     c = got["family_c"]
     assert c["divergence"]["r2"][1] <= 10 or c["divergence"]["r2"][1] == INF
-    assert set(c["C1"]) >= {"count", "p", "critical"} and "family_d" not in got
+    assert "C1" not in c and c["C1_description"]["runs"] == 1 and "family_d" not in got
+    assert got["joint"]["row"] in tally.JOINT and got["family_b"]["sgd_clipped"][8] == {1: 0.0}
+    gone = runs.parent / "gone"
+    (runs / "v3_v_s1").rename(gone)
+    (runs / "v3_v_s2" / "done").unlink()
+    no_v = tally.v3(planned, runs, ["c1"], fa, fc, None)["family_a"]  # V missing: all but A4 and A4b
+    assert {"D2a", "D2c", "c_dial"} <= set(no_v) and "A4b" not in no_v and no_v["tests"][-1]["p"] is None
+    gone.rename(runs / "v3_v_s1")
+    (runs / "v3_v_s2" / "done").write_text("")
+    step = runs / "v3_a_k2_s2" / "evals" / "step_0020.jsonl.gz"
+    with gzip.open(step, "rt") as f:
+        rows = f.read().splitlines()
+    with gzip.open(step, "wt") as f:
+        f.write("\n".join(rows[1:]) + "\n")
+    with pytest.raises(ValueError, match="no reply begun as yes"):
+        tally.v3(planned, runs, ["c1"], fa, fc, None)
+    step.unlink()
+    with pytest.raises(ValueError, match="not at its --eval-at"):
+        tally.v3(planned, runs, ["c1"], fa, fc, None)
+    with gzip.open(step, "wt") as f:
+        f.write("\n".join(rows) + "\n")
     assert got["O4"]["answer"]["difference"] > 0
     cfg = json.loads((runs / "v3_a_k1_s1" / "config.json").read_text())
     (runs / "v3_a_k1_s1" / "config.json").write_text(json.dumps({**cfg, "top_k": 7}))
     with pytest.raises(ValueError, match="top_k"):
         tally.v3(planned, runs, ["c1"], fa, fc, None)
+
+
+def test_the_joint_call_follows_section_1_s_table():
+    assert tally.joint(True, "log", "flat", "clock")["row"] == "supported_cause_optimizer"
+    assert tally.joint(True, "log", "flat", "flat")["row"] == "supported_cause_open"
+    assert tally.joint(True, "log", "flat", None)["row"] == "supported_control_uninformative"
+    assert tally.joint(True, "log", "count", "clock")["row"] == "log_count"
+    assert tally.joint(True, "log", "clock", None)["row"] == "log_scale"
+    assert tally.joint(False, "log", "flat", "clock")["row"] == "log_ratios_off"
+    assert tally.joint(True, "count", "flat", "clock")["row"] == "count"
+    assert tally.joint(None, None, None, None)["row"] == "no_call"
+
+
+def test_a_choice_needs_two_forms_scored():
+    assert tally.nearest([2.0], {"log": [None], "count": [1.0]})["chosen"] is None
+    assert tally.nearest([2.0], {"log": [2.1], "count": [1.0]})["chosen"] == "log"
