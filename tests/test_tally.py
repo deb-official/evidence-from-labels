@@ -218,6 +218,7 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
     sgd = f"--arm topk --top-k 3 --top-words {L} --optimizer sgd --clip 0 --seed 1"
     lines += [f"v3_b_sgd_g{g}_s1\ttrain {common} {sgd} --k {g} --prompts {32 * 8 // g}" for g in (2, 8, 16)]
     lines += [f"v3_b_sgd_n64_s1\ttrain {common} {sgd} --k 8 --prompts 8"]
+    lines += [f"v3_b_sgd_n64_quarter_s1\ttrain {common} {sgd} --k 8 --prompts 8 --lr 1.25e-5"]
     lines += [f"v3_b_sgd_m_s1\ttrain {common} {sgd.replace('--top-k 3', '--top-k 2')} --k 8 --prompts 32"]
     lines += [f"v3_b_n64_s1\ttrain {common} --arm topk --top-k 3 --top-words {L} --k 8 --prompts 8 --seed 1"]
     lines += [f"v3_b_m_s1\ttrain {common} --arm topk --top-k 2 --top-words {L} --k 8 --prompts 32 --seed 1"]
@@ -250,7 +251,7 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
 
     switch = {"v": 99, "c_control": 99, "c_r2": 10, "o4_answer": 0, "o4_gate": 99}
     switch |= {f"a_k{j}": 50 - 10 * j for j in levels} | {"b_sgd_g2": 30, "b_sgd_g8": 20, "b_sgd_g16": 10, "b_n64": 30}
-    switch |= {"b_sgd_n64": 20, "b_sgd_m": 30, "b_lr_half": 40, "b_m": 25}
+    switch |= {"b_sgd_n64": 20, "b_sgd_m": 30, "b_lr_half": 40, "b_m": 25, "b_sgd_n64_quarter": 30}
     for name, a in predict.listed_runs(planned):
         made(name, a, switch[tally.NAME.fullmatch(name)["cell"]])
     (runs / "v3_o4_gate_s1" / "done").unlink()  # not finished
@@ -316,6 +317,8 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
     assert fb["K_censored"]["b_sgd_g8"] == {1: False} and fb["K_ratios"]["censored"]["b_sgd_g8"] is False
     assert fb["paid_early"]["b_sgd_m"] == {1: 2.0} and fb["no_mixed_share"]["b_n64"] == {1: 0.0}
     assert fb["sgd_dial_ratio"]["observed"][0] == pytest.approx(25 / 15) and fb["sgd_dial_ratio"]["predicted"] == 1.5
+    assert fb["linear_rule_sgd"]["observed"][0] == pytest.approx(25 / 15)
+    assert fb["linear_rule_sgd"]["predicted"] == {"clock": 4.0, "exposure": 4.0, "exposure_rate": 16.0}
     assert fb["BM_sgd_onset"]["chosen"] == "clock" and "BM" not in fb  # BM: no AdamW form without the noise file
     noise = {"bm": {"description": True}, "matched_adamw": 1.2, "curve": {"N64": 1.5}, "b": 300.0}
     noise |= {"dial_clock": [4.0, 3.0, 2.0, 1.0]}

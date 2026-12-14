@@ -491,15 +491,15 @@ def test_noise_curve_runs_from_flat_to_root():
     assert ch["root"] > 0.6 and ch["count"] < 0.05 and ch["curve"] == pytest.approx(ch["root"], abs=0.03)
 
 
-def exact_summary(signal: float, noise: float, n: int) -> dict:
+def exact_summary(signal: float, noise: float, n: int, updates: int = clock.SGD_BATCHES) -> dict:
     """A GradSums summary whose estimates are exactly |s|^2 = signal and c = noise at n replies per update: every
     update's |g|^2 the expected one, and the blocks' Gram matrix that of independent draws."""
-    per, blocks = clock.SGD_BATCHES // clock.NOISE_BLOCKS, clock.NOISE_BLOCKS
+    per, blocks = updates // clock.NOISE_BLOCKS, clock.NOISE_BLOCKS
     m = signal + noise / n
     gram = [
         [per * per * signal + (per * (m - signal) if i == j else 0.0) for j in range(blocks)] for i in range(blocks)
     ]
-    return {"updates": clock.SGD_BATCHES, "per_block": per, "sq_norms": [m] * clock.SGD_BATCHES, "gram": gram}
+    return {"updates": updates, "per_block": per, "sq_norms": [m] * updates, "gram": gram}
 
 
 def test_block_estimates_recover_signal_and_noise_from_gradsums():
@@ -545,9 +545,9 @@ def test_noise_scale_reads_every_measuring_cell(tmp_path):
         f = tmp_path / f"m{k}_{g}_{items}"
         f.mkdir()
         config = {"arm": "topk", "top_k": k, "top_words": 24, "k": g, "prompts": items, "optimizer": "sgd"}
-        config |= {"lr": 0.0, "steps": clock.SGD_BATCHES, "code": code_id(), "clip": 0.0}
+        config |= {"lr": 0.0, "steps": clock.measure_steps(items), "code": code_id(), "clip": 0.0}
         (f / "config.json").write_text(json.dumps(config))
-        (f / "noise.json").write_text(json.dumps(exact_summary(4.0, noise_g[g], g * items)))
+        (f / "noise.json").write_text(json.dumps(exact_summary(4.0, noise_g[g], g * items, clock.measure_steps(items))))
         folders.append(f)
     got = clock.noise_scale(folders, fa)
     assert got["b"] == pytest.approx(512.0) and got["curve"] == pytest.approx(clock.noise_curve(512.0))
@@ -568,7 +568,7 @@ def test_noise_scale_reads_every_measuring_cell(tmp_path):
     assert "log_true" in got["dial_chance_rates"] and "clock_true" not in got["dial_chance_rates"]  # plain log a truth
     with pytest.raises(ValueError, match="missing"):
         clock.noise_scale(folders[:-1], fa)
-    (folders[0] / "noise.json").write_text(json.dumps(exact_summary(-1.0, 2048.0, 64)))  # level 1: no signal
+    (folders[0] / "noise.json").write_text(json.dumps(exact_summary(-1.0, 2048.0, 64, clock.MEASURE_N64)))  # no signal
     (folders[1] / "noise.json").write_text(json.dumps(exact_summary(-1.0, 2048.0, 256)))
     worse = clock.noise_scale(folders, fa)
     assert worse["levels"]["1"]["b"] == math.inf and worse["dial_clock"] is None and "[1]" in worse["fallback"]

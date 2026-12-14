@@ -144,7 +144,14 @@ def test_a_measuring_run_keeps_its_gradient_sums(corpus, tokenizer_dir, tmp_path
     assert all(noise["gram"][i][i] == pytest.approx(noise["sq_norms"][i]) for i in range(4))  # one update a block
     assert any(q > 0 for q in noise["sq_norms"])
     sums = torch.load(out / "noise_sums.pt")
-    assert len(sums["sum"]) == len(sums["sum_sq"]) > 0
+    assert len(sums["sum"]) == len(sums["sum_sq"]) > 0 and len(sums["block_sum"]) == len(sums["block_sum_sq"]) == 4
+    keep = sums["keep"]  # LoRA's B: every other parameter (A, B per adapted layer), the ones that start at zero
+    assert keep == list(range(1, len(sums["sum"]), 2))
+    grads = [torch.load(out / "grads" / f"{t:04d}.pt") for t in range(4)]
+    for j, i in enumerate(keep):  # the saved per-update gradients add up to the sums
+        assert torch.allclose(sum(g[j] for g in grads), sums["sum"][i], atol=1e-6)
+        assert torch.allclose(sum(g[j] ** 2 for g in grads), sums["sum_sq"][i], atol=1e-6)
+    assert all(float(sums["sum"][i].abs().sum()) == 0 for i in range(0, len(sums["sum"]), 2))  # A: 0 at B = 0
 
 
 def test_arm_settings_are_checked(tokenizer_dir, tmp_path):

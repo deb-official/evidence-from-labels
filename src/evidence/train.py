@@ -581,7 +581,9 @@ def main(argv: list[str] | None = None) -> None:
         return out
 
     # a measuring run (protocol v3's noise): 8 blocks of updates at its 64 updates; fewer when the updates do not split
-    sums = grpo.GradSums(run.params, a.steps, math.gcd(a.steps, 8)) if a.lr == 0 else None
+    # round 6: each update's gradient on LoRA's B (the parameters that start at 0) saved for the replay
+    b_index = [i for i, p in enumerate(run.params) if not p.detach().any()]
+    sums = grpo.GradSums(run.params, a.steps, math.gcd(a.steps, 8), keep=b_index, folder=a.out) if a.lr == 0 else None
 
     def update(step: int, batch: list[Item]) -> dict:
         start = time.time()

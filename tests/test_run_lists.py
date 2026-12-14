@@ -136,11 +136,11 @@ def test_v3_s_run_template_parses_filled(tmp_path):
     spec = importlib.util.spec_from_file_location("v3_runs", ROOT / "scripts" / "v3_runs.py")
     v3 = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(v3)
-    levels = {"L": 24, "k_1": 1, "k_2": 4, "k_3": 16, "k_4": 64, "k_m": 2, "sgd_lr": "0.8"}
+    levels = {"L": 24, "k_1": 1, "k_2": 4, "k_3": 16, "k_4": 64, "k_m": 2, "sgd_lr": "0.8", "sgd_lr_quarter": "0.2"}
     rows = v3.resolve(v3.template(), levels)
     for name, args in rows:
         _, *argv = args.split()
         ap = train.arguments()
         a = train.checked(ap, ap.parse_args([*argv, "--out", str(tmp_path / name)]))
         assert a.k * a.prompts in (64, 256, 1024) and (a.optimizer == "adamw" or a.clip == 0)
-    assert len(rows) == 74
+    assert len(rows) == 77

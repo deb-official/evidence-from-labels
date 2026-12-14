@@ -1234,6 +1234,14 @@ def b_chances(
     return out
 
 
+MEASURE_N64 = 256  # round 6: a measuring run at N = 64 (8 items) runs this many updates, its |s|^2 the noisiest
+
+
+def measure_steps(items: int) -> int:
+    """A measuring cell's updates: MEASURE_N64 at 8 items per update (N = 64), SGD_BATCHES otherwise."""
+    return MEASURE_N64 if items == 8 else SGD_BATCHES
+
+
 SGD_BATCHES = 64  # a measuring run's updates (at --lr 0 the model never moves: the starting model's gradients)
 NOISE_BLOCKS = 8  # grpo.GradSums' blocks of updates: the jackknife's units
 JACK_Z = 1.895  # the noise scale's interval: 90%, on the log scale, Student's t with 7 degrees (8 blocks; round 6)
@@ -1363,16 +1371,16 @@ G_CANCEL = 1.25  # the noise form "cancels" G only within this factor of 1 at G 
 
 def noise_scale(runs: Sequence, family_a: dict, out=None) -> dict:
     """The gradient noise on the starting model, from the measuring runs (train --arm topk --top-k k --top-words L
-    --k G --prompts items --optimizer sgd --clip 0 --lr 0 --steps SGD_BATCHES, by this code, one per noise_cells
-    cell; k_3's G = 8, 32-item run is sgd_rate's too). Each run's noise.json (grpo.GradSums) gives the cell's |s|^2 and
-    noise per reply without bias (block_estimates); per level, b_k from its G = 8 cells (pooled_noise; k_3's from its
-    three), and at k_3 b_G from the G = 2 and 16 cells alone (the standardized advantage makes |s|^2 and the noise
-    depend on G, so no fit across G). From them: AdamW's N curve at k_3's b (noise_curve), with BN-curve's chances and
-    the curve at b's interval; per level AdamW's factor sqrt(1 + b_k/256) and the dial's clock ratios with it (tau_k
-    times the factor) and their chance rates and the three calls' chances with it; if any b_k is infinite, no factor:
-    D2a and D2c fall back to the plain log ratios, and the file says why (fallback); the G dial's noise form,
-    sqrt((1 + b_G/256)/(1 + b_8/256)), and B1's table with it; the matched pair's AdamW ratio and BM's table; and the
-    retuned N = 64 arm's prediction."""
+    --k G --prompts items --optimizer sgd --clip 0 --lr 0 --steps measure_steps(items), by this code, one per
+    noise_cells cell; k_3's G = 8, 32-item run is sgd_rate's too). Each run's noise.json (grpo.GradSums) gives the
+    cell's |s|^2 and noise per reply without bias (block_estimates); per level, b_k from its G = 8 cells
+    (pooled_noise; k_3's from its three), and at k_3 b_G from the G = 2 and 16 cells alone (the standardized
+    advantage makes |s|^2 and the noise depend on G, so no fit across G). From them: AdamW's N curve at k_3's b
+    (noise_curve), with BN-curve's chances and the curve at b's interval; per level AdamW's factor sqrt(1 + b_k/256)
+    and the dial's clock ratios with it (tau_k times the factor) and their chance rates and the three calls' chances
+    with it; if any b_k is infinite, no factor: D2a and D2c fall back to the plain log ratios, and the file says why
+    (fallback); the G dial's noise form, sqrt((1 + b_G/256)/(1 + b_8/256)), and B1's table with it; the matched
+    pair's AdamW ratio and BM's table; and the retuned N = 64 arm's prediction."""
     import json
     from pathlib import Path
 
@@ -1384,8 +1392,8 @@ def noise_scale(runs: Sequence, family_a: dict, out=None) -> dict:
     for run in runs:
         folder = Path(run)
         config = json.loads((folder / "config.json").read_text())
-        want = {"arm": "topk", "top_words": family_a["L"], "optimizer": "sgd", "lr": 0.0, "steps": SGD_BATCHES}
-        want |= {"clip": 0.0}
+        want = {"arm": "topk", "top_words": family_a["L"], "optimizer": "sgd", "lr": 0.0}
+        want |= {"clip": 0.0, "steps": measure_steps(config.get("prompts"))}
         if odd := sorted(k for k, v in want.items() if config.get(k) != v):
             raise ValueError(f"{folder}: not a measuring run ({', '.join(odd)} differ)")
         cell = (config.get("top_k"), config.get("k"), config.get("prompts"))
@@ -1396,8 +1404,9 @@ def noise_scale(runs: Sequence, family_a: dict, out=None) -> dict:
         if config.get("code") != code_id():
             raise ValueError(f"{folder}: made by code {config.get('code')}, not this code ({code_id()})")
         summary = json.loads((folder / "noise.json").read_text())
-        if summary.get("updates") != SGD_BATCHES or len(summary.get("gram", [])) != NOISE_BLOCKS:
-            raise ValueError(f"{folder}: noise.json holds {summary.get('updates')} updates, not {SGD_BATCHES}")
+        steps = measure_steps(cell[2])
+        if summary.get("updates") != steps or len(summary.get("gram", [])) != NOISE_BLOCKS:
+            raise ValueError(f"{folder}: noise.json holds {summary.get('updates')} updates, not {steps}")
         got[cell] = summary
         files += [folder / "config.json", folder / "noise.json"]
     if missing := [c for c in want_cells if c not in got]:

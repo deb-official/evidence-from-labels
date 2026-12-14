@@ -18,16 +18,19 @@ replies per update)? The exposure accounts (the count, Lyu et al.'s exposure law
 update, an earlier take-off. The policy-gradient step stands on p: the loss is a mean over the batch, so at a fixed
 learning rate N sets the step's noise, not its mean.
 
-**The claim.** Take-off does not wait for a fixed number of paid replies. At a fixed learning rate, plain SGD ignores
-the replies per update, and AdamW feels them through a square root at most, as far as the starting model's measured
-gradient noise says; the exposure laws' 1/N comes back only when the rate is retuned with the batch. Across the paid
+**The claim.** Take-off does not wait for a fixed number of paid replies. At a fixed learning rate, and to first order
+in it, plain SGD ignores the replies per update, and AdamW feels them through a square root at most, as far as the
+starting model's measured gradient noise says; the exposure laws' 1/N comes back only when the rate is retuned with the
+batch. The step's noise also drags the rewarded log-odds at second order, as rate/N under SGD: the second-order check
+(section 4, before the lock) measures that drag on the starting model, and if it is material the claim is reworded
+before the runs. Across the paid
 share p, take-off follows the clock computed from the starting model, which is sub-linear in 1/p. "A square root at
 most" and "1/N with a retuned rate" are known (Hilton et al.; Li et al., arXiv 2608.29296; Wang and Aitchison, arXiv
 2402.18824); they are the claim's explanation, not its findings. Under the square-root rule 1/N returns only where the
 step is noise-limited; under SGD with the rate cut as the batch, at any noise. Scope: many paid replies arrive before
 take-off (K, reported), though in the sparse cells most single updates hold none (on development, by the sampled
-replies training pays, an update at N = 256 holds no paid reply .78 of the time at k_1; section 4), and SGD's flatness
-in N holds to first order in the rate. **p**, in this file, is the starting model's paid share among an item's
+replies training pays, an update at N = 256 holds no paid reply .78 of the time at k_1, and one at N = 64 .65 of the
+time at k_3; section 1's last paragraph). **p**, in this file, is the starting model's paid share among an item's
 candidates (clock.family_a's start_share); the share of sampled replies that training pays (sampled_share, about half
 of p on development) is printed beside it at every level, and "paid replies per update" always means the sampled one.
 
@@ -37,7 +40,9 @@ of p on development) is printed beside it at every level, and "paid replies per 
   replies seen by take-off, which the exposure laws hold constant and the clock lets grow with N), the matched-exposure
   pairs (BM, BM-SGD) and the rate cross (B-lr, and N = 64 at half the rate).
 - **G** (B1 under AdamW, B1-SGD under SGD). "The optimizer decides" if B1 chooses flat or the noise form (AdamW's
-  normalization with its noise measured at each G, section 4) and B1-SGD the clock. Predictable GRPO (arXiv
+  normalization with its noise measured at each G, section 4) and B1-SGD the clock. "AdamW cancels G" is said only if
+  B1 chooses flat, or the noise form with both its ratios within 1.25 of 1 (noise_scale.json's g_cancels); otherwise
+  the call reads "AdamW's response to G is set by its measured noise". Predictable GRPO (arXiv
   2606.30789), where G enters as a noise temperature, predicts flat in G under any optimizer: B1-SGD is the
   head-to-head with it.
 - **The dial** (D2a, D2c; D2b for "on time"; D2d per item; family A, section 3). "The clock" if D2c chooses the clock's
@@ -46,9 +51,9 @@ of p on development) is printed beside it at every level, and "paid replies per 
 
 | Call | Rows (tally.CALLS), read top down |
 |---|---|
-| N | BN no choice: no call. BN-SGD count: N·p even under SGD, refuted. BN-SGD root: not predicted. BN count: AdamW follows N·p, SGD does not. BN flat or root with BN-SGD flat: **supported**. BN flat or root, BN-SGD no choice: AdamW only. |
-| G | B1 no choice: no call. B1 flat or noise with B1-SGD clock: **the optimizer decides**. B1 flat or noise with B1-SGD flat: G matters under neither. B1 flat or noise otherwise: the SGD arm uninformative. B1 clock: AdamW does not cancel G. B1 count: G follows the count. |
-| Dial | D2c no choice: no call. The clock's class with D2a met: **the clock** (on time if D2b is met). The clock's class without D2a: ratios off. The N·p class: p enters steeply. Linear. Flat. |
+| N | BN no choice: no call. BN-SGD count: N·p even under SGD, refuted. BN-SGD root: not predicted. BN count with BN-SGD flat: AdamW follows N·p, SGD does not. BN count, BN-SGD no choice: AdamW follows N·p, the SGD arm makes no call. BN flat or root with BN-SGD flat: **supported**. BN flat or root, BN-SGD no choice: AdamW only. |
+| G | B1 no choice: no call. B1 noise beyond 1.25 of 1 with B1-SGD clock: AdamW's response set by its noise, **the optimizer decides**; otherwise with that noise form: the SGD arm uninformative. B1 flat, or noise within 1.25, with B1-SGD clock: **the optimizer decides** (AdamW cancels G). The same with B1-SGD flat: G matters under neither. The same otherwise: the SGD arm uninformative. B1 clock: AdamW does not cancel G. B1 count: G follows the count. |
+| Dial | D2c no choice: no call. noise_scale.json's dial_near_np: a description. The clock's class with D2a met: **the clock** (on time if D2b is met, unless D2b is a description, section 3). The clock's class without D2a: ratios off. The N·p class: p enters steeply. Linear. Flat. |
 
 **Why the step stands on p.**
 - The log form comes from the natural-gradient view of the GRPO step (Prop. B in the paper). The expected change of a
@@ -105,9 +110,9 @@ of p on development) is printed beside it at every level, and "paid replies per 
 **Scope.** One task (ToxicSpans), one model (Qwen3-4B), thinking off, LoRA, one learning rate except in the rate cross.
 The paper says so.
 
-**What v3 runs: 74 runs**, plus thirteen measuring runs at a zero rate (sections 4 and 10). V and family A (25);
-family B under AdamW (27: G, N, the matched cell, half the rate, N = 64 at half the rate) and under SGD (22: G, N at
-64 and 1024, the matched cell); G = 4 was cut for the rate cross (round 4), twice the rate for the SGD leg (round 5). Families C and D and O4 (sections 5, 6 and 8) are not run in v3: their rules stay written, so that a later
+**What v3 runs: 77 runs**, plus thirteen measuring runs at a zero rate (sections 4 and 10). V and family A (25);
+family B under AdamW (27: G, N, the matched cell, half the rate, N = 64 at half the rate) and under SGD (25: G, N at
+64 and 1024, the matched cell, N = 64 at a quarter of the rate); G = 4 was cut for the rate cross (round 4), twice the rate for the SGD leg (round 5). Families C and D and O4 (sections 5, 6 and 8) are not run in v3: their rules stay written, so that a later
 version can run them as they stand, and the tally reads them only if their runs and predictions exist.
 
 **Families and error rates.** Families A and H are each tested at .05, with their tests in a fixed order, a later
@@ -300,6 +305,7 @@ exposure laws from the clock without leaning on either dial's forms: the matched
 | b_sgd_m | SGD | k_m | 8 | 32 | 256 | sgd_lr | 3 | 450 |
 | b_lr_half | AdamW | k_3 | 8 | 32 | 256 | 2.5e-5 | 3 | 450 |
 | b_n64_half | AdamW | k_3 | 8 | 8 | 64 | 2.5e-5 | 3 | 900 |
+| b_sgd_n64_quarter | SGD | k_3 | 8 | 8 | 64 | sgd_lr/4 | 3 | 1800 |
 
 G = 4 (in the round-6 design) was cut to pay for the rate cross; the G call reads G = 2, 8 and 16. Twice the rate was
 cut in round 5 to pay for the SGD leg (5 seeds at b_sgd_g8 and b_sgd_n64, and b_sgd_n1024, the bigger batch under
@@ -323,28 +329,65 @@ SGD); the rate cross reads half the rate alone.
   (256/N)^1.03, 4.17 and .24, the same choice).
 - **The noise, measured before the lock** (clock.noise_cells, clock.pooled_noise, clock.noise_scale,
   predictions/noise_scale.json). Thirteen measuring runs on the starting model, --optimizer sgd --clip 0 --lr 0
-  --steps 64, so the model never moves and each update's gradient is an independent draw at one point: at every level
+  --steps 64 (256 at N = 64, the noisiest estimate; round 6), so the model never moves and each update's gradient is
+  an independent draw at one point: at every level
   of the dial and at k_m, G = 8 with 8 and 32 items (N = 64 and 256); at k_3 also G = 8 with 128 items (N = 1024), G = 2
-  with 128 and G = 16 with 16 (N = 256). Each run keeps the gradient summed over eight blocks of eight updates and each
-  update's |g|² (grpo.GradSums: noise.json; the sums and the entrywise squares' sums in noise_sums.pt, for the forecast with no
-  fitted constant, never committed). Per cell, |s|² is the mean dot product of distinct updates' gradients (unbiased, from all pairs,
+  with 128 and G = 16 with 16 (N = 256). Each run keeps the gradient summed over eight blocks of its updates and each
+  update's |g|² (grpo.GradSums: noise.json); the blocks' sums and entrywise squares' sums in noise_sums.pt, and every
+  update's gradient on LoRA's B in grads/, for the second-order check (on the cluster only, never committed). Per cell, |s|² is the mean dot product of distinct updates' gradients (unbiased, from all pairs,
   with no difference of large means) and the noise per reply c = N·(mean |g|² − |s|²), so E|g|² = |s|² + c/N. The
   noise scale b = c/|s|² (McCandlish et al.); infinite if |s|² ≤ 0, 0 if c ≤ 0. Each estimate carries a 90%
-  interval from a leave-one-block-out jackknife on the log scale.
+  interval from a leave-one-block-out jackknife on the log scale (Student's t with 7 degrees, 1.895). Pooled cells are
+  averaged with weights in proportion to N (the N = 64 cell's |s|² is the noisiest).
   - Per level, b_k from its G = 8 cells pooled (k_3's from its three); each cell's own b is reported, which checks
     the 1/N law. At k_3, b_2 and b_16 from the G = 2 and 16 cells alone: the standardized advantage makes |s|² and the
     noise depend on G, so no fit is made across G.
   - AdamW's N ratios √((1 + b/N)/(1 + b/256)) at k_3's b (clock.noise_curve), flat for b ≪ 64 and root for b ≫ 1024,
     with the curve at b's interval. The curve assumes one ratio of noise to signal across coordinates; AdamW divides
     by coordinate, and b is LoRA's at the start (B = 0) and falls as the paid share rises; the paper says so, and
-    every AdamW run logs adam_ratio, the root mean square of its normalized step m̂/(√v̂ + ε).
+    every AdamW run logs adam_ratio, the root mean square of its normalized step m̂/(√v̂ + ε). b is also the whole
+    reward's: its signal holds the gate's and the verdict's parts, the same at every level, so b_k can come out about
+    equal across levels while the rewarded direction is far noisier at k_1; the second-order check's first-order
+    velocity in the rewarded direction (below) is set beside the b-forms, and the paper says so.
   - Per level, AdamW's factor √(1 + b_k/256); the dial's clock under AdamW is τ_k times that factor, which is D2a's
     target and D2c's clock form (section 3). **Fallback:** if any b_k is infinite, no factor is used: D2a and D2c read
     the plain log ratios, and noise_scale.json's fallback says at which levels. If the corrected clock's k_1 ratio is
     within 1.5 of the N·p law's, the dial call is reported as a description and the claim's last clause is
     reworded before the runs.
-  - The G dial's noise form (above); the matched pair's AdamW ratio and BM's table (below); the retuned N = 64 arm's
-    ratio.
+  - The G dial's noise form (above), with g_cancels, and g_fallback naming any G whose b is infinite (B1 then has
+    no noise form); the matched pair's AdamW ratio and BM's table (below); the retuned N = 64 arm's ratio.
+  - D2b's target, 13·τ_k with no gate, carries neither the noise factor nor the gate. Where a level's factor times its
+    gate ratio (τ_k over τ_k with no gate) exceeds 2 (noise_scale.json's d2b_factors), D2b would fail by construction
+    under the corrected clock; it is then reported as a description (d2b_description) and "on time" is not read.
+- **The second-order check, before the lock** (round 6; evidence.velocity, predictions/velocity.json). The N forms
+  above are first order in the rate. The step's noise also moves the rewarded log-odds at second order, on average by
+  (rate²/2)·tr(HΣ)/N per update under SGD (H the log-odds' curvature, Σ/N the gradient's covariance): a drag that goes
+  as rate/N and, at a quarter of the batch, can delay SGD's take-off where the first-order form says it does not (a
+  drag of .13 of the velocity at N = 256 gives T(64)/T(256) = 1.8). It is measured on the starting model:
+  - **The probe.** Per level, Λ̄_k: the mean over the level's probe yes items (a cut, both classes non-empty, a
+    positive gap) of the paid class's log-odds against the rest, over the candidates that hold all but 1e-3 of each
+    class's mass (at most 64 per class); q_k its gradient on LoRA's B at the measuring adapter (A's is 0 at B = 0).
+  - **The replay.** Per trained cell, the cell's measuring run's per-update gradients on B (saved on the cluster
+    only), fed in order to the trained cell's own optimizer (its rate, betas, ε, clip) acting on a shadow copy of B
+    that starts at 0; at updates 8, 16, ..., 64 Λ̄_k is read with B set to the shadow: change(t), and its linear part
+    q_k·B̃(t). The gradients are all drawn at the start, so the replay holds the optimizer's first steps, momentum,
+    the clip and the curvature along the accumulated step, noise included, and leaves out every change of the
+    gradients as the model moves. V_roll = change(64)/64; V1, the first-order velocity (−rate·q·m̂ under SGD,
+    −rate·Σ q_j m̂_j/(√v̂_j + ε) under AdamW, from the cell's block sums), beside it; each with a leave-one-block-out
+    jackknife over the eight blocks.
+  - **R0, the scope check.** Per optimizer, the replay's N ratios V_roll(256)/V_roll(N) at N = 64 and 1024, with their
+    jackknife intervals, against the first-order form (SGD: 1 and 1; AdamW: noise_curve at b). If both lie within 1.25
+    of it, the N forms stand and this file records "second-order check passed". Otherwise the replay's ratios become a
+    fourth N form for that optimizer, "replay", read by BN or BN-SGD as flat and root are, its chance table added, and
+    the claim is reworded before the runs: "the batch does not enter the mean step; its noise delays take-off by what
+    the replayed steps say". If V_roll at N = 64 under SGD is not above 0 in every jackknife replicate, the one SGD
+    rate is lowered before the lock (a cell forecast to stall is not kept). The noise drag's check: across k_3's three
+    G = 8 cells under SGD, 1 − change(64)/linear(64) should fall as 1/N; if it does not, the replay is reading
+    something else, and the paper says so.
+  - V1's ratios in the rewarded direction across the dial and G are reported beside the b-forms; if they part from
+    the b-forms by more than 1.5 at any level, the paper says which the data follow.
+  - Absolute take-off times from the replay (the nats to close over the replay's velocity, with no fitted constant)
+    are not part of this lock; if they are forecast, it is in a dated addendum before the first training run.
 - **BN-curve**, a criterion: met if both of AdamW's observed N ratios lie within a factor of 1.5 of the curve's (a
   censored median is not met). Its chance when flat, root, the count or the curve itself is the truth (5 seeds at
   N = 64 and 256, 3 at 1024, per-run log-SD .3) is in noise_scale.json (clock.curve_chances). It puts the claim "from
@@ -356,8 +399,10 @@ SGD); the rate cross reads half the rate alone.
   1024. The predictions commit records each choice's chance under each form, per-run log-SD .3, at the cell's seeds
   (B1's at 5; BN's, B1-SGD's and BN-SGD's at 3, the fewest of their cells), and the SGD tables and the matched pair's
   again at log-SD .45 (unclipped SGD at N = 64 is the noisiest arm).
-- **The matched-exposure pairs, BM and BM-SGD.** k_m is the grid level other than k_3 whose pooled paid share at the
-  start is nearest, on the log scale, to a quarter of k_3's (clock.match_level; the predictions commit's k_match). So
+- **The matched-exposure pairs, BM and BM-SGD.** k_m is the grid level other than k_3 whose sampled paid share at the
+  start is nearest, on the log scale, to a quarter of k_3's (clock.match_level on family_a's paid_share; the
+  predictions commit's k_match; the level by the share among the candidates beside it, k_match_candidates, and if the
+  two differ the paper says which is used: the sampled one, what training pays). So
   256 replies per update at k_m pay about as many replies as 64 at k_3 (on development .83 of them by the exposure law;
   by the sampled replies, 2.7 against 2.4 per update): the exposure laws put the two cells at nearly one time, the ratio
   ((256·p_m)/(64·p_3))^−1.03 (family_b's matched). The clock puts them apart by the dial under SGD, τ_m/τ_3; under AdamW
@@ -367,8 +412,10 @@ SGD); the rate cross reads half the rate alone.
   a description, not a choice, when its two forms are within a factor of 1.5** (bm's description), and the sentence
   fixed now is: "if the measured noise puts AdamW's forecast on the exposure law's number, the two agree under AdamW
   and part only under SGD". BM-SGD and BN-SGD share b_sgd_n64: BM-SGD is not a second confirmation of the N call; it
-  gives SGD a second level of the dial. Reported beside them: T(b_sgd_m)/T(b_sgd_g8), SGD's own dial ratio; BM and
-  BM-SGD on onsets too; and the paid replies per update each matched cell logged over its first 10 updates.
+  gives SGD a second level of the dial. Reported beside them: T(b_sgd_m)/T(b_sgd_g8), SGD's own dial ratio
+  (tally's sgd_dial_ratio); BM and BM-SGD on onsets too (BM_onset, BM_sgd_onset); and the paid replies per update
+  each matched cell logged over its first 10 updates (paid_early). Lyu et al.'s law, its dial ratios and the matched
+  ratio read the sampled share (paid_share; the candidates' versions beside them).
 - **The rate cross, B-lr.** T(rate)/T(5e-5) at k_3, N = 256 under AdamW, at half the rate: the clock's time is in
   units of 1/rate (2), the published exposure laws carry no rate (1) (clock.LR_FORMS; its chance table at 3 seeds in
   family_b's lr_chances). An exposure law with the rate gives 2 too, so B-lr reads "the published laws carry no rate",
@@ -376,8 +423,16 @@ SGD); the rate cross reads half the rate alone.
 - **The retuned N = 64 arm** (b_n64_half): N = 64 at half the rate, the square-root rule for a quarter of the batch,
   run to 900 updates. Reported, T(b_n64_half)/T(base) against noise_scale.json's retuned_n64: the clock's 2 × the
   curve's N = 64 ratio (4 if noise-limited, 2 if not), the published exposure law's 4, an exposure law with the rate 8.
+- **The linear rule under SGD** (b_sgd_n64_quarter): N = 64 at a quarter of the SGD rate, 3 seeds, 1800 updates
+  (evaluations every 100 after update 450). Under SGD the dynamics depend on N only through rate/N, the second-order
+  drag included, so the clock's forecast is 4 at any noise; the published exposure law says 4, an exposure law with
+  the rate 16. With b_sgd_n64 at the full rate it separates them: the clock 1 then 4, the published law 4 and 4, the
+  law with the rate 4 and 16. Reported (tally's linear_rule_sgd), with the sentence "the exposure accounts' 1/N is
+  the scaling rule: linear for SGD, a root for Adam". It also explains an SGD delay at N = 64 if one is seen.
 - **K**, reported per run: the paid replies training paid before its take-off, and before its onset (steps.jsonl's
-  paid_replies; tally.paid_seen). K is about N times the take-off, so it is BN read in the exposure laws' variable and
+  paid_replies; tally.paid_seen); a censored run's K is a lower bound (K_censored), and K to onset has its ratios too
+  (K_onset_ratios). Reported beside it: q0, the share of updates with no mixed group before take-off, which AdamW
+  skips and the noise estimate counts as zero (no_mixed_share; material at N = 64). K is about N times the take-off, so it is BN read in the exposure laws' variable and
   a second measuring channel (training's samples, not the greedy probe), not independent evidence. Its predicted ratio
   to the base under each N form is in family_b's k_forms ((N/256) × T ratio: the count's 1; SGD's flat .25 and 4;
   root .5 and 2), set beside the observed seed-median ratios (tally's K_ratios).
@@ -529,7 +584,8 @@ The paper prints the rates beside each result.
    protocol/v3/predictions/. They hold the levels, every predicted number and the chance rates, each with its provenance (the code id and the SHA-256 of the analysis files
    and of the pass files read).
 2b. The thirteen measuring runs of section 4 (clock.noise_cells: train --arm topk --top-k k --top-words L --k G
-   --prompts items --optimizer sgd --clip 0 --lr 0 --steps 64, by the code to be locked; no update moves the model).
+   --prompts items --optimizer sgd --clip 0 --lr 0 --steps 64, or 256 with 8 items (clock.measure_steps), by the code
+   to be locked; no update moves the model).
    Then `python -m evidence.clock sgd-rate` on k_3's G = 8, 32-item run, written to predictions/sgd_rate.json, and
    `python -m evidence.clock noise-scale` on all of them, written to predictions/noise_scale.json.
 2c. Before 2b, once: a development pilot on CodiEsp, one seed each, 150 updates, unclipped SGD at the rate measured
@@ -538,6 +594,12 @@ The paper prints the rates beside each result.
    and the gate rate stays above half its start. LoRA starts with B = 0, so under SGD the A matrices move little at
    first. If the base does not take off by 120, the rate's factor doubles; if a run fails the other two conditions, it
    halves; each at most once, then the pilot is run again. A change is written here, dated, before the lock.
+   **The pilot also reads the N ratio** (round 6): G = 8 with 8 and with 32 items, 3 seeds each, under SGD at that
+   rate and under AdamW at 5e-5, 250 updates. If SGD's seed-median T(64)/T(256) on development is above 1.5, the
+   second-order check's second branch applies (section 4) before the lock; the rate is not doubled again without
+   reading the ratio again.
+2d. The second-order check (section 4), after 2b and before 3: `python -m evidence.velocity probe` and `... replay`
+   on the measuring runs' saved gradients, written to predictions/velocity.json, with R0's outcome recorded here.
 3. The run list: `python scripts/v3_runs.py` fills its template's braces from the predictions into protocol/v3/runs.tsv
    (it refuses until family_a.json, sgd_rate.json and noise_scale.json all exist).
    A run that needs a value the predictions leave empty is not in it, and a --shadow that needs one is dropped.
@@ -553,7 +615,7 @@ The paper prints the rates beside each result.
    its line of runs.tsv and the lock's code id (predict.checked_config), and computes every criterion above from the
    runs' saved replies and evaluations (tally.v3). Runs not finished and runs that failed are listed and left out.
 
-If compute runs short, the cuts, in order: b_n64_half; b_n1024; b_g2 and b_sgd_g2; b_sgd_g16 (the G call's cause then
+If compute runs short, the cuts, in order: b_n64_half; b_sgd_n64_quarter; b_n1024; b_g2 and b_sgd_g2; b_sgd_g16 (the G call's cause then
 stays open); b_lr_half; seeds 4 and 5 of b_sgd_g8 and b_sgd_n64; family A to 4 seeds; the rest of family B, with
 b_sgd_n1024, b_sgd_n64, b_sgd_g8, b_sgd_m and b_m last (BN-SGD and BM-SGD, the readings of exposure that the noise
 cannot confound). A cut is written under "Changes after the lock" before the runs it removes would have started.

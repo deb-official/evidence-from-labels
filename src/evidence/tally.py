@@ -520,7 +520,7 @@ def c1(
 # -- the driver: the finished runs' folders to every criterion above ---------------------------------------------------
 
 NAME = re.compile(
-    r"v3_(?P<cell>v|a_k[1-4]|b_g(?:2|4|16)|b_n(?:64|1024)|b_sgd_g(?:2|4|8|16)|b_sgd_n(?:64|1024)|b_m|b_sgd_m"
+    r"v3_(?P<cell>v|a_k[1-4]|b_g(?:2|4|16)|b_n(?:64|1024)|b_sgd_g(?:2|4|8|16)|b_sgd_n(?:64|1024)|b_sgd_n64_quarter|b_m|b_sgd_m"
     r"|b_lr_half|b_lr_twice|b_n64_half"
     r"|c_(?:control|r1|r2|s1|s2|b4)|d_mix|o4_[a-z_]+)_s(?P<seed>\d+)"
 )
@@ -988,6 +988,7 @@ def v3(
         **{f"b_sgd_g{g}": ("sgd", g, 256 // g, k3, None) for g in (2, 8, 16)},
         "b_sgd_n64": ("sgd", 8, 8, k3, None),
         "b_sgd_n1024": ("sgd", 8, 128, k3, None),
+        "b_sgd_n64_quarter": ("sgd", 8, 8, k3, None),  # a quarter of the SGD rate (checked below)
         "b_m": ("adamw", 8, 32, km, 5e-5),
         "b_sgd_m": ("sgd", 8, 32, km, None),
         "b_lr_half": ("adamw", 8, 32, k3, 2.5e-5),
@@ -1167,6 +1168,21 @@ def v3(
         lr_t |= {2: took["b_lr_twice"]} if took.get("b_lr_twice") else {}
         lr_f = {f: {"lr0": v["half"], "lr2": v["twice"]} for f, v in (fb.get("lr_forms") or {}).items()}
         b_out["B_lr"] = b1(lr_t, lr_f, base=1, key="lr")
+    if took.get("b_sgd_n64_quarter") and took.get("b_sgd_g8"):  # the linear rule under SGD (round 6): N = 64 at a
+        # quarter of the rate, 1800 updates; the forecast 4 (the dynamics depend on N through rate/N, the drag
+        # included), the published exposure law 4, an exposure law with the rate 16
+        rates = {a.lr for _, a in runs_b["b_sgd_n64_quarter"].values()} | {a.lr for _, a in runs_b["b_sgd_g8"].values()}
+        quarter = {a.lr for _, a in runs_b["b_sgd_n64_quarter"].values()}
+        base_lr = {a.lr for _, a in runs_b["b_sgd_g8"].values()}
+        if len(quarter) != 1 or len(base_lr) != 1 or not math.isclose(4 * quarter.pop(), base_lr.pop()):
+            raise ValueError(f"the linear-rule arm's rate is not a quarter of the SGD rate: {sorted(rates)}")
+        got = bounded(
+            {0: took["b_sgd_n64_quarter"], 1: took["b_sgd_g8"]}, [0], 1, {0: last.get("b_sgd_n64_quarter", HORIZON)}
+        )
+        b_out["linear_rule_sgd"] = {
+            "observed": got[0] if got else None,
+            "predicted": {"clock": 4.0, "exposure": 4.0, "exposure_rate": 16.0},
+        }
     if took.get("b_n64_half") and took.get("b_g8"):  # N = 64 at half the rate (the square-root rule), 900 updates
         got = bounded({0: took["b_n64_half"], 1: took["b_g8"]}, [0], 1, {0: last.get("b_n64_half", HORIZON)})
         b_out["retuned_n64"] = {"observed": got[0] if got else None, "predicted": (noise or {}).get("retuned_n64")}

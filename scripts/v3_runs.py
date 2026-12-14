@@ -30,18 +30,24 @@ MEMORY = "--checkpointing --budget 32000"  # memory use only
 L = 24  # the setting's L (v2's predictions for toxicspans-Qwen3-4B)
 
 
-def grid(steps: int) -> str:
-    """Section 2's evaluations: 0, every 2 to 30, every 5 to 50, every 10 to 150, every 25 to the end."""
-    at = [*range(0, 31, 2), *range(35, 51, 5), *range(60, 151, 10), *range(175, steps + 1, 25)]
+def grid(steps: int, thin: int | None = None) -> str:
+    """Section 2's evaluations: 0, every 2 to 30, every 5 to 50, every 10 to 150, every 25 to the end (every 100 after
+    `thin`, for the long linear-rule arm)."""
+    late = (
+        range(175, steps + 1, 25) if thin is None else [*range(175, thin + 1, 25), *range(thin + 100, steps + 1, 100)]
+    )
+    at = [*range(0, 31, 2), *range(35, 51, 5), *range(60, 151, 10), *late]
     return ",".join(str(s) for s in at if s <= steps)
 
 
 SHADOW = " ".join(f"--shadow topk:{{k_{j}}},{{L}}" for j in (1, 2, 3, 4))
 
 
-def run(name: str, arm: str, seed: int, steps: int = 450, extra: str = "", lr: str = "5e-5") -> str:
+def run(
+    name: str, arm: str, seed: int, steps: int = 450, extra: str = "", lr: str = "5e-5", thin: int | None = None
+) -> str:
     args = (
-        f"train {SETTING} {arm} --seed {seed} --steps {steps} --lr {lr} --eval-at {grid(steps)} --eval-n 1000"
+        f"train {SETTING} {arm} --seed {seed} --steps {steps} --lr {lr} --eval-at {grid(steps, thin)} --eval-n 1000"
         f" --eval-begun --save-replies {SHADOW} {MEMORY}{extra}"
     )
     return f"{name}\t{args}"
@@ -75,6 +81,9 @@ def template() -> str:
         if seed <= 3:
             arm = f"{sgd} --k 8 --prompts 128"
             lines.append(run(f"v3_b_sgd_n1024_s{seed}", arm, seed, steps=250, lr="{sgd_lr}"))
+    for seed in range(1, 4):  # the linear rule under SGD (round 6): N = 64 at a quarter of the rate, 1800 updates
+        arm = f"{sgd} --k 8 --prompts 8"
+        lines.append(run(f"v3_b_sgd_n64_quarter_s{seed}", arm, seed, steps=1800, lr="{sgd_lr_quarter}", thin=450))
     km = topk.replace("{k}", "{k_m}")
     for seed in range(1, 4):  # the matched-exposure cells: k_m at N = 256, whose pairs are the N = 64 cells at k_3
         lines.append(run(f"v3_b_m_s{seed}", f"{km} --k 8 --prompts 32", seed))
@@ -97,6 +106,7 @@ def values(folder: Path) -> dict[str, object] | None:
     out: dict[str, object] = {"L": a["L"], **{f"k_{j + 1}": k for j, k in enumerate(a["levels"])}}
     out["k_m"] = a.get("k_match")  # the matched-exposure level
     out["sgd_lr"] = f"{json.loads(rate.read_text())['rate']:.6g}"
+    out["sgd_lr_quarter"] = f"{json.loads(rate.read_text())['rate'] / 4:.6g}"  # the linear-rule arm (round 6)
     return out
 
 

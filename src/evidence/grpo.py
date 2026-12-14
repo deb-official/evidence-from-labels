@@ -78,27 +78,51 @@ class GradSums:
     draw at one point): the gradients summed over `groups` blocks of consecutive updates, and their entrywise squares
     summed over all updates. From the blocks' Gram matrix and each update's |g|^2 the squared signal |E g|^2 is
     estimated without bias from the pairs of distinct updates, and dropping one block at a time gives a jackknife
-    (clock.cell_noise). An update with no mixed group has a zero gradient: add(params, present=False)."""
+    (clock.cell_noise). An update with no mixed group has a zero gradient: add(params, present=False). Round 6: the
+    entrywise squares are summed per block too (the first-order velocity's jackknife), and if `keep` is given, each
+    update's gradient of the parameters it names (indices into params: LoRA's B, the only ones with a gradient at
+    B = 0) is saved to folder/grads/NNNN.pt, in order, for the replay (evidence.velocity)."""
 
-    def __init__(self, params: list[nn.Parameter], updates: int, groups: int = 8):
+    def __init__(
+        self,
+        params: list[nn.Parameter],
+        updates: int,
+        groups: int = 8,
+        keep: list[int] | None = None,
+        folder: object = None,
+    ):
         if updates % groups:
             raise ValueError(f"{updates} updates do not split into {groups} blocks")
         self.per, self.t, self.sq = updates // groups, 0, []
         self.blocks = [[torch.zeros_like(p, dtype=torch.float32) for p in params] for _ in range(groups)]
-        self.squares = [torch.zeros_like(p, dtype=torch.float32) for p in params]
+        self.block_squares = [[torch.zeros_like(p, dtype=torch.float32) for p in params] for _ in range(groups)]
+        self.keep, self.folder = keep, folder
+        if keep is not None:
+            from pathlib import Path
+
+            self.folder = Path(folder) / "grads"
+            self.folder.mkdir(parents=True, exist_ok=True)
 
     def add(self, params: list[nn.Parameter], present: bool = True) -> float:
         """Adds this update's gradient (zero if not present); returns its |g|^2."""
         total = 0.0
         if present:
-            block = self.blocks[self.t // self.per]
-            for p, s, q in zip(params, block, self.squares, strict=True):
+            block, squares = self.blocks[self.t // self.per], self.block_squares[self.t // self.per]
+            for p, s, q in zip(params, block, squares, strict=True):
                 if p.grad is None:
                     continue
                 g = p.grad.detach().float()
                 s.add_(g)
                 q.add_(g * g)
                 total += float((g * g).sum())
+        if self.keep is not None:  # a zero gradient is saved as zeros, so the replay sees every update in order
+            saved = [
+                params[i].grad.detach().float().cpu()
+                if present and params[i].grad is not None
+                else torch.zeros_like(params[i], dtype=torch.float32, device="cpu")
+                for i in self.keep
+            ]
+            torch.save(saved, self.folder / f"{self.t:04d}.pt")
         self.t += 1
         self.sq.append(total)
         return total
@@ -115,9 +139,18 @@ class GradSums:
         return {"updates": self.t, "per_block": self.per, "sq_norms": self.sq, "gram": self.gram()}
 
     def tensors(self) -> dict:
-        """The gradients' sum and their entrywise squares' sum, per parameter (for the forecast with no constant)."""
-        total = [sum(b[i] for b in self.blocks) for i in range(len(self.squares))]
-        return {"sum": [x.cpu() for x in total], "sum_sq": [x.cpu() for x in self.squares]}
+        """The gradients' sum and their entrywise squares' sum, per parameter, in total and per block (for the
+        first-order velocity and its jackknife); "keep", the indices whose per-update gradients are in grads/."""
+        n = len(self.blocks[0])
+        total = [sum(b[i] for b in self.blocks) for i in range(n)]
+        squares = [sum(b[i] for b in self.block_squares) for i in range(n)]
+        return {
+            "sum": [x.cpu() for x in total],
+            "sum_sq": [x.cpu() for x in squares],
+            "block_sum": [[x.cpu() for x in b] for b in self.blocks],
+            "block_sum_sq": [[x.cpu() for x in b] for b in self.block_squares],
+            "keep": self.keep,
+        }
 
 
 MATCH_LR = 5e-5  # v2's AdamW rate: the SGD arm's rate is matched to AdamW's first step at it
