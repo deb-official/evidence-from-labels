@@ -1069,10 +1069,7 @@ def exploratory_tables(root: Path = ROOT) -> dict[str, dict]:
         "head": ["reward", "seeds", "quote quality of each run", "mean", "standard error"],
         "rows": rows,
         "left": 3,
-        "bands": [
-            [0, "the rewards whose scores were computed"],
-            [len(TABLE2), "the frozen-copy reward and the comparison rewards"],
-        ],
+        "rule_before": [len(TABLE2)],  # Table 2's rewards, then the others (the paper's caption says which)
     }
     pairs = []
     for a, b in itertools.combinations(TABLE2, 2):

@@ -1030,10 +1030,7 @@ def test_the_exploratory_study_s_outcome_tables_from_the_committed_files(tmp_pat
         "head": ["reward", "seeds", "quote quality of each run", "mean", "standard error"],
         "rows": EXPLORE_RUNS,
         "left": 3,
-        "bands": [
-            [0, "the rewards whose scores were computed"],
-            [6, "the frozen-copy reward and the comparison rewards"],
-        ],
+        "rule_before": [6],
     }
     assert tables["explore_pairs"] == {
         "head": ["pair", "difference", "standard error", "two standard errors", "Welch's t"],
