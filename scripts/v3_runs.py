@@ -7,7 +7,8 @@
     python scripts/v3_runs.py --check   fail if runs.tsv is not the template filled from those predictions
 
 The template (template()) names every run, its values in braces: {k_1} to {k_4}, family A's levels; {L}, the
-setting's L; {sgd_lr}, family B's one SGD rate. A run that needs a value the predictions leave empty is not made; a
+setting's L; {k_m}, the matched-exposure level;
+{sgd_lr}, family B's one SGD rate. A run that needs a value the predictions leave empty is not made; a
 --shadow that needs one is dropped from its run. The predictions and runs.tsv are made before v3's lock, which names
 both. One run per line: its name, a tab, and the module of the package with its arguments (slurm/runs.sbatch).
 (Standard library only.)
@@ -30,8 +31,8 @@ L = 24  # the setting's L (v2's predictions for toxicspans-Qwen3-4B)
 
 
 def grid(steps: int) -> str:
-    """Section 2's evaluations: 0, every 5 to 50, every 10 to 150, every 25 to the end."""
-    at = [*range(0, 31, 2), *range(35, 51, 5), *range(60, 151, 10), *range(175, 451, 25)]  # every 2 to 30: the onset
+    """Section 2's evaluations: 0, every 2 to 30, every 5 to 50, every 10 to 150, every 25 to the end."""
+    at = [*range(0, 31, 2), *range(35, 51, 5), *range(60, 151, 10), *range(175, steps + 1, 25)]
     return ",".join(str(s) for s in at if s <= steps)
 
 
@@ -58,17 +59,26 @@ def template() -> str:
             lines.append(run(f"v3_a_k{j}_s{seed}", topk.replace("{k}", f"{{k_{j}}}"), seed))
     k3 = topk.replace("{k}", "{k_3}")
     for seed in range(1, 6):  # family B under AdamW at k_3: G at 256 replies per update, and N = 64 at G = 8
-        for g, items in ((2, 128), (4, 64), (16, 16)):
+        for g, items in ((2, 128), (16, 16)):  # G = 4 cut after novelty round 4, for the rate cross
             lines.append(run(f"v3_b_g{g}_s{seed}", f"{k3} --k {g} --prompts {items}", seed))
         lines.append(run(f"v3_b_n64_s{seed}", f"{k3} --k 8 --prompts 8", seed))
     for seed in range(1, 4):  # N = 1024 at G = 8 (128 items per update): 3 seeds, 250 updates
         lines.append(run(f"v3_b_n1024_s{seed}", f"{k3} --k 8 --prompts 128", seed, steps=250))
     for seed in range(1, 4):  # family B under plain SGD, unclipped, at one rate for every arm (sgd_rate.json)
-        for g, items in ((2, 128), (4, 64), (8, 32), (16, 16)):
+        for g, items in ((2, 128), (8, 32), (16, 16)):
             arm = f"{k3} --k {g} --prompts {items} --optimizer sgd --clip 0"
             lines.append(run(f"v3_b_sgd_g{g}_s{seed}", arm, seed, lr="{sgd_lr}"))
         arm = f"{k3} --k 8 --prompts 8 --optimizer sgd --clip 0"
         lines.append(run(f"v3_b_sgd_n64_s{seed}", arm, seed, lr="{sgd_lr}"))
+    km = topk.replace("{k}", "{k_m}")
+    for seed in range(1, 4):  # the matched-exposure cells: k_m at N = 256, whose pairs are the N = 64 cells at k_3
+        lines.append(run(f"v3_b_m_s{seed}", f"{km} --k 8 --prompts 32", seed))
+        arm = f"{km} --k 8 --prompts 32 --optimizer sgd --clip 0"
+        lines.append(run(f"v3_b_sgd_m_s{seed}", arm, seed, lr="{sgd_lr}"))
+    for seed in range(1, 4):  # the rate cross under AdamW at k_3: half and twice the rate; N = 64 at half (retuned)
+        lines.append(run(f"v3_b_lr_half_s{seed}", f"{k3} --k 8 --prompts 32", seed, lr="2.5e-5"))
+        lines.append(run(f"v3_b_lr_twice_s{seed}", f"{k3} --k 8 --prompts 32", seed, lr="1e-4"))
+        lines.append(run(f"v3_b_n64_half_s{seed}", f"{k3} --k 8 --prompts 8", seed, steps=900, lr="2.5e-5"))
     # Families C and D and O4 are not run (cut after novelty round 3: descriptive, off the lead; PROTOCOL.md).
     return "\n".join(lines) + "\n"
 
@@ -81,6 +91,7 @@ def values(folder: Path) -> dict[str, object] | None:
         return None
     a = json.loads(fa.read_text())
     out: dict[str, object] = {"L": a["L"], **{f"k_{j + 1}": k for j, k in enumerate(a["levels"])}}
+    out["k_m"] = a.get("k_match")  # the matched-exposure level
     out["sgd_lr"] = f"{json.loads(rate.read_text())['rate']:.6g}"
     return out
 

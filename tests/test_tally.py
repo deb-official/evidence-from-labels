@@ -216,8 +216,12 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
         for s in (1, 2)
     ]
     sgd = f"--arm topk --top-k 3 --top-words {L} --optimizer sgd --clip 0 --seed 1"
-    lines += [f"v3_b_sgd_g{g}_s1\ttrain {common} {sgd} --k {g} --prompts {32 * 8 // g}" for g in (4, 8, 16)]
+    lines += [f"v3_b_sgd_g{g}_s1\ttrain {common} {sgd} --k {g} --prompts {32 * 8 // g}" for g in (2, 8, 16)]
+    lines += [f"v3_b_sgd_n64_s1\ttrain {common} {sgd} --k 8 --prompts 8"]
+    lines += [f"v3_b_sgd_m_s1\ttrain {common} {sgd.replace('--top-k 3', '--top-k 2')} --k 8 --prompts 32"]
     lines += [f"v3_b_n64_s1\ttrain {common} --arm topk --top-k 3 --top-words {L} --k 8 --prompts 8 --seed 1"]
+    lr_half = f"--arm topk --top-k 3 --top-words {L} --k 8 --prompts 32 --lr 2.5e-5 --seed 1"
+    lines += [f"v3_b_lr_half_s1\ttrain {common} {lr_half}"]
     lines += [f"v3_c_control_s1\ttrain {common} --arm plant --seed 1"]
     lines += [f"v3_c_r2_s1\ttrain {common} --arm trap --trap-words 2 --trap-bonus 1 --seed 1"]
     lines += [f"v3_o4_answer_s{s}\ttrain {common} --arm answer --seed {s}" for s in (1, 2)]
@@ -239,11 +243,13 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
                     f.write(json.dumps(["started", *key.split("\t"), f' "{pick[key]}"']) + "\n")
             evals.append({"step": step, "split": "dev", "quote_f1": 0.3 + 0.001 * step * (switch < 99)})
         (folder / "evals.jsonl").write_text("".join(json.dumps(e) + "\n" for e in evals))
-        (folder / "steps.jsonl").write_text(json.dumps({"step": 0, "grad_norm": 0.1, "mixed_groups": 0.5}) + "\n")
+        rows = [{"step": t, "grad_norm": 0.1, "mixed_groups": 0.5, "paid_replies": 2} for t in range(40)]
+        (folder / "steps.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
         (folder / "done").write_text("")
 
     switch = {"v": 99, "c_control": 99, "c_r2": 10, "o4_answer": 0, "o4_gate": 99}
-    switch |= {f"a_k{j}": 50 - 10 * j for j in levels} | {"b_sgd_g4": 30, "b_sgd_g8": 20, "b_sgd_g16": 10, "b_n64": 30}
+    switch |= {f"a_k{j}": 50 - 10 * j for j in levels} | {"b_sgd_g2": 30, "b_sgd_g8": 20, "b_sgd_g16": 10, "b_n64": 30}
+    switch |= {"b_sgd_n64": 20, "b_sgd_m": 30, "b_lr_half": 40}
     for name, a in predict.listed_runs(planned):
         made(name, a, switch[tally.NAME.fullmatch(name)["cell"]])
     (runs / "v3_o4_gate_s1" / "done").unlink()  # not finished
@@ -272,14 +278,17 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
             for k in levels
         },
         "ratios_tau_log": [4.0, 3.0, 2.0, 1.0],
+        "k_match": 2,
         "d2c_forms": {"log": [4.0, 3.0, 2.0, 1.0], "flat": [1.0, 1.0, 1.0, 1.0]},
         "d2c_onset_forms": {"log": [5.0, 3.5, 2.0, 1.0], "flat": [1.0, 1.0, 1.0, 1.0]},
         "family_b": {
             "level": 3,
-            "clock": {"G4": 1.5, "G16": 0.7},
-            "count": {"G4": 0.5, "G16": 1.8},
-            "flat": {"G4": 1, "G16": 1},
+            "clock": {"G2": 1.5, "G16": 0.7},
+            "count": {"G2": 0.5, "G16": 1.8},
+            "flat": {"G2": 1, "G16": 1},
             "n_forms": {"flat": {"N64": 1.0}, "root": {"N64": 2.0}, "count": {"N64": 4.0}},
+            "matched": {"exposure": 0.83, "clock": 1.5},
+            "lr_forms": {"clock": {"half": 2.0, "twice": 0.5}, "flat": {"half": 1.0, "twice": 1.0}},
         },
     }
     fc = {"levels": {"R1": None, "R2": 2}, "b4_level": "R2", "c1_is_a_test": False, "rho_G": 0.8, "rho_R": 0.25}
@@ -290,14 +299,19 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
     assert all(40 - 10 * j < a["take_off"][k][s] <= 50 - 10 * j for j, k in enumerate(levels, 1) for s in (1, 2))
     assert all(r is not None and r > 1 for r in a["D2a"]["ratios"][:-1])
     assert {"D2a", "D2b", "c_dial", "D2c", "A4b", "A4c", "D2d", "onset", "D2c_onset", "exposure_absolute"} <= set(a)
-    assert "B1" not in got["family_b"]  # no G = 4 or 16 runs
+    assert "B1" not in got["family_b"]  # no AdamW G = 2 or 16 runs
     assert got["family_b"]["B1_sgd"]["observed"][0][0] > 1 > got["family_b"]["B1_sgd"]["observed"][1][0]
     assert got["family_b"]["mu"]["b_g8"] == 0.5
-    assert got["family_b"]["flat_correction"] == {2: None, 4: None, 16: None}
+    assert got["family_b"]["flat_correction"] == {2: None, 16: None}
+    fb = got["family_b"]
+    assert fb["BM_sgd"]["chosen"] == "clock" and fb["BM_sgd"]["observed"][0][0] == pytest.approx(25 / 15)
+    assert fb["B_lr"]["chosen"] == "clock" and fb["B_lr"]["lr"] == [0]
+    assert fb["K"]["b_sgd_g8"][1] == 2 * 15 and fb["K"]["b_sgd_m"][1] == 2 * 25  # paid replies before take-off
     c = got["family_c"]
     assert c["divergence"]["r2"][1] <= 10 or c["divergence"]["r2"][1] == INF
     assert "C1" not in c and c["C1_description"]["runs"] == 1 and "family_d" not in got
-    assert got["joint"]["row"] in tally.JOINT and got["family_b"]["clipped"]["b_sgd_g8"] == {1: 0.0}
+    assert all(got["calls"][c]["row"] in tally.CALLS[c] for c in ("N", "G", "dial"))
+    assert got["family_b"]["clipped"]["b_sgd_g8"] == {1: 0.0}
     assert got["family_b"]["BN"]["N"] == [64] and got["family_b"]["BN"]["chosen"] in ("flat", "root", "count", None)
     assert set(got["family_b"]["dissociation"]) == {"adamw_G", "adamw_N", "sgd_G", "sgd_N"}
     gone = runs.parent / "gone"
@@ -326,23 +340,19 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
         tally.v3(planned, runs, ["c1"], fa, fc, None)
 
 
-def test_the_joint_call_follows_section_1_s_table():
-    j = tally.joint
-    assert j(True, "log", "flat", "flat", "clock")["row"] == "supported_cause_optimizer"
-    assert j(True, "root", "flat", "root", "flat")["row"] == "supported_cause_open"
-    assert j(True, "log", "flat", "root", None)["row"] == "supported_control_uninformative"
-    assert j(True, "log", "flat", "count", "clock")["row"] == "n_count"
-    assert j(True, "log", "flat", None, "clock")["row"] == "no_n"
-    assert j(True, "log", "count", "flat", "clock")["row"] == "g_count"
-    assert j(True, "root", "clock", "flat", None)["row"] == "g_scale"
-    assert j(True, "log", None, "flat", None)["row"] == "no_b"
-    assert j(False, "log", "flat", "flat", "clock")["row"] == "ratios_off"
-    assert all(j(True, f, "flat", "flat", "clock")["row"] == f for f in ("np", "linear", "flat"))
-    assert j(None, None, None, None, None)["row"] == "no_call"
-    got = j(True, "root", "flat", "root", "clock", "flat", True)
-    assert got["on_time"] is True and got["sgd_n"] == "p" and got["mechanism"] == "root/root"
-    assert j(True, "log", "flat", "flat", "clock", "count")["sgd_n"] == "N·p"
-    assert j(True, "log", "clock", "flat", "clock", "flat", True)["on_time"] is None  # only a supported call
+def test_the_three_calls_follow_section_1():
+    c = tally.calls
+    got = c(True, "log", True, "flat", "clock", "root", "flat")
+    assert (got["N"]["row"], got["G"]["row"], got["dial"]["row"]) == ("supported", "optimizer_cancels", "clock")
+    assert got["dial"]["on_time"] is True and got["dial"]["form"] == "log"
+    assert c(True, "clock", None, "flat", "flat", "flat", "flat")["G"]["row"] == "g_does_not_matter"
+    assert c(True, "log", None, "flat", None, "count", "flat")["N"]["row"] == "adamw_exposure"
+    assert c(True, "log", None, "flat", None, "flat", "count")["N"]["row"] == "sgd_exposure"
+    assert c(True, "log", None, "flat", None, "flat", None)["N"]["row"] == "adamw_only"
+    assert c(True, "log", None, "clock", None, None, None)["G"]["row"] == "adamw_scales"
+    assert c(True, "np", None, "count", None, None, None)["dial"]["row"] == "steep"  # not an N·p law: N is not read
+    assert c(False, "root", None, None, None, None, None)["dial"]["row"] == "ratios_off"
+    assert c(None, None, None, None, None, None, None)["N"]["row"] == "no_call"
 
 
 def test_a_choice_needs_two_forms_scored():

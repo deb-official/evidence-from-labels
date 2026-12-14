@@ -159,7 +159,7 @@ def test_v3_s_lock_names_its_predictions_made_by_the_locked_code_and_the_runs_fi
     sha = hashlib.sha256(b"code").hexdigest()
     prov = {"code": "c3", "analysis": dict.fromkeys(lock.ANALYSIS, sha)}
     made = {
-        "a": {"provenance": prov, "L": 24, "levels": [1, 4, 16, 64]},
+        "a": {"provenance": prov, "L": 24, "levels": [1, 4, 16, 64], "k_match": 2},
         "c": {"provenance": prov, "levels": {"R1": 20, "R2": 42}},
         "d": {"provenance": prov, "share": 0.35},
     }
@@ -190,7 +190,7 @@ def test_v3_s_lock_names_its_predictions_made_by_the_locked_code_and_the_runs_fi
     git(tmp_path, "init", "-q")
     git(tmp_path, "add", "-A")
     git(tmp_path, "commit", "-qm", "v3")
-    assert lock.main([], tmp_path) == 0 and "63 runs on the list" in capsys.readouterr().out
+    assert lock.main([], tmp_path) == 0 and "70 runs on the list" in capsys.readouterr().out
     put(tmp_path, {"protocol/v3/predictions/family_a.json": json.dumps(dict(made["a"], levels=[1, 2, 8, 64]))})
     assert lock.main([], tmp_path) == 1 and "family_a.json has changed since the v3 lock" in capsys.readouterr().out
     put(tmp_path, {"protocol/v3/predictions/family_a.json": json.dumps(made["a"])})

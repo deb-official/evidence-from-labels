@@ -89,3 +89,25 @@ def matched_rate(lr: float = MATCH_LR) -> Callable[[list[nn.Parameter]], dict[st
         return {"matched_rate": lr * math.sqrt(n) / norm if n and norm > 0 else None}
 
     return hook
+
+
+def adam_ratio(optimizer: torch.optim.Optimizer, params: list[nn.Parameter]) -> float | None:
+    """AdamW's last update over its largest: |m_hat / (sqrt(v_hat) + eps)| / sqrt(n), over the n entries with state.
+    1 when every coordinate's signal dominates its noise (sign descent), small when the noise does (protocol v3: the
+    regime during the run, beside the noise scale measured at the start). None for another optimizer or before a
+    step."""
+    if not isinstance(optimizer, torch.optim.AdamW):
+        return None
+    group = optimizer.param_groups[0]
+    (b1, b2), eps = group["betas"], group["eps"]
+    total, n = 0.0, 0
+    for p in params:
+        state = optimizer.state.get(p)
+        if not state or "exp_avg" not in state:
+            continue
+        t = float(state["step"])
+        m = state["exp_avg"].float() / (1 - b1**t)
+        v = state["exp_avg_sq"].float() / (1 - b2**t)
+        total += float((m / (v.sqrt() + eps)).pow(2).sum())
+        n += m.numel()
+    return math.sqrt(total / n) if n else None

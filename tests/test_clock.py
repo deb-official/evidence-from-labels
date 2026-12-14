@@ -185,11 +185,9 @@ def test_chance_rates_are_low_without_the_dial_and_high_for_the_clock():
     assert got["count_true"]["d2c"]["np"] > 0.8 and got["count_true"]["d2a_and_log"] < 0.05  # count and exposure: np
     assert at13["d2b"] > 0.9 and at20["d2b"] < at13["d2b"] and got["no_dependence"]["d2b"] < 0.05
     assert got["order_only"]["d2a_log_and_d2b"] <= min(got["order_only"]["d2a_and_log"], got["order_only"]["d2b"])
-    one = {"chances": {"table": {"flat": {"flat": 1.0}}}, "n_chances": {"table": {"flat": {"flat": 0.5, "root": 0.5}}}}
-    assert (
-        clock.joint_chances(got, one)["order_only"]["G_flat_N_flat_on_time"]
-        == got["order_only"]["d2a_sublinear_and_d2b"]
-    )
+    calls = clock.call_chances(got, None)
+    assert calls["dial"]["order_only"]["on_time"] == got["order_only"]["d2a_sublinear_and_d2b"]
+    assert calls["G"] is None and calls["N"] is None
     assert all(r["d2a_and_log"] <= r["d2a_and_sublinear"] + 1e-12 for r in got.values())
     assert got["no_dependence"]["d2a"] < 0.01 and got["order_only"]["d2a"] < at13["d2a"]
     assert at13["d2a"] == pytest.approx(0.82, abs=0.04) and at13["censored"] == pytest.approx(0.10, abs=0.03)
@@ -199,11 +197,12 @@ def test_chance_rates_are_low_without_the_dial_and_high_for_the_clock():
     assert at13["d2a_and_log"] > 0.7 and got["no_dependence"]["d2a_and_log"] < 0.01
     table = {"clock": {"clock": 0.9, "count": 0.0, "flat": 0.1}, "flat": {"clock": 0.05, "count": 0.0, "flat": 0.95}}
     n_table = {"flat": {"flat": 0.9, "root": 0.05, "count": 0.05}, "count": {"flat": 0.0, "root": 0.1, "count": 0.9}}
-    joint = clock.joint_chances(got, {"chances": {"table": table}, "n_chances": {"table": n_table}})
-    assert joint["the_clock_at_13"]["G_flat_N_flat"] == pytest.approx(at13["d2a_and_sublinear"] * 0.95 * 0.95)
-    assert joint["the_clock_at_13"]["G_flat_N_count"] == pytest.approx(at13["d2a_and_sublinear"] * 0.95 * 0.1)
-    assert clock.joint_chances(got, None) is None
-    assert clock.joint_chances(got, {"chances": {"table": table}}) is None  # BN's table is part of the call
+    fb = {"chances": {"table": table}, "chances_sgd": {"table": table}}
+    fb |= {"n_chances": {"table": n_table}, "n_chances_sgd": {"table": n_table}}
+    calls = clock.call_chances(got, fb)
+    assert calls["G"]["adamw_flat_sgd_clock"] == pytest.approx(0.95 * 0.9)
+    assert calls["N"]["adamw_flat_sgd_flat"] == pytest.approx(0.95 * 0.9)
+    assert calls["N"]["adamw_count_sgd_count"] == pytest.approx(0.1 * 0.0)
 
 
 @pytest.mark.parametrize("sampled", [False, True])
@@ -230,10 +229,12 @@ def test_family_a_reads_passes_and_predicts_every_form(corpus, tmp_path, sampled
     if sampled:
         assert 0.5 < got["g0"] < 1 and got["per_level"][got["levels"][0]]["count_updates"] > 0
         b = got["family_b"]
-        assert b["G"] == [8, 2, 4, 16] and b["flat"] == {"G2": 1.0, "G4": 1.0, "G16": 1.0}
+        assert b["G"] == [8, 2, 16] and b["flat"] == {"G2": 1.0, "G16": 1.0}
+        assert got["k_match"] in got["per_level"] and set(b["matched"]) == {"exposure", "clock"}
+        assert b["lr_forms"]["clock"] == {"half": 2.0, "twice": 0.5}
         assert b["N"] == [256, 64, 1024] and b["n_forms"]["count"] == {"N64": 4.0, "N1024": 0.25}
         assert set(b["n_chances"]["table"]) == {"flat", "root", "count"}
-        if b["count"]["G4"] is not None and b["clock"]["G4"] is not None:
+        if b["count"]["G2"] is not None and b["clock"]["G2"] is not None:
             assert set(b["chances"]["table"]) == {"clock", "count", "flat"} == set(b["chances_sgd"]["table"])
     else:
         assert got["per_level"][got["levels"][0]]["count_updates"] is None and got["family_b"]["count"] is None
@@ -296,11 +297,11 @@ def test_family_c_reads_the_sampled_replies(corpus, tmp_path, monkeypatch):
 
 def test_group_ratios_follow_the_lone_success_bound():
     gap, logit = np.full(20, 3.0), np.full(20, -20.0)
-    got = clock.group_ratios(gap, logit, 1.0)
+    got = clock.group_ratios(gap, logit, 1.0, sizes=(4, 16))
     c = {k: (k - 1) / math.sqrt(k) for k in (4, 8, 16)}
     assert got["G4"] == pytest.approx(c[8] / c[4], rel=0.03)
     assert got["G16"] == pytest.approx(c[8] / c[16], rel=0.03)
-    gated = clock.group_ratios(gap, logit, 1.0, [12] * 20, 16)  # a gate of .75 on every item
+    gated = clock.group_ratios(gap, logit, 1.0, [12] * 20, 16, sizes=(4, 16))  # a gate of .75 on every item
     assert gated["G4"] < got["G4"] and gated["G16"] > got["G16"]  # the gate pulls the ratios towards 1
 
 
@@ -313,11 +314,11 @@ def test_the_win_from_samples_is_unbiased_and_the_count_s_ratios_are_on_the_othe
     with pytest.raises(ValueError, match="groups of 8 from 4"):
         clock.win_from_samples([1], 4, 8)
     paid = [0] * 90 + [3, 5, 8, 12, 16, 2, 1, 4, 6, 10]  # paid replies concentrated on a few items
-    got = clock.count_ratios(paid, of)
+    got = clock.count_ratios(paid, of, sizes=(4, 16))
     assert got["G4"] < 1 < got["G16"]
     w = {g: clock.win_from_samples(paid, of, g) for g in (4, 8, 16)}
     assert got["G4"] == pytest.approx(4 * w[8] / (8 * w[4]))
-    assert clock.count_ratios([0] * 10, of) == {"G2": None, "G4": None, "G16": None}
+    assert clock.count_ratios([0] * 10, of) == {"G2": None, "G16": None}
 
 
 def test_b_chances_pick_each_form_when_it_is_the_truth():
@@ -486,21 +487,23 @@ def test_noise_curve_runs_from_flat_to_root():
     assert ch["root"] > 0.6 and ch["count"] < 0.05 and ch["curve"] == pytest.approx(ch["root"], abs=0.03)
 
 
-def test_noise_scale_reads_the_three_measuring_runs(tmp_path):
+def test_noise_scale_reads_every_measuring_cell(tmp_path):
     import json
 
     from evidence import code_id
 
-    fa = {"L": 24, "family_b": {"level": 16}}
-    signal, trace = 4.0, 2048.0  # b = 512: E|g_N|^2 = 4 + 2048/N
+    fa = {"L": 24, "levels": [1, 4, 16, 64], "k_match": 2, "family_b": {"level": 16, "matched": {"clock": 1.4}}}
+    fa["per_level"] = {str(k): {"tau_log": 40.0 / k**0.3} for k in (1, 2, 4, 16, 64)}
+    fa["d2c_forms"] = {"log": [3.0, 2.0, 1.4, 1.0], "flat": [1.0] * 4}
+    signal, within, between = 4.0, 1024.0, 128.0  # b at G = 8: (1024 + 8 * 128) / 4 = 512
     folders = []
-    for items in clock.NOISE_ITEMS:
-        f = tmp_path / f"m{items}"
+    for k, g, items in clock.noise_cells(fa):
+        f = tmp_path / f"m{k}_{g}_{items}"
         f.mkdir()
-        config = {"arm": "topk", "top_k": 16, "top_words": 24, "k": 8, "prompts": items, "optimizer": "sgd"}
+        config = {"arm": "topk", "top_k": k, "top_words": 24, "k": g, "prompts": items, "optimizer": "sgd"}
         config |= {"lr": 0.0, "steps": clock.SGD_BATCHES, "code": code_id(), "clip": 0.0}
         (f / "config.json").write_text(json.dumps(config))
-        mean = signal + trace / (8 * items)
+        mean = signal + (within + g * between) / (g * items)
         norms = [math.sqrt(mean * 0.5), math.sqrt(mean * 1.5)] * (clock.SGD_BATCHES // 2)
         (f / "steps.jsonl").write_text(
             "".join(json.dumps({"step": i, "grad_norm": n}) + "\n" for i, n in enumerate(norms))
@@ -508,6 +511,10 @@ def test_noise_scale_reads_the_three_measuring_runs(tmp_path):
         folders.append(f)
     got = clock.noise_scale(folders, fa)
     assert got["b"] == pytest.approx(512.0) and got["curve"] == pytest.approx(clock.noise_curve(512.0))
+    assert got["between"] == pytest.approx(between) and got["within"] == pytest.approx(within)
+    assert got["levels"]["1"]["b"] == pytest.approx(512.0) and got["g_tilt"]["G2"] < 1 < got["g_tilt"]["G16"]
+    assert got["dial_clock"][-1] == 1.0 and got["dial_chance_rates"] is not None
+    assert got["matched_adamw"] == pytest.approx(1.4 * math.sqrt(1 + 512 / 256) / math.sqrt(1 + 512 / 64))
     assert set(got["curve_chances"]) == {"flat", "root", "count", "curve"}
-    with pytest.raises(ValueError, match="N = "):
-        clock.noise_scale(folders[:2] + folders[:1], fa)
+    with pytest.raises(ValueError, match="missing"):
+        clock.noise_scale(folders[:-1], fa)

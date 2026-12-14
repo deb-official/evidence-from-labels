@@ -630,6 +630,10 @@ def main(argv: list[str] | None = None) -> None:
             before_step=run.before_step,
         )
         updated = time.time()
+        if a.arm == "topk":  # protocol v3's K: the replies training paid (reward 2: gate passed, cut met), per update
+            info["paid_replies"] = int((rewards >= 2).sum())
+        if (ratio := grpo.adam_ratio(run.optimizer, run.params)) is not None:
+            info["adam_ratio"] = ratio
         flat = [(x, r) for x, rs in zip(batch, parsed, strict=True) for r in rs]
         right = [(x, r) for x, r in flat if x.gold and gate(r, x)]
         peak = [peak_f1(r.quotes, w) for x, r in right if (w := weights_of(x))]  # the arm's own weights

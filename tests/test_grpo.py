@@ -91,3 +91,19 @@ def test_sgd_at_the_matched_rate_steps_as_far_as_adamw_s_first_step():
     assert sgd == pytest.approx(adam, rel=1e-3) and rate == same
     ps = [torch.nn.Parameter(p.clone()) for p in start]
     assert grpo.matched_rate()(ps) == {"matched_rate": None}  # no gradient: no rate
+
+
+def test_adam_ratio_is_one_for_a_steady_gradient_and_none_for_sgd():
+    p = torch.nn.Parameter(torch.zeros(10))
+    opt = torch.optim.AdamW([p], lr=1e-3, weight_decay=0.0)
+    assert grpo.adam_ratio(opt, [p]) is None  # no step yet
+    for _ in range(3):
+        p.grad = torch.full((10,), 0.5)
+        opt.step()
+    assert grpo.adam_ratio(opt, [p]) == pytest.approx(1.0, abs=1e-3)
+    gen = torch.Generator().manual_seed(0)
+    for _ in range(200):  # pure noise: m_hat small against sqrt(v_hat)
+        p.grad = torch.randn(10, generator=gen)
+        opt.step()
+    assert grpo.adam_ratio(opt, [p]) < 0.5
+    assert grpo.adam_ratio(torch.optim.SGD([p], lr=0.1), [p]) is None
