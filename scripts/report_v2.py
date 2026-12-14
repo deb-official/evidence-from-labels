@@ -81,6 +81,7 @@ REWARDS = {  # the rewards, by the names of the paper's tables (protocol v2's na
     "recall": "key-word recall",
     "human": "human-marks reward",
     "permuted": "shuffled-label reward",
+    "annotated": "marked-subset reward",
 }
 TABLE3 = ("score", "correlation", "agreement", "rerank16", "trial")  # the order test's table, in its order
 SETTINGS = {  # each setting: the suffix of its keys in the paper, and its name in the paper's tables
@@ -211,7 +212,10 @@ def name_of(setting: str) -> str:
 
 
 def reward_name(r: str) -> str:
-    return REWARDS.get(r, r)
+    """A reward's name in the paper's tables; a code name with none stops the report rather than reach the paper."""
+    if r not in REWARDS:
+        raise SystemExit(f"the reward {r!r} has no name in the paper's tables (REWARDS)")
+    return REWARDS[r]
 
 
 def order_lists(tally: dict) -> dict[str, list[str]]:

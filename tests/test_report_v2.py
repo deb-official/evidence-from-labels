@@ -966,6 +966,14 @@ def test_the_paper_s_sentences_on_the_exploratory_study_are_checked(tmp_path):
         report_v2.hold({"one": False, "two": True, "three": False})
 
 
+def test_a_reward_s_name_in_the_paper_s_tables():
+    """Every reward the protocol names has the paper's name; a code name without one stops the report."""
+    assert report_v2.reward_name("annotated") == "marked-subset reward"
+    assert report_v2.reward_name("corrupt50") == "half-corrupted marks"
+    with pytest.raises(SystemExit, match="'corrupt' has no name in the paper's tables"):
+        report_v2.reward_name("corrupt")
+
+
 def test_the_forms_of_a_call_s_interval():
     """Three decimals; the interval rounded away from its inside, so it never looks narrower than it is."""
     assert report_v2.call_interval({"difference": 0.56838, "interval": [0.448632, 0.681191]}) == ".568 [.448, .682]"
