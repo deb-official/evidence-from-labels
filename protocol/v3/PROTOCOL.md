@@ -122,10 +122,15 @@ items, so more of V's runs leave fewer test items). Without V, A4 has no p and t
 **Chances on development** (clock.call_chances; the predictions commit holds the setting's own). The dial: under the
 clock at 13·τ "the clock" is called .82 of the time, under either N·p law 0, under the root law .57, under the
 order-only null .30 (.04 with D2b met as well): the dial alone does not single out the clock among monotone delays;
-D2b and D2d do, and the paper says so. N: under the clock, "supported" .89 (AdamW flat, SGD flat) and .88 (AdamW
-root, SGD flat); under an N·p truth on either optimizer, at most .007; under SGD feeling N through a root, which no
-account predicts, .11. G: "the optimizer cancels G" .99 under its truth, at most .007 under any other. The matched
-pair (k_m = 2; exposure .83, SGD's clock 1.64) chooses right .89 of the time at 3 seeds; the rate cross .99.
+D2b and D2d do, and the paper says so. N (BN-SGD at N = 64 and 1024): under the clock, "supported" .99 (AdamW flat or
+root, SGD flat); under an N·p truth on either optimizer, at most .008; under SGD feeling N through a root, which no
+account predicts, .007 (at log-SD .45 for the SGD arms, BN-SGD chooses right .95 under flat and .90 under root). G:
+"the optimizer cancels G" .99 under its truth, at most .007 under any other (before B1's noise form, whose table needs
+the measuring runs). The matched pair under SGD (k_m = 2; exposure .83, the clock 1.64) chooses right .89 of the time
+at 3 seeds (.79 at log-SD .45); BM under AdamW waits for the measured noise. The rate cross, with half the rate alone,
+.89. By the sampled replies, the paid share is about half of p at every level (.011 against .023 at k_1, .074 against
+.133 at k_3), and an update at N = 256 holds no paid reply .78 of the time at k_1, .61 at k_m, .18 at k_3 and .01 at
+k_4.
 
 ## 2. Common to every run
 
