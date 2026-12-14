@@ -322,6 +322,51 @@ def per_item(levels: dict) -> dict:
     return {"tau": observed_t, "p": (count + 1) / (ITEM_DRAWS + 1), "runs": runs}
 
 
+# -- the families' tallies -------------------------------------------------------------------------------------------
+
+ALPHA = 0.05
+EARLY = (5, 25)  # A3's window: the mean over the evaluations from 5 to 25 updates
+
+
+def in_order(tests: Sequence[tuple[str, float | None]]) -> list[dict]:
+    """A family's tests in their fixed order, each at ALPHA, a later one run only if every earlier one rejected; a test
+    whose p is None (its data are missing) stops the family as a failure would."""
+    out, going = [], True
+    for name, p in tests:
+        reject = going and p is not None and p <= ALPHA
+        out.append({"test": name, "p": p, "run": going, "rejects": reject})
+        going = reject
+    return out
+
+
+def late(at: dict[int, float]) -> float:
+    """The mean over a run's last three evaluations."""
+    return float(np.mean([at[u] for u in sorted(at)[-3:]]))
+
+
+def early(at: dict[int, float]) -> float:
+    return float(np.mean([v for u, v in at.items() if EARLY[0] <= u <= EARLY[1]]))
+
+
+def family_a_tests(
+    quote_f1: dict[int, dict[int, dict[int, float]]], take_off: dict[int, dict[int, float]]
+) -> list[dict]:
+    """A1-A3 from the dial's runs: quote_f1[level][seed] = {update: dev quote F1}, take_off[level][seed] = the paid
+    share's take-off (inf if censored); levels in increasing k, seeds the blocks (only seeds that every level has)."""
+    ks = sorted(quote_f1)
+    seeds = sorted(set.intersection(*(set(quote_f1[k]) for k in ks)))
+    a1 = page([[-late(quote_f1[k][s]) for k in ks] for s in seeds])["p"]
+    a2 = page([[-take_off[k][s] for k in ks] for s in seeds])["p"] if take_off else None
+    a3 = page([[early(quote_f1[k][s]) for k in ks] for s in seeds])["p"]
+    return in_order(
+        [
+            ("A1 late quote F1 falls with k", a1),
+            ("A2 take-off falls with k", a2),
+            ("A3 early quote F1 rises with k", a3),
+        ]
+    )
+
+
 # -- the runs ----------------------------------------------------------------------------------------------------------
 
 

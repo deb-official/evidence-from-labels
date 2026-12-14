@@ -219,3 +219,18 @@ def test_tau_b_and_the_per_item_test():
         assert regime.per_item(good)["p"] < 0.01 and regime.per_item(bad)["p"] > 0.01
     finally:
         regime.ITEM_DRAWS = old
+
+
+def test_a_family_stops_at_its_first_failure_and_family_a_reads_runs():
+    from evidence import regime
+
+    got = regime.in_order([("a", 0.01), ("b", 0.2), ("c", 0.001)])
+    assert [g["rejects"] for g in got] == [True, False, False] and not got[2]["run"]
+    evals = (5, 10, 25, 300, 400, 450)
+    quote = {
+        k: {s: {u: (0.1 * j if u <= 25 else 1 - 0.1 * j) for u in evals} for s in range(5)}
+        for j, k in enumerate((1, 4, 16, 64))
+    }
+    take = {k: dict.fromkeys(range(5), 100.0 / (j + 1)) for j, k in enumerate((1, 4, 16, 64))}
+    tests = regime.family_a_tests(quote, take)
+    assert all(t["rejects"] for t in tests) and tests[0]["p"] == pytest.approx(1 / 24**5)
