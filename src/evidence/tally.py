@@ -889,6 +889,7 @@ def v3(
             "exposure_absolute": {  # their law with their constants, beside the median onset (lr 1e-6 there)
                 k: {
                     "predicted": per_level(fa, k).get("exposure_updates"),
+                    "clock": per_level(fa, k).get("onset_log_updates"),  # the clock's own onset at 13 per unit
                     "observed": median([onsets[k][s] for s in common]),
                 }
                 for k in levels
@@ -956,6 +957,9 @@ def v3(
         "BN_sgd": ({64: took.get("b_sgd_n64", {}), 256: took.get("b_sgd_g8", {})}, fb.get("n_forms"), 256, "N", {}),
     }
     b_out: dict = {"take_off": took, "clipped": clipped, "mixed_groups_0_24": mixed, "mu": mu}
+    b_out["drawn"] = {  # items drawn by take-off (repetition grows with N; the paper sets it against the split's size)
+        c: {s: took[c][s] * a.prompts for s, (_, a) in r.items()} for c, r in runs_b.items()
+    }
     for name, (t, forms, base, key, horizon) in dials.items():
         t = {size: v for size, v in t.items() if v}
         if forms and base in t and len(t) > 1:
