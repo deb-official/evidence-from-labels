@@ -175,7 +175,7 @@ def test_family_a_reads_passes_and_predicts_every_form(corpus, tmp_path):
             logp = [-1.0 - 0.5 * i for i in range(len(found))]
             row = {"note": x.note.id, "label": x.label, "spans": [[a, b] for a, b, _ in found], "logp": logp}
             f.write(json.dumps(row) + "\n")
-    got = clock.family_a("codiesp", [path], 4, gate=0.9, out=tmp_path / "pred.json")
+    got = clock.family_a("codiesp", [path], 4, out=tmp_path / "pred.json")
     assert got["items"] > 0 and len(got["levels"]) == 4
     assert set(got["F"]) == set(clock_grid()) and json.loads((tmp_path / "pred.json").read_text())["L"] == 4
     for k in got["levels"]:
@@ -242,3 +242,11 @@ def test_item_inputs_in_log_space_where_the_unpaid_mass_is_below_float_precision
     assert ordinary["logit"] == pytest.approx(math.log(0.5 / 0.5)) and ordinary["collisions"] == pytest.approx(
         (0.6**2 + 0.4**2) + 1.0
     )
+
+
+def test_the_gate_by_item_is_gamma_when_every_reply_passes_and_a_mean_otherwise():
+    assert clock.item_gate_rate([16, 16], 16) == pytest.approx(clock.gated_rate(1.0))
+    mixed = clock.item_gate_rate([16, 8, 0], 16)
+    assert mixed == pytest.approx((clock.gated_rate(1.0) + clock.gated_rate(0.5)) / 3)
+    gap, x0 = np.array([2.0]), np.array([-10.0])
+    assert clock.log_times(gap, x0, table=mixed, t_max=20)[0] > clock.log_times(gap, x0, t_max=20)[0]

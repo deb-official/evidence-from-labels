@@ -236,6 +236,17 @@ def gated_rate(g: float, k: int = K) -> np.ndarray:
     return out
 
 
+def item_gate_rate(passes: Sequence[int], of: int, k: int = K) -> np.ndarray:
+    """The log clock's rate on LOGITS with the gate by item: the mean over the probe's items of gated_rate at each
+    item's own gate rate, passes/of of its sampled replies; an item none of whose replies passes adds 0 (T, round 3)."""
+    out = np.zeros(len(LOGITS))
+    values, counts = np.unique(np.asarray(passes, dtype=int), return_counts=True)
+    for h, n in zip(values, counts, strict=True):
+        if h > 0:
+            out += n * gated_rate(h / of, k)
+    return out / counts.sum()
+
+
 def log_times(
     gap: np.ndarray,
     logit0: np.ndarray,
@@ -243,6 +254,7 @@ def log_times(
     t_max: float = 60.0,
     step: float = STEP,
     k: int = K,
+    table: np.ndarray | None = None,
 ) -> np.ndarray:
     """Each item's predicted time to be paid under the log clock: the first t at which its paid class's log-odds have
     risen by its gap (log pi_0 of its most probable unpaid candidate less its most probable paid one's), the rate read
@@ -253,10 +265,11 @@ def log_times(
     tables: dict[float, np.ndarray] = {}
     t = 0.0
     while t < t_max and np.isinf(out).any():
-        g = round(float(gate(t)), 3)
-        if g not in tables:
-            tables[g] = gated_rate(g, k)
-        rate = np.interp(x, LOGITS, tables[g])
+        if table is None:
+            g = round(float(gate(t)), 3)
+            if g not in tables:
+                tables[g] = gated_rate(g, k)
+        rate = np.interp(x, LOGITS, table if table is not None else tables[g])
         x += step * rate
         risen += step * rate
         t += step
@@ -403,28 +416,36 @@ def paid_sets(labels: np.ndarray, ks: Sequence[int]) -> dict[int, np.ndarray]:
     return out
 
 
-def family_a(task: str, files: Sequence, L: int, gate: float, out=None) -> dict:
+def family_a(task: str, files: Sequence, L: int, out=None) -> dict:
     """Family A's levels and predictions from the setting's passes: each grid k's mean first-order term and score
     (regime.levels' inputs, the topk arm scored by dials as training pays it), the levels, and per level the log clock's
-    take-off tau (gate rate held at `gate`), the linear clock's and the pooled count's, with their ratios to the densest
+    take-off tau (the gate by item, from each item's sampled replies; reported beside it: no gate, and one rate g_0 for
+    every item), the linear clock's and the pooled count's, with their ratios to the densest
     level's and the chance rates of D2a."""
     import gzip
     import json
 
-    from evidence import curve, regime
+    from evidence import curve, regime, score
+    from evidence.prompt import STARTED, parse
 
     xs = {(x.note.id, x.label): x for x in curve.chosen("dev", "probe", task)}
     cand = curve.Rewards(task, "dev")
     per_k: dict[int, dict[str, list]] = {k: {"F": [], "Q": [], "inputs": []} for k in regime.GRID}
     n_items = 0
+    passes: list[int] = []  # per item read, how many of its sampled replies pass the gate
+    sampled = set()
     for f in files:
         with gzip.open(f, "rt", encoding="utf-8") as fh:
             for line in fh:
                 d = json.loads(line)
-                got = regime.read_candidates(d, xs[d["note"], d.get("label", d.get("code"))], cand)
+                x = xs[d["note"], d.get("label", d.get("code"))]
+                got = regime.read_candidates(d, x, cand)
                 if got is None:
                     continue
                 n_items += 1
+                samples = d.get("samples", [])
+                sampled.add(len(samples))
+                passes.append(sum(score.gate(parse(STARTED + t), x) for t in samples))
                 lp, scored = got
                 s = scored["human"][0]
                 sets = paid_sets(scored["plant"][0], regime.GRID)
@@ -443,7 +464,13 @@ def family_a(task: str, files: Sequence, L: int, gate: float, out=None) -> dict:
     F = {k: float(np.mean(v["F"])) for k, v in per_k.items()}
     Q = {k: float(np.mean(v["Q"])) for k, v in per_k.items()}
     chosen = regime.levels(F, Q)
-    result: dict = {"task": task, "L": L, "gate": gate, "items": n_items, "F": F, "Q": Q, **chosen, "per_level": {}}
+    if len(sampled) != 1:
+        raise ValueError(f"the passes give {sorted(sampled)} sampled replies per item: one number is needed")
+    of = sampled.pop()
+    table = item_gate_rate(passes, of) if of else None  # no samples: no gate (a test's passes)
+    g0 = float(np.mean(passes)) / of if of else 1.0
+    result: dict = {"task": task, "L": L, "gate_by_item": bool(of), "g0": g0, "items": n_items, "F": F, "Q": Q}
+    result |= {**chosen, "per_level": {}}
     for k in chosen["levels"]:
         rows = [r for _, r in per_k[k]["inputs"]]
         keyed = [(key, r) for key, r in per_k[k]["inputs"] if r != "uncut"]
@@ -455,17 +482,21 @@ def family_a(task: str, files: Sequence, L: int, gate: float, out=None) -> dict:
         gap = np.array([r["gap"] for r in ins] + [0.0] * paid0)
         logit = np.array([r["logit"] for r in ins] + [10.0] * paid0)
         coll = np.array([r["collisions"] for r in ins] + [1.0] * paid0)
-        t_log = log_times(gap, logit, gate=lambda t: gate)
+        t_log = log_times(gap, logit, table=table)
+        t_nogate = log_times(gap, logit)
+        t_g0 = log_times(gap, logit, gate=lambda t: g0)
         t_lin = linear_times(gap, logit, coll)
         result["per_level"][k] = {
             "s_max": s_max,
             "tau_log": share_take_off(t_log, s_max),
+            "tau_log_no_gate": share_take_off(t_nogate, s_max),  # D2b's: the convention 13 was fitted under
+            "tau_log_g0": share_take_off(t_g0, s_max),
             "tau_linear": share_take_off(t_lin, s_max),
             "count_updates": count_take_off(np.array([r["win"] for r in ins] or [0.0]), YES_GROUPS, COUNT),
             "item_times_log": dict(zip(keys, t_log.tolist(), strict=True)),
         }
         if k == chosen["levels"][2]:  # family B's level, k_3
-            result["family_b"] = {"level": k, **group_ratios(gap, logit, s_max, gate)}
+            result["family_b"] = {"level": k, **group_ratios(gap, logit, s_max, g0)}
     dense = result["per_level"][chosen["levels"][-1]]
     for form in ("tau_log", "tau_linear", "count_updates"):
         base = dense[form]
@@ -638,13 +669,12 @@ def main(argv: list[str] | None = None) -> None:
         f.add_argument("--out", required=True)
         if name == "family-a":
             f.add_argument("--L", type=int, required=True, help="the candidates' most words (the setting's L)")
-            f.add_argument("--gate", type=float, required=True, help="g_0: the passes' sampled replies' gate rate")
     a = ap.parse_args(argv)
     files = curve.matching(a.files)
     if not files:
         raise SystemExit(f"no file matches {a.files}")
     if a.command == "family-a":
-        got = family_a(a.task, files, a.L, a.gate, a.out)
+        got = family_a(a.task, files, a.L, a.out)
         print(f"levels {got['levels']} (check {got['check']}); log ratios {got['ratios_tau_log']}")
     else:
         got = family_c(a.task, files, out=a.out)
