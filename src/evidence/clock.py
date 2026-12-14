@@ -684,6 +684,10 @@ def family_a(task: str, files: Sequence, L: int, out=None) -> dict:
                 **forms,
                 "chances": {"seeds": 5, "sd": B_SD, "table": b_chances(listed) if ok else None},
             }
+    for k in chosen["levels"]:  # A4b's chance table per level: its scored forms (finite, positive ratios), 5 seeds
+        a = result["per_level"][k]["a4b"]
+        forms_k = {n: [v] for n, v in a.items() if v is not None and 0 < v < math.inf}
+        a["chances"] = b_chances(forms_k) if len(forms_k) > 1 else None
     dense = result["per_level"][chosen["levels"][-1]]
     for form in ("tau_log", "tau_linear", "count_updates", "count_updates_own_mass"):
         base = dense[form]
