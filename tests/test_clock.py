@@ -381,3 +381,28 @@ def test_family_a_refuses_passes_that_are_not_the_training_s_candidates(corpus, 
         clock.family_a("codiesp", [write([row(x, 4) for x in items] + [row(items[0], 4)], "twice.gz")], 4)
     with pytest.raises(ValueError, match="miss 1 of"):
         clock.family_a("codiesp", [write([row(x, 4) for x in items[1:]], "miss.gz")], 4)
+
+
+def test_the_mixture_is_the_dial_s_and_family_d_chooses_a_weight(corpus, tmp_path):
+    import gzip
+    import json
+
+    from evidence import curve, dials
+
+    rewards = curve.Rewards("codiesp", "dev")
+    for x in list(curve.chosen("dev", "probe", "codiesp"))[:5]:
+        quotes = [q for _, _, q in curve.candidates(x.note.text, 4)]
+        got = rewards(x, quotes)
+        for w in (0.25, 0.6):
+            want = dials.mixw(str(w))(x, quotes)
+            assert clock.mixture(got["plant"][0], got["brevity"][0], w) == pytest.approx(want, abs=1e-12)
+    assert clock.preferred(np.array([0.2, 0.5, 0.5, 0.1])) == frozenset({1, 2})
+    path = tmp_path / "pass.jsonl.gz"
+    with gzip.open(path, "wt", encoding="utf-8") as f:
+        for x in curve.chosen("dev", "probe", "codiesp"):
+            found = curve.candidates(x.note.text, 4)
+            row = {"note": x.note.id, "label": x.label, "spans": [[a, b] for a, b, _ in found]}
+            f.write(json.dumps(row | {"logp": [-1.0 - 0.5 * i for i in range(len(found))]}) + "\n")
+    got = clock.family_d("codiesp", [path], 4)
+    assert set(got["F"]) == set(clock.MIX_SHARES) and got["F_codes"] == pytest.approx(0.0, abs=1e-12)
+    assert got["share"] is None or (got["F"][got["share"]] < got["F_codes"] and got["match"][got["share"]] >= 0.9)

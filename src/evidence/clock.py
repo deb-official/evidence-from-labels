@@ -710,6 +710,74 @@ def family_a(task: str, files: Sequence, L: int, out=None) -> dict:
     return result
 
 
+# -- the predictions commit: family D's mixture weight from a setting's passes -----------------------------------------
+
+MIX_SHARES = tuple(round(0.05 * i, 2) for i in range(1, 20))  # the brevity weights read
+MATCH = 0.9  # the least share of items whose preferred set is the label reward's
+
+
+def mixture(plant: np.ndarray, brevity: np.ndarray, share: float) -> np.ndarray:
+    """The mixw arm's dial on the candidates, as score.dial computes it: the label reward and brevity mixed."""
+    return (1 - share) * plant + share * brevity
+
+
+def preferred(values: np.ndarray) -> frozenset:
+    """A reward's preferred set on an item's candidates: those at its largest value (ties kept)."""
+    return frozenset(np.flatnonzero(values >= values.max() - 1e-12).tolist())
+
+
+def family_d(task: str, files: Sequence, L: int, out=None) -> dict:
+    """Family D's mixture weight from the setting's passes: for each brevity weight, the mixture's mean first-order term
+    F and the share of the probe's items whose preferred set is the label reward's; F of the verdict-only reward
+    (which pays every candidate alike); and the weight chosen, the smallest whose F is below verdict-only's while the
+    share is at least MATCH (None if there is none)."""
+    import gzip
+    import json
+
+    from evidence import curve, regime
+
+    xs = {(x.note.id, x.label): x for x in curve.chosen("dev", "probe", task)}
+    cand = curve.Rewards(task, "dev")
+    f = {w: [] for w in MIX_SHARES}
+    same = {w: [] for w in MIX_SHARES}
+    f_codes = []
+    for path in files:
+        with gzip.open(path, "rt", encoding="utf-8") as fh:
+            for line in fh:
+                d = json.loads(line)
+                x = xs[d["note"], d.get("label", d.get("code"))]
+                check_candidates(d, x.note.text, L, path)
+                got = regime.read_candidates(d, x, cand)
+                if got is None:
+                    continue
+                lp, scored = got
+                hum, plant, brev = scored["human"][0], scored["plant"][0], scored["brevity"][0]
+                f_codes.append(curve.curve(lp, np.ones(len(lp)), hum, (0.0,)).slope)
+                best = preferred(plant)
+                for w in MIX_SHARES:
+                    v = mixture(plant, brev, w)
+                    f[w].append(curve.curve(lp, v, hum, (0.0,)).slope)
+                    same[w].append(preferred(v) == best)
+    F = {w: float(np.mean(v)) for w, v in f.items()}
+    match = {w: float(np.mean(v)) for w, v in same.items()}
+    fc = float(np.mean(f_codes))
+    chosen = next((w for w in MIX_SHARES if F[w] < fc and match[w] >= MATCH), None)
+    result = {
+        "task": task,
+        "L": L,
+        "provenance": provenance(files),
+        "F": F,
+        "match": match,
+        "F_codes": fc,
+        "share": chosen,
+    }
+    if out is not None:
+        from pathlib import Path
+
+        Path(out).write_text(json.dumps(result, indent=1) + "\n")
+    return result
+
+
 # -- the predictions commit: family C from a setting's passes ----------------------------------------------------------
 
 WS = tuple(range(4, 65, 2))  # the trap lengths read
@@ -918,12 +986,12 @@ def main(argv: list[str] | None = None) -> None:
 
     ap = argparse.ArgumentParser(prog="python -m evidence.clock", description="protocol v3's predictions commit")
     sub = ap.add_subparsers(dest="command", required=True)
-    for name in ("family-a", "family-c"):
+    for name in ("family-a", "family-c", "family-d"):
         f = sub.add_parser(name)
         f.add_argument("--task", required=True)
         f.add_argument("--files", required=True, help="the setting's pass files (a glob)")
         f.add_argument("--out", required=True)
-        if name == "family-a":
+        if name in ("family-a", "family-d"):
             f.add_argument("--L", type=int, required=True, help="the candidates' most words (the setting's L)")
     a = ap.parse_args(argv)
     files = curve.matching(a.files)
@@ -932,6 +1000,9 @@ def main(argv: list[str] | None = None) -> None:
     if a.command == "family-a":
         got = family_a(a.task, files, a.L, a.out)
         print(f"levels {got['levels']} (check {got['check']}); log ratios {got['ratios_tau_log']}")
+    elif a.command == "family-d":
+        got = family_d(a.task, files, a.L, a.out)
+        print(f"brevity weight {got['share']} (F of verdict-only {got['F_codes']:.4f})")
     else:
         got = family_c(a.task, files, out=a.out)
         print(f"m* {got['m_star']}; levels {got['levels']} (C1 a test: {got['c1_is_a_test']}); rho_G {got['rho_G']}")
