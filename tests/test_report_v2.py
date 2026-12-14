@@ -706,6 +706,10 @@ def test_the_exploratory_study_s_numbers_from_the_committed_files():
         "x_pf_cases": "four",
         "x_fail_below_brevity": ".005",
         "x_fail_below_start": ".22",
+        # brevity's pass/fail calls, each a difference and its 95% interval, rounded outward
+        "x_pf_score_brevity": "−.220 [−.245, −.196]",
+        "x_pf_samples_brevity": ".568 [.448, .682]",
+        "x_pf_agree_brevity": "−.024 [−.027, −.021]",
     }
 
 
@@ -953,8 +957,22 @@ def test_the_paper_s_sentences_on_the_exploratory_study_are_checked(tmp_path):
     write({**kept, "pass_fail": {**kept["pass_fail"], "agreement": agreement}})
     with pytest.raises(SystemExit, match="agreement on the starting model's samples gives brevity a pass"):
         report_v2.exploratory(root)
+    # agreement over all candidates without its call on brevity: the appendix's sentence fails
+    correlation = {r: c for r, c in kept["pass_fail"]["correlation"].items() if r != "brevity"}
+    write({**kept, "pass_fail": {**kept["pass_fail"], "correlation": correlation}})
+    with pytest.raises(SystemExit, match="agreement over all candidates calls brevity a fail"):
+        report_v2.exploratory(root)
     with pytest.raises(SystemExit, match="not as the paper says: one; three"):
         report_v2.hold({"one": False, "two": True, "three": False})
+
+
+def test_the_forms_of_a_call_s_interval():
+    """Three decimals; the interval rounded away from its inside, so it never looks narrower than it is."""
+    assert report_v2.call_interval({"difference": 0.56838, "interval": [0.448632, 0.681191]}) == ".568 [.448, .682]"
+    assert report_v2.call_interval({"difference": -0.2196, "interval": [-0.2443, -0.1966]}) == "−.220 [−.245, −.196]"
+    # a bound on a multiple of .001 stays; one that rounds to zero has no sign
+    assert report_v2.call_interval({"difference": 0.0005, "interval": [-0.0004, 0.002]}) == ".001 [−.001, .002]"
+    assert report_v2.call_interval({"difference": -0.0004, "interval": [-0.003, -0.0002]}) == ".000 [−.003, .000]"
 
 
 def test_the_forms_of_percents():

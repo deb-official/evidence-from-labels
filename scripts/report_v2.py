@@ -182,6 +182,13 @@ def interval(v: list[float]) -> str:
     return f"[{bound(v[0], False)}, {bound(v[1], True)}]"
 
 
+def call_interval(c: dict) -> str:
+    """A pass/fail call's difference and its 95% interval, with three decimals, the interval rounded outward:
+    −.220 [−.245, −.196]."""
+    lo, hi = c["interval"]
+    return f"{decimals(c['difference'], 3)} [{decimals(outward(lo, 3, False), 3)}, {decimals(outward(hi, 3, True), 3)}]"
+
+
 def shares(v: list[float]) -> str:
     """The exact interval of a share, two decimals."""
     return f"[{decimals(outward(v[0], 2, False))}, {decimals(outward(v[1], 2, True))}]"
@@ -815,8 +822,9 @@ def exploratory(root: Path = ROOT) -> dict[str, str]:
     CodiEsp's predictions (EXPLORE): each method's numbers and what it orders. A method can order a pair when it makes a
     call, a predicted tie included, and orders it right when the call is training's outcome (a tie is never right).
     The pass/fail calls are those the predictions record (predict.with_pass_fail): the score against the bar, the
-    starting model's quote quality on each example, whose mean must be the runs' starting level. hold checks what the
-    paper's sentences say of these numbers beyond their values: a rank, a call, which pairs training separated."""
+    starting model's quote quality on each example, whose mean must be the runs' starting level; brevity's three calls
+    (the score's and the two agreement measures', x_pf_*_brevity) with their intervals. hold checks what the paper's
+    sentences say of these numbers beyond their values: a rank, a call, which pairs training separated."""
     lock = json.loads((root / "protocol" / "v2" / "lock.json").read_text())
     cells, runs = development(root, lock)
     if lacking := [r for r in TABLE2 if r not in cells]:
@@ -970,6 +978,7 @@ def exploratory(root: Path = ROOT) -> dict[str, str]:
         and min(TABLE2, key=lambda r: mean[r]) == "brevity"
     )
     samples_pass = (recorded.get("agreement", {}).get("brevity") or {}).get("call") == 1
+    agree_fail = (recorded.get("correlation", {}).get("brevity") or {}).get("call") == -1
     hold(
         {
             "Section 3: the score orders every separated pair as training did": int(n["x_score_sep_right"])
@@ -1001,8 +1010,12 @@ def exploratory(root: Path = ROOT) -> dict[str, str]:
             "Section 1: brevity ends below the verdict-only reward on average, its pass/fail call is a fail, and it is "
             "last by agreement over all candidates and by training": brevity,
             "Section 1: agreement on the starting model's samples gives brevity a pass": samples_pass,
+            "Appendix, brevity's pass/fail calls: agreement over all candidates calls brevity a fail": agree_fail,
         }
     )
+    # the appendix's brevity calls, with their intervals (the three calls are as the claims above say)
+    for prefix, m in (("score", "score"), ("samples", "agreement"), ("agree", "correlation")):
+        n[f"x_pf_{prefix}_brevity"] = call_interval(recorded[m]["brevity"])
     return n
 
 
