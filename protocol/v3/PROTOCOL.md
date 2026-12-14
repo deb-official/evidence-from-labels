@@ -223,6 +223,10 @@ W ≤ L, as family A's machinery gives them with the trap set as the paid set.
 - Arms: the label reward (family C's control, read to update 300), and the label reward mixed with brevity at the
   weight that draft rule gives: the smallest brevity weight whose F is below verdict-only training's while its
   preferred set matches the label reward's on at least 90% of the items.
+- Verdict-only pays every candidate of an item alike, so its F is 0 and the rule asks for a negative F. If no weight
+  qualifies (clock.family_d gives no share), family D is not run and its runs leave runs.tsv. On development (CodiEsp)
+  none qualifies: every weight's F is positive, and at weight .05 the preferred set already matches on only 82% of the
+  items.
 - Reported (tally.family_d): dev quote F1 over updates 5 to 25 against V, and over the last three evaluations against
   the label reward, each a difference of seed means with a seed-bootstrap interval.
 
