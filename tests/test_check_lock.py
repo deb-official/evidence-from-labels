@@ -142,3 +142,24 @@ def test_only_v2_takes_amendments_and_they_change_code_only(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "selection/s.json is not named by the v2 lock" in out
     assert "selection/s.json was made from another protocol/v2/predictions/s.json" in out
+
+
+def test_v3_s_lock_names_its_predictions_and_the_code_that_judges(tmp_path, capsys):
+    lock = load()
+    put(tmp_path, {"protocol/v3/PROTOCOL.md": "v3\n", "protocol/v3/runs.tsv": "a1\ttrain --top-k 1\n"})
+    put(tmp_path, {"protocol/v3/predictions/family_a.json": "{}", "protocol/v3/predictions/family_c.json": "{}"})
+    names = lock.to_lock("v3", tmp_path)
+    assert names[:2] == ["protocol/v3/PROTOCOL.md", "protocol/v3/runs.tsv"]
+    assert names[2:4] == [f"protocol/v3/predictions/family_{f}.json" for f in "ac"]
+    assert {f"src/evidence/{f}" for f in ("clock.py", "regime.py", "tally.py", "train.py")} <= set(names)
+    put(tmp_path, dict.fromkeys(names[4:], "code"))
+    lock.write_lock(tmp_path, "v3", names, "c3")
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-qm", "v3")
+    assert lock.main([], tmp_path) == 0 and "v3 lock of" in capsys.readouterr().out
+    put(tmp_path, {"protocol/v3/predictions/family_b.json": "{}"})
+    assert lock.main([], tmp_path) == 1 and "family_b.json is not named by the v3 lock" in capsys.readouterr().out
+    (tmp_path / "protocol/v3/predictions/family_b.json").unlink()
+    put(tmp_path, {"src/evidence/tally.py": "changed"})
+    assert lock.main([], tmp_path) == 1 and "tally.py has changed since the v3 lock" in capsys.readouterr().out

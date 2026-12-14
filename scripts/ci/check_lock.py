@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """The protocols were fixed before their runs: checks that nothing a lock names has changed since.
 
-Each protocol's lock (protocol/lock.json for v1, protocol/v2/lock.json for v2) holds the sha256 of every file that
-decides what a run does or how it is judged, the code id, and the time of the lock. This check fails if one of them
-differs, if a committed run was made by other code, or if a run on the list has no result or did not finish. What is
-added under a protocol's heading "Changes after the lock" does not change the protocol.
+Each protocol's lock (protocol/lock.json for v1, protocol/v2/lock.json for v2, protocol/v3/lock.json for v3) holds the
+sha256 of every file that decides what a run does or how it is judged, the code id, and the time of the lock. This check
+fails if one of them differs, if a committed run was made by other code, or if a run on the list has no result or did
+not finish. What is added under a protocol's heading "Changes after the lock" does not change the protocol.
 
 A later lock may change a file that an earlier lock names (v2 grew the code with tasks and rewards) only by naming it
 too. The earlier lock's copy is then checked as it stands in the commit that added that lock, so the check needs the
@@ -23,7 +23,7 @@ from the predictions files beside them (pool select and predict count record the
 and the check names it. In these lists a line that begins with # is a comment and a blank line is skipped.
 
 Usage: python scripts/ci/check_lock.py               check every lock
-       python scripts/ci/check_lock.py --write v2    make protocol v2's lock (once, before its runs)
+       python scripts/ci/check_lock.py --write v3    make protocol v3's lock (once, before its runs)
 (standard library only)
 """
 
@@ -48,6 +48,12 @@ PROTOCOLS = {  # version -> its folder, where its runs' results are committed, t
         ("runs.tsv", "addendum.tsv", "development.tsv"),
         ("predict.py", "measures.py", "audit.py", "curve.py", "pool.py", "__init__.py"),  # and the list of the
         # files behind the code id, with the code that makes it
+    ),
+    "v3": (  # its predictions are clock.py's (family A's and family C's files); tally.py and regime.py judge
+        "protocol/v3",
+        "results/v3/runs",
+        ("runs.tsv",),
+        ("clock.py", "regime.py", "tally.py", "dials.py", "curve.py", "predict.py", "__init__.py"),
     ),
 }
 AMENDABLE = ("v2",)  # the protocols that take amendments (codes.tsv, amended.tsv)
