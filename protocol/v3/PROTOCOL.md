@@ -19,13 +19,14 @@ update, an earlier take-off. The policy-gradient step stands on p: the loss is a
 learning rate N sets the step's noise, not its mean.
 
 **The claim.** Take-off does not wait for a fixed number of paid replies. At a fixed learning rate, and to first order
-in it, plain SGD ignores the replies per update, and AdamW feels them through a square root at most, as far as the
-starting model's measured gradient noise says; the exposure laws' 1/N comes back only when the rate is retuned with the
-batch. The step's noise also drags the rewarded log-odds at second order, as rate/N under SGD: the second-order check
-(section 4, before the lock) measures that drag on the starting model, and if it is material the claim is reworded
-before the runs. Across the paid
-share p, take-off follows the clock computed from the starting model, which is sub-linear in 1/p. "A square root at
-most" and "1/N with a retuned rate" are known (Hilton et al.; Li et al., arXiv 2608.29296; Wang and Aitchison, arXiv
+in it, plain SGD ignores the replies per update, and AdamW feels them less steeply than N·p, as its first-order curve
+read from the starting model says (about a square root where noise dominates and every update has a mixed group;
+steeper when many updates have none); the exposure laws' 1/N comes back only when the rate is retuned with the batch.
+The step's noise also shifts the rewarded log-odds at second order, as rate/N under SGD (its sign is measured, not
+assumed): the second-order check (section 4, before the lock) measures that shift on the starting model, and if it is
+material the claim is reworded before the runs. Across the paid
+share p, take-off follows the clock computed from the starting model, which is sub-linear in 1/p. "A square root
+where noise dominates" and "1/N with a retuned rate" are known (Hilton et al.; Li et al., arXiv 2608.29296; Wang and Aitchison, arXiv
 2402.18824); they are the claim's explanation, not its findings. Under the square-root rule 1/N returns only where the
 step is noise-limited; under SGD with the rate cut as the batch, at any noise. Scope: many paid replies arrive before
 take-off (K, reported), though in the sparse cells most single updates hold none (on development, by the sampled
@@ -128,15 +129,15 @@ A1 to A3, D2a to D2c and c_dial need only family A's runs; A4, A4b, A4c and D2d 
 items, so more of V's runs leave fewer test items). Without V, A4 has no p and the order stops there.
 
 **Chances on development** (clock.call_chances; the predictions commit holds the setting's own). The dial: under the
-clock at 13·τ "the clock" is called .82 of the time, under either N·p law 0, under the root law .57, under the
+clock at 13·τ "the clock" is called .82 of the time, under either N·p law 0, under the root law .30, under the
 order-only null .30 (.04 with D2b met as well): the dial alone does not single out the clock among monotone delays;
 D2b and D2d do, and the paper says so. N (BN-SGD at N = 64 and 1024): under the clock, "supported" .99 (AdamW flat or
 root, SGD flat); under an N·p truth on either optimizer, at most .008; under SGD feeling N through a root, which no
 account predicts, .007 (at log-SD .45 for the SGD arms, BN-SGD chooses right .95 under flat and .90 under root). G:
 "the optimizer cancels G" .99 under its truth, at most .007 under any other (before B1's noise form, whose table needs
-the measuring runs). The matched pair under SGD (k_m = 2; exposure .83, the clock 1.64) chooses right .89 of the time
-at 3 seeds (.79 at log-SD .45); BM under AdamW waits for the measured noise. The rate cross, with half the rate alone,
-.89. By the sampled replies, the paid share is about half of p at every level (.011 against .023 at k_1, .074 against
+the measuring runs). The matched pair under SGD (k_m = 2; exposure .86, the clock 1.64) chooses right .87 of the time
+at 3 seeds (.78 at log-SD .45); BM under AdamW waits for the measured noise. The rate cross, with half the rate alone,
+.89. The sampled paid share (p, section 1) is about half the candidate share at every level (.011 against .023 at k_1, .074 against
 .133 at k_3), and an update at N = 256 holds no paid reply .78 of the time at k_1, .61 at k_m, .18 at k_3 and .01 at
 k_4.
 
@@ -462,7 +463,7 @@ SGD); the rate cross reads half the rate alone.
   start is nearest, on the log scale, to a quarter of k_3's (clock.match_level on family_a's paid_share; the
   predictions commit's k_match; the level by the share among the candidates beside it, k_match_candidates, and if the
   two differ the paper says which is used: the sampled one, what training pays). So
-  256 replies per update at k_m pay about as many replies as 64 at k_3 (on development .83 of them by the exposure law;
+  256 replies per update at k_m pay about as many replies as 64 at k_3 (on development .86 of them by the exposure law;
   by the sampled replies, 2.7 against 2.4 per update): the exposure laws put the two cells at nearly one time, the ratio
   ((256·p_m)/(64·p_3))^−1.03 (family_b's matched). The clock puts them apart by the dial under SGD, τ_m/τ_3; under AdamW
   that ratio times the noise factors, √(1 + b_m/256)/√(1 + b_3/64) (noise_scale.json's matched_adamw), which may land
