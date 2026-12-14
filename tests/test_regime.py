@@ -136,3 +136,16 @@ def test_the_trajectories_of_the_runs(tmp_path):
     (folder / "evals.jsonl").write_text(kept + kept.splitlines()[1] + "\n")
     with pytest.raises(ValueError, match="two dev evaluations after 25"):
         regime.trajectories(planned, runs, [code_id()])
+
+
+def test_page_s_exact_null_matches_the_reviewed_critical_values():
+    from evidence import regime
+
+    L, p = regime.page_critical(4, 3)
+    assert (L, round(p, 4)) == (84.0, 0.0446)
+    assert regime.page_critical(3, 3)[0] == 41.0
+    best = regime.page([[1, 2, 3, 4]] * 3)
+    assert best["L"] == 90 and best["arrangements"] == 13824 and best["p"] == pytest.approx(1 / 13824)
+    tied = regime.page([[1, 2, 3, float("inf")], [1, 2, float("inf"), float("inf")], [2, 1, 3, 4]])
+    assert 0 < tied["p"] < 0.2
+    assert regime.midranks([3, 1, 3, float("inf")]) == [2.5, 1.0, 2.5, 4.0]

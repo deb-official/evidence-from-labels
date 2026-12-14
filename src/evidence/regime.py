@@ -20,6 +20,7 @@ import argparse
 import gzip
 import hashlib
 import json
+import math
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -146,6 +147,75 @@ def first_order(pred: dict, files: Sequence[Path], rewards: Sequence[str], extra
         "items": pred["items"],
         "methods": {m: {"values": v, **predict.method_calls(v, idx)} for m, v in values.items()},
     }
+
+
+# -- tests -------------------------------------------------------------------------------------------------------------
+
+
+def midranks(values: Sequence[float]) -> list[float]:
+    """Ranks 1..n of the values, ties given their mean rank; inf ranks last (a censored time)."""
+    order = sorted(range(len(values)), key=lambda i: values[i])
+    out = [0.0] * len(values)
+    i = 0
+    while i < len(order):
+        j = i
+        while j + 1 < len(order) and values[order[j + 1]] == values[order[i]]:
+            j += 1
+        for m in range(i, j + 1):
+            out[order[m]] = (i + j) / 2 + 1
+        i = j + 1
+    return out
+
+
+def page(blocks: Sequence[Sequence[float]]) -> dict:
+    """Page's test of an increasing trend over ordered levels: blocks are seeds, each the values at levels 1..L in
+    order. L = sum over levels of level x rank sum, ranks within each block (midranks for ties). The exact null permutes
+    each block's ranks over the levels, independently; p = P(L >= observed). For a falling trend, give the values
+    negated."""
+    import itertools
+
+    dist = {0: 1}
+    observed = 0
+    total = 1
+    for b in blocks:
+        r = [round(2 * x) for x in midranks(b)]  # twice the midranks: integers
+        observed += sum((j + 1) * x for j, x in enumerate(r))
+        perms = list(itertools.permutations(r))
+        sums: dict[int, int] = {}
+        for perm in perms:
+            s = sum((j + 1) * x for j, x in enumerate(perm))
+            sums[s] = sums.get(s, 0) + 1
+        new: dict[int, int] = {}
+        for a, na in dist.items():
+            for s, ns in sums.items():
+                new[a + s] = new.get(a + s, 0) + na * ns
+        dist = new
+        total *= len(perms)
+    p = sum(n for s, n in dist.items() if s >= observed) / total
+    return {"L": observed / 2, "p": p, "arrangements": total}
+
+
+def page_critical(levels: int, seeds: int, alpha: float = 0.05) -> tuple[float, float]:
+    """The smallest L, without ties, whose exact p is at most alpha, and that p."""
+    import itertools
+
+    one: dict[int, int] = {}
+    for perm in itertools.permutations(range(1, levels + 1)):
+        s = sum((j + 1) * x for j, x in enumerate(perm))
+        one[s] = one.get(s, 0) + 1
+    dist = {0: 1}
+    for _ in range(seeds):
+        new: dict[int, int] = {}
+        for a, na in dist.items():
+            for s, ns in one.items():
+                new[a + s] = new.get(a + s, 0) + na * ns
+        dist = new
+    total = math.factorial(levels) ** seeds
+    for L in sorted(dist):
+        p = sum(n for s, n in dist.items() if s >= L) / total
+        if p <= alpha:
+            return float(L), p
+    return math.inf, 1.0
 
 
 # -- the runs ----------------------------------------------------------------------------------------------------------

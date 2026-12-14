@@ -207,3 +207,87 @@ def class_path(mass: Sequence[float], values: Sequence[float], steps: int, dt: f
         x = np.where(m > 0, np.exp(logm - logm[m > 0].max()), 0.0)
         out[i] = x / x.sum()
     return out
+
+
+# -- the per-item predictor of protocol v3's family A ------------------------------------------------------------------
+
+LOGITS = np.linspace(-60.0, 15.0, 1501)  # the grid of the paid class's log-odds on which the clocks' rates are tabled
+STEP = 0.01  # the integration step of the per-item clocks
+
+
+def gated_rate(g: float, k: int = K) -> np.ndarray:
+    """The log clock's rate on LOGITS: how fast the log-odds of a paid reply against a passing unpaid one rise, the
+    advantage of the paid class less the passing unpaid class's, when a share g of replies passes the gate and the
+    paid ones are a share P = sigmoid(logit) of the passing ones. At g = 1, Gamma_k."""
+    P = 1 / (1 + np.exp(-LOGITS))
+    out = np.empty(len(LOGITS))
+    for i, p in enumerate(P):
+        a = class_advantages([1 - g, g * (1 - p), g * p], [0.0, 1.0, 2.0], k)
+        out[i] = a[2] - a[1]
+    return out
+
+
+def log_times(
+    gap: np.ndarray,
+    logit0: np.ndarray,
+    gate=lambda t: 1.0,
+    t_max: float = 60.0,
+    step: float = STEP,
+    k: int = K,
+) -> np.ndarray:
+    """Each item's predicted time to be paid under the log clock: the first t at which its paid class's log-odds have
+    risen by its gap (log pi_0 of its most probable unpaid candidate less its most probable paid one's), the rate read
+    at the gate rate gate(t); 0 for an item paid at the start (gap <= 0) and inf for one not paid by t_max."""
+    gap, x = np.asarray(gap, dtype=float), np.asarray(logit0, dtype=float).copy()
+    out = np.where(gap <= 0, 0.0, np.inf)
+    risen = np.zeros(len(gap))
+    tables: dict[float, np.ndarray] = {}
+    t = 0.0
+    while t < t_max and np.isinf(out).any():
+        g = round(float(gate(t)), 3)
+        if g not in tables:
+            tables[g] = gated_rate(g, k)
+        rate = np.interp(x, LOGITS, tables[g])
+        x += step * rate
+        risen += step * rate
+        t += step
+        out[np.isinf(out) & (risen >= gap)] = t
+    return out
+
+
+def linear_times(
+    gap: np.ndarray, logit0: np.ndarray, collisions: np.ndarray, t_max: float = 1e4, step: float = 0.05, k: int = K
+) -> np.ndarray:
+    """The same under the plain gradient's clock, d logit/dt = Gamma_k(P)·P(1-P)·(h_A + h_B), with the collision
+    probabilities h_A + h_B held at pi_0's (collisions, per item)."""
+    gap, x = np.asarray(gap, dtype=float), np.asarray(logit0, dtype=float).copy()
+    out = np.where(gap <= 0, 0.0, np.inf)
+    risen = np.zeros(len(gap))
+    table = gated_rate(1.0, k)
+    t = 0.0
+    while t < t_max and np.isinf(out).any():
+        P = 1 / (1 + np.exp(-x))
+        rate = np.interp(x, LOGITS, table) * P * (1 - P) * collisions
+        x += step * rate
+        risen += step * rate
+        t += step
+        out[np.isinf(out) & (risen >= gap)] = t
+    return out
+
+
+def count_take_off(win: np.ndarray, groups_per_update: float, threshold: float) -> float:
+    """The pooled count clock (after arXiv 2611.26084), in updates: training takes off when the expected number of
+    groups in which a paid reply wins reaches the threshold, the chance of a win held at pi_0's (win: per item, the
+    chance that a group of K holds a paid reply)."""
+    rate = groups_per_update * float(np.mean(win))
+    return math.inf if rate <= 0 else threshold / rate
+
+
+def share_take_off(times: np.ndarray, s_max: float) -> float:
+    """tau: the first time at which the predicted paid share, the share of all probe items (those without a cut count
+    as unpaid) whose time has come, reaches (S(0) + S_max)/2."""
+    t = np.sort(np.asarray(times, dtype=float))
+    n_all = len(t) / s_max  # the items with a cut are the share s_max of all
+    s0 = float((t <= 0).sum()) / n_all
+    need = math.ceil((s0 + s_max) / 2 * n_all - 1e-9)
+    return float(t[need - 1]) if need <= len(t) and need > 0 else math.inf

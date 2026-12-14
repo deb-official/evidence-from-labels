@@ -111,3 +111,24 @@ def test_the_class_path_matches_the_binary_path_and_the_gate_slows_the_paid_clas
     assert got[:, 1] == pytest.approx(clock.binary_path(0.01, 30, dt=0.1), abs=1e-12)
     gated = clock.class_path([0.25, 0.74, 0.01], [0.0, 1.0, 2.0], 30, dt=0.1)
     assert gated[1, 2] - 0.01 < got[1, 1] - 0.01  # the gate's own variance dilutes a paid reply's advantage
+
+
+def test_the_gated_rate_is_gamma_ungated_and_slower_with_a_gate():
+    P = 1 / (1 + np.exp(-clock.LOGITS))
+    want = [clock.gamma(p) for p in P[::100]]
+    assert clock.gated_rate(1.0)[::100] == pytest.approx(want, abs=1e-9)
+    assert np.all(clock.gated_rate(0.75) < clock.gated_rate(1.0))
+
+
+def test_log_times_close_each_item_s_gap_and_the_share_take_off_counts_items():
+    gap, x0 = np.array([0.0, 2.0, 4.0, 1e6]), np.full(4, -10.0)
+    t = clock.log_times(gap, x0, t_max=10)
+    assert t[0] == 0 and 0 < t[1] < t[2] < 10 and np.isinf(t[3])
+    g = clock.gated_rate(1.0)[np.searchsorted(clock.LOGITS, -10.0)]
+    assert t[1] == pytest.approx(2.0 / g, rel=0.02)  # the rate barely changes over a gap of 2 at log-odds -10
+    assert clock.log_times(gap[1:3], x0[1:3], gate=lambda t: 0.75, t_max=10)[0] > t[1]
+    lin = clock.linear_times(gap[:2], x0[:2], np.array([1.0, 1.0]), t_max=1e3)
+    assert np.isinf(lin[1]) or lin[1] > 100 * t[1]  # the plain clock is linear in 1/p
+    times = np.array([0.0, 1.0, 2.0, 3.0, np.inf])  # 5 items with a cut, of 10 in all
+    assert clock.share_take_off(times, 0.5) == 2.0  # S(0) = .1; half way to .5 is .3, the third item
+    assert clock.count_take_off(np.array([0.1, 0.3]), 16, 32) == pytest.approx(10.0)
