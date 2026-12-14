@@ -30,9 +30,11 @@ most" and "1/N with a retuned rate" are known (Hilton et al.; Li et al., arXiv 2
 step is noise-limited; under SGD with the rate cut as the batch, at any noise. Scope: many paid replies arrive before
 take-off (K, reported), though in the sparse cells most single updates hold none (on development, by the sampled
 replies training pays, an update at N = 256 holds no paid reply .78 of the time at k_1, and one at N = 64 .65 of the
-time at k_3; section 1's last paragraph). **p**, in this file, is the starting model's paid share among an item's
-candidates (clock.family_a's start_share); the share of sampled replies that training pays (sampled_share, about half
-of p on development) is printed beside it at every level, and "paid replies per update" always means the sampled one.
+time at k_3; section 1's last paragraph). **p**, in this file and in the paper, is the share of the starting model's
+sampled replies that training pays, averaged over the probe's yes items (clock.family_a's paid_share and per level
+sampled_share); "paid replies per update" always means 16·8·p, the sampled one. The forecast's own inputs are the
+starting model's probabilities of the candidates; their paid share (start_share, about twice p on development) is
+printed beside p at every level and named as the candidate share.
 
 **Three calls, each on its own evidence** (tally.calls; section 9 gives each its chance table):
 - **N, the headline** (BN under AdamW, BN-SGD under SGD; section 4). Supported if BN chooses flat or root and BN-SGD
@@ -98,14 +100,15 @@ of p on development) is printed beside it at every level, and "paid replies per 
   reply reaches 35. On the dial about 1/p; across G on the other side of 1 (on development, .30 at G = 2 and 1.84 at
   G = 16); across N, 256/N.
 - **Lyu et al.'s exposure law**, with their slope: the time goes as x^−1.03, x = 16·8·p the expected paid replies per
-  update, so its dial ratios are (p_k/p_{k_4})^−1.03 and its N ratios (256/N)^1.03. D2c chooses it and the count as
-  one class, "an N·p law" (their dial ratios differ by at most .07 on the log scale on development).
+  update (p sampled; since round 6), so its dial ratios are (p_k/p_{k_4})^−1.03 and its N ratios (256/N)^1.03. D2c
+  chooses it and the count as one class, "an N·p law" (their dial ratios differ by at most .07 on the log scale on development).
 - **The clock at a plain gradient's scale** across G (on development 3.18 at G = 2, .72 at G = 16): the SGD prediction.
 - **A root law:** dial ratios (p_k/p_{k_4})^−1/2 and √(256/N) across N: AdamW's noise-limited face, inside the claim.
 - **The linear form** (a plain gradient on shared weights), close to linear in 1/p, and **flat**.
 - **An exposure law with the rate**, T ∝ 1/(rate·N·p): each paid reply pushes by the rate. It gives the clock's
   numbers on the rate cross (2 at half the rate), so B-lr reads only "the published laws carry no rate"; it parts from
-  the clock on N (as the count) and on the retuned arm (8, against the clock's 2 to 4).
+  the clock on N (as the count), on the retuned arm (8, against the clock's 2 to 4) and on the linear-rule arm under
+  SGD (16, against the clock's and the published law's 4).
 
 **Scope.** One task (ToxicSpans), one model (Qwen3-4B), thinking off, LoRA, one learning rate except in the rate cross.
 The paper says so.
@@ -283,7 +286,7 @@ item is read twice; every probe item is read; every item has the same number of 
 - Described: inside the paid set, at the last evaluation, the share of paid items whose quote is π0's most probable
   paid candidate, against the mean of 1/|A_i|; dev quote F1's own take-off against V's.
 
-## 4. Family B: the replies per update, the group size and the rate (49 runs)
+## 4. Family B: the replies per update, the group size and the rate (52 runs)
 
 Every cell but the matched ones is at family A's level k_3. The replies per update N at G = 8 is the headline dial
 (section 1's N call): the count and Lyu et al.'s exposure stand on N·p, the clock does not. The group size G at

@@ -858,7 +858,9 @@ def family_a(task: str, files: Sequence, L: int, out=None) -> dict:
     result["ratios_exposure_candidates"] = [
         (start[k] / dense_c) ** LYU_SLOPE if start[k] > 0 else None for k in chosen["levels"]
     ]
-    result["ratios_root"] = [(start[k] / densest) ** -0.5 if start[k] > 0 else None for k in chosen["levels"]]
+    result["ratios_root"] = [  # on the sampled share, as the exposure law (round 7)
+        (paid_share[k] / densest) ** -0.5 if paid_share[k] > 0 and densest > 0 else None for k in chosen["levels"]
+    ]
     taus = [result["per_level"][k]["tau_log"] for k in chosen["levels"]]
     finite = all(0 < t < math.inf for t in taus)
     forms = {
