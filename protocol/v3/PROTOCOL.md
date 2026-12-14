@@ -6,16 +6,18 @@ Eastern.
 
 The numbers that depend on the setting's starting-model passes (the levels, every predicted time and ratio, the trap's
 levels, the mixture's weight and the chance rates) are not in this file. The code this lock names computes them from the
-passes before the lock, and the lock names the files that hold them (section 10): protocol/v3/predictions/family_a.json,
-family_c.json and family_d.json, with protocol/v3/runs.tsv filled from them. Numbers quoted below as "on development" come from CodiEsp's
+passes before the lock, and the lock names the files that hold them (section 10): protocol/v3/predictions/family_a.json
+and sgd_rate.json, with protocol/v3/runs.tsv filled from them. Numbers quoted below as "on development" come from CodiEsp's
 development passes with Qwen3-4B. They show what the rules do and are not predictions.
 
 ## 1. What is tested
 
 **The claim.** Under AdamW, the time at which GRPO training starts to collect a sparse reward's bonus grows
 sub-linearly in the starting odds against the paid set, with the ratios the log clock gives from the starting model alone
-(family A), not near 1/p as the count's, and not flat. It does not change with the group size at equal replies per
-update (family B). The two together are the joint prediction **(log, flat)**. "Log" names the predictor whose ratios are
+(family A), not near 1/p as the count's and Lyu et al.'s exposure law give, and not flat. It does not change with the
+group size at equal replies per update, nor with the replies per update at equal group size, though the count and the
+exposure law both stand on the paid replies per update N·p (family B). Under plain SGD the group size moves it. The
+first two together are the joint prediction **(log, flat)**. "Log" names the predictor whose ratios are
 tested; family A cannot tell it from other moderate monotone delays (a power law of exponent about −0.4 in the odds
 meets D2a about as often), and the paper says so.
 
@@ -23,9 +25,19 @@ meets D2a about as often), and the paper says so.
   reply's log-probability is η·π(c)·a_G(c), with a_G GRPO's group-standardized advantage. The paid class's log-odds
   against the passing unpaid class's then rise at a rate that is nearly constant while the class is rare.
 - The flat form comes from the optimizer. In every group with mixed rewards the squared standardized advantages sum to
-  G − 1, whatever the reward (arXiv 2607.00152 gives the identity). An optimizer that divides by the gradient's running
+  G − 1, whatever the reward (with the sample standard deviation this is the identity Σ(r − r̄)² = (G − 1)·s², up to
+  the 1e-4 in the denominator). An optimizer that divides by the gradient's running
   root mean square therefore cancels the clock's group-size factor, to within √((G − 1)/G) and the ratio of the shares
   of mixed groups.
+
+**Prior work the claim stands beside.** That a sparse reward's escape time under a softmax policy gradient grows like
+1/p, and under a natural-gradient or log-space step only like log(1/p), is published theory: Mei et al. (arXiv
+2005.06392), Razin et al. (arXiv 2310.20703: time growing as the reward's spread shrinks, with Adam no cure), Mei and
+Osband (arXiv 2605.11908). Predictable GRPO (arXiv 2606.30789) predicts by another argument that the mean trajectory
+does not change with G. Lyu, Zhao and Qin (arXiv 2611.29651) forecast, before training, when GRPO starts to exploit a
+pattern, from its exposure x, the rewarded replies per step (log t = 5.64 − 1.03·log x on their setting); their N is
+fixed, so p and N·p are never separated. What v3 tests is the measured form on one real model, locked before the runs,
+against those laws on the same runs, and which of p and N·p sets it under which optimizer (family B).
 
 **The rivals, fixed now.** Each makes its own numbers from the same passes.
 - **The count** (arXiv 2611.26084, made into a time). Take-off comes when the expected number of groups that hold a
@@ -34,18 +46,27 @@ meets D2a about as often), and the paper says so.
   1.84 at G = 16).
 - **The clock at a plain gradient's scale.** Log on the dial, with the group-size factor not cancelled (on
   development, about 1.56 and .72).
+- **Lyu et al.'s exposure law** (arXiv 2611.29651), with their slope: the time goes as x^−1.03, x = 16·8·p the
+  expected paid replies per update (16 yes groups of 8), so its ratios on the dial are (p_k/p_{k_4})^−1.03, about 1/p
+  (clock.family_a, ratios_exposure). Across N at G = 8 it gives T ∝ 1/N, as the count does.
+- **A root law:** ratios (p_k/p_{k_4})^−1/2 on the dial (ratios_root), and √(256/N) across N: the time of a step
+  normalized by its own noise.
 - **The linear form** (a plain gradient on shared weights). The paid set's log-odds move at Γ(P)·P(1 − P)·(h_A + h_B),
   so the time is close to linear in 1/p.
 - **Flat on the dial.** Every level at the same time.
 
 The two families can refute the claim in three directions: (count, scale), (log, scale), and (linear, anything).
 
-**Scope.** One task (ToxicSpans), one model (Qwen3-4B), thinking off, one optimizer setting (v2's AdamW), with plain
-SGD only as family B's positive control. The paper says so.
+**Scope.** One task (ToxicSpans), one model (Qwen3-4B), thinking off, one optimizer setting (v2's AdamW) for family A,
+with plain SGD in family B only, as the second optimizer of its two dials. The paper says so.
 
-**Families and error rates.** Families A, C and H are each tested at .05, with their tests in a fixed order, a later
-test run only if every earlier one rejected (regime.in_order). D2a, D2c, A4b, B1 and D3-b are criteria and choices,
-judged outside that order, with chance rates recorded in advance. Families D and O4 are descriptions.
+**What v3 runs: 63 runs.** V and family A (25), family B under AdamW (23) and under SGD (15). Families C and D and O4
+(sections 5, 6 and 8) are not run in v3: their rules stay written, so that a later version can run them as they stand,
+and the tally reads them only if their runs and predictions exist.
+
+**Families and error rates.** Families A and H are each tested at .05, with their tests in a fixed order, a later
+test run only if every earlier one rejected (regime.in_order). D2a, D2b, D2c, A4b, A4c, B1, BN, B1-SGD and BN-SGD are
+criteria and choices, judged outside that order, with chance rates recorded in advance.
 
 **Seeds and missing runs.** Family A's statistics use the seeds that every level has finished; the others are listed.
 A1 to A3, D2a to D2c and c_dial need only family A's runs; A4, A4b and A4c need V's too (V's runs define the test
@@ -59,6 +80,8 @@ items, so more of V's runs leave fewer test items). Without V, A4 has no p and t
 | flat | any | any | any | no dial: refuted |
 | linear | any | any | any | the linear form |
 | count | any | any | any | the count's rival on the dial |
+| exposure | any | any | any | Lyu et al.'s exposure law on the dial |
+| root | any | any | any | a root law on the dial |
 | log | not met | any | any | not supported: log is nearest, but its ratios are not within 1.5 |
 | log | met | flat | clock | (log, flat) supported, with the optimizer as the cause |
 | log | met | flat | flat | (log, flat) supported; the cause is open |
@@ -94,7 +117,7 @@ D2c choosing log .30 of the time, and together with D2b at most .07; under the c
 - **The runs' code** is the code this lock names (its code id), checked by slurm/runs.sbatch and scripts/ci/check_lock.py.
 
 **Censoring.** A time not reached by the last evaluation is censored (inf). A seed median that is censored is no
-value: a ratio that needs it is not met (D2a) and makes no choice (D2c, A4b, B1, D3-b) (tally.py).
+value: a ratio that needs it is not met (D2a) and makes no choice (D2c, A4b, A4c, B1, BN, B1-SGD, BN-SGD) (tally.py).
 
 ## 3. Family A: the top-k dial (5 seeds per level, 450 updates)
 
@@ -123,6 +146,9 @@ ties kept). An item whose label reward pays no candidate has no cut and is never
   cut (the predictions commit's s_max).
 - Take-off is the first time, by linear interpolation between evaluations (regime.first_time), at which S reaches
   (S(0) + S_max)/2; censored if not reached.
+- **The second outcome, onset** (Lyu et al.'s event, tally.onset): the first evaluation at which S exceeds S(0) by at
+  least .05, there and at the next evaluation; censored if never. Take-off is the outcome every criterion is judged on;
+  onset is read beside it (D2c on onsets, and their absolute law) so that the two laws meet on each other's outcome.
 
 ### The predictor (clock.family_a; four forms)
 
@@ -145,6 +171,7 @@ unpaid), and τ_k is the time it reaches (Ŝ_k(0) + S_max)/2 (clock.share_take_o
   reply training pays (clock.win_from_samples). Reported beside it: the same at 1.5 × 35 (that paper's factor for a
   divided advantage, which GRPO's standardization is) and from π0's own mass on the paid candidates. Only its ratios
   enter D2c.
+- **exposure** and **root** (section 1): from the pooled paid share at the start alone, with no constant.
 - **flat:** every level at the same time.
 
 The input checks (clock.check_candidates): each item's quotes in the passes are exactly curve.candidates(text, L); no
@@ -179,8 +206,11 @@ item is read twice; every probe item is read; every item has the same number of 
   (tally.d2b; a censored median is not met). It puts "when, from the starting model" at risk, where the ratios cannot.
   Said with it: "13 was fitted on four overtakings of one reward in the exploratory study; the brevity reward's there
   ask for 6 to 8". Its chance under each null is in the predictions commit.
-- **D2c:** the form (log, linear, count, flat) whose ratios to the densest level have the smallest sum of squared log
-  errors against the observed ratios (tally.d2c).
+- **D2c:** the form (log, linear, count, exposure, root, flat) whose ratios to the densest level have the smallest sum
+  of squared log errors against the observed ratios (tally.d2c). **D2c-onset**, reported: the same choice on the seed
+  median onsets. Beside it, per level, Lyu et al.'s absolute law with their constants, exp(5.64)·x^−1.03 updates,
+  against the median onset (tally, exposure_absolute; their learning rate was 1e-6, v3's is 5e-5, so it is a
+  description).
 - **A4b:** per level and seed, the median U of the test items in the second quarter by gap, over that of the first
   quarter; the level's value is the seed median. The predictions commit holds the log form's ratio, the linear form's,
   and 1, which a pooled count implies (items flipping together). The form nearest on the log scale is reported
@@ -190,6 +220,9 @@ item is read twice; every probe item is read; every item has the same number of 
   the commit's per-item times on the same items (log, linear; the count's are all 1). The nearest form is chosen
   (tally.a4c), with its chance table at the level's seeds. The log clock's U grows about linearly in the gap, the 1/p
   forms' about exponentially, so A4c can tell log from a power law where four level medians cannot.
+- **The per-item fit** (tally.item_fit), reported: per level, U = t0 + slope·Λ by least squares over the test items
+  paid by the horizon (the censored counted). The clock: t0 near 0 and one slope across the levels; a wait then a
+  common climb: t0 growing with sparsity; a pooled count: slope 0.
 - **c_dial:** the geometric mean over the levels of the seed-median take-off over τ_k, in updates per unit
   (tally.c_dial). A constant fitted on family A, used to read other families' predicted times in updates, never to judge
   family A.
@@ -197,36 +230,52 @@ item is read twice; every probe item is read; every item has the same number of 
 - Described: inside the paid set, at the last evaluation, the share of paid items whose quote is π0's most probable
   paid candidate, against the mean of 1/|A_i|; dev quote F1's own take-off against V's.
 
-## 4. Family B: group size (k_3; 5 seeds, 450 updates)
+## 4. Family B: two dials under two optimizers (k_3; 38 runs)
 
-- Arms: groups of 4 with 64 items per update (--k 4 --prompts 64), and groups of 16 with 16 items per update (--k 16
-  --prompts 16), at family A's level k_3. Both make 256 replies per update, as G = 8 with 32 items does. The G = 8 arm
-  is family A's k_3 cell, the same seeds 1 to 5.
-- The group size is called G everywhere. ρ_G = T(G)/T(8), the ratio of seed-median take-offs.
-- Three forms give ρ_4 and ρ_16 before the runs, none with a constant (the predictions commit's family_b):
+Two dials at family A's level k_3, each under v2's AdamW and under plain SGD. The group size G at 256 replies per
+update (G × items = 256) is the dial the count and the clock disagree on; the replies per update N at G = 8 is the dial
+the count and Lyu et al.'s exposure (both on N·p) disagree with the clock on. G = 8 with 32 items is the base of both.
+
+| Cell | Optimizer | G | Items per update | N | Seeds | Updates |
+|---|---|---|---|---|---|---|
+| b_g2, b_g4, b_g16 | AdamW | 2, 4, 16 | 128, 64, 16 | 256 | 5 | 450 |
+| (base: family A's k_3 cell) | AdamW | 8 | 32 | 256 | 5 (A's seeds) | 450 |
+| b_n64 | AdamW | 8 | 8 | 64 | 5 | 450 |
+| b_n1024 | AdamW | 8 | 128 | 1024 | 3 | 250 |
+| b_sgd_g2, g4, g8, g16 | SGD | 2, 4, 8, 16 | 128, 64, 32, 16 | 256 | 3 | 450 |
+| b_sgd_n64 | SGD | 8 | 8 | 64 | 3 | 450 |
+
+- ρ = T(·)/T(base), the ratio of seed-median take-offs. The tally checks each run's optimizer, G, items and level
+  against its cell, and that every SGD run is unclipped (tally.v3).
+- **The G dial's forms**, before the runs, none with a constant (the predictions commit's family_b):
   - **clock**, at a plain gradient's scale: the log form with a_G for groups of G and the gate by item
     (clock.group_ratios);
   - **count:** (8·16/G) yes groups per update, each holding a paid reply with chance w_G, so ρ_G = G·w_8/(8·w_G)
     (clock.count_ratios);
-  - **flat:** both 1.
-- **B1:** the form with the smallest sum of squared log errors over the two observed ratios (tally.b1). A censored
-  median makes no choice. The predictions commit records the chance of each choice under each form, with per-run
-  log-SD .3 and 5 seeds (clock.b_chances).
-- **The positive control: plain SGD** (3 seeds, 450 updates; 9 runs). Groups of 4, 8 and 16 at k_3, as above, with
-  --optimizer sgd at **one rate for every G**, fixed before the lock: the geometric mean, over the 8 updates of a
-  measuring run on the starting model (G = 8, k_3, --lr 0, so the model never moves), of the rate whose step has the
-  norm of AdamW's first step at 5e-5 (5e-5·√n/|g|, n the entries with a gradient, g clipped; grpo.matched_rate,
+  - **flat:** all 1 (the clock under AdamW, whose normalization cancels the G factor, section 1).
+- **The N dial's forms** (clock.n_forms): **flat** (the clock: the loss is a mean over the batch, so N sets only the
+  noise; under either optimizer); **root**, √(256/N) (a step normalized by its own noise); **count**, 256/N (the count
+  and Lyu et al.'s exposure, which stand on N·p, give the same ratio).
+- **B1** (AdamW's G dial), **BN** (AdamW's N dial), **B1-SGD** and **BN-SGD**: each the form with the smallest sum of
+  squared log errors over its observed ratios (tally.b1); a censored median makes no choice. B1 enters the joint call;
+  B1-SGD reads its cause (section 1). The predictions commit records each choice's chance under each form, per-run
+  log-SD .3, at the cell's seeds (5 for B1, 3 for the rest; the N dial's table at 3 seeds, the fewest of its cells).
+- **The dissociation**, reported (tally.v3): the four choices together. The clock under AdamW reads (flat, flat), under
+  SGD (clock, flat): the optimizer sets whether G matters, and N·p sets neither. The count and the exposure law read
+  count on both N dials.
+- **SGD's rate.** One rate for every SGD arm, fixed before the lock: the geometric mean, over the 8 updates of a
+  measuring run on the starting model (G = 8, 32 items, k_3, --clip 0, --lr 0, so the model never moves), of the rate
+  whose step has the norm of AdamW's first step at 5e-5 (5e-5·√n/|g|, n the entries with a gradient; grpo.matched_rate,
   clock.sgd_rate, predictions/sgd_rate.json). A rate matched per run would divide out the same G factor that AdamW's
-  normalization does (|g| at the first step grows with the share of mixed groups), so it is not used. Nothing divides
-  SGD's step by the gradient's scale, so the clock predicts the group-size factor here. Each SGD arm's share of clipped
-  updates up to take-off is reported (a clipped step has norm lr whatever G, which cancels G too). **B1-SGD:** B1's choice on these runs, with G = 8 the SGD arm's own (tally.v3).
-  The flat call on AdamW reads as the optimizer's only if B1-SGD chooses the clock; if it chooses flat too, the paper
-  says that family B cannot tell the optimizer's cancellation from a group size that does not matter at all. Its chance
-  table is B1's at 3 seeds.
-- Reported: μ_G, each arm's seed-mean share of mixed groups over updates 0 to 24 (grpo's mixed_groups in steps.jsonl),
-  and the flat form's correction from it, √(μ_G·(G − 1)·8/(μ_8·7·G)) (tally.v3).
+  normalization does (|g| at the first step grows with the share of mixed groups), and so would a clip (a clipped step
+  has norm lr whatever G), so SGD runs unclipped (--clip 0).
+- Reported: every arm's share of clipped updates up to its take-off (AdamW's at 1.0, tally.clipped_share); μ, each
+  arm's seed-mean share of mixed groups over updates 0 to 24 (grpo's mixed_groups in steps.jsonl), and the flat form's
+  correction from it, √(μ_G·(G − 1)·8/(μ_8·7·G)) (tally.v3).
 
 ## 5. Family C: the trap (descriptive unless its condition holds; 3 seeds, 450 updates)
+
+**Not run in v3** (section 1). The rules stand as written for a later version.
 
 The trap pays the label reward plus a bonus b for replies that quote at least W words in all (score.reward "trap"). On
 the starting model's sampled replies, which put a floor of 1/16 under every item's trap mass, the predicted divergence
@@ -272,6 +321,8 @@ W ≤ L, as family A's machinery gives them with the trap set as the paid set.
 
 ## 6. Family D: the same optimum, F moved (descriptive; 3 seeds, 300 updates)
 
+**Not run in v3** (section 1).
+
 - Arms: the label reward (family C's control, read to update 300), and the label reward mixed with brevity at the
   weight that draft rule gives: the smallest brevity weight whose F is below verdict-only training's while its
   preferred set matches the label reward's on at least 90% of the items.
@@ -300,6 +351,8 @@ W ≤ L, as family A's machinery gives them with the trap set as the paid set.
 
 ## 8. O4: the mechanism of verdict-only training's lift (descriptive; 3 seeds each, 150 updates)
 
+**Not run in v3** (section 1).
+
 Arms:
 1. answer: a right verdict, no gate (--arm answer);
 2. answer with the loss on the verdict line only, the mean still over all reply tokens (--arm answer --loss-on
@@ -324,7 +377,7 @@ Computed by the locked code once the levels are known, with fixed seeds:
   log together, and D2b met. Also under each rival form as the truth (its ratios times the clock's densest time at
   13·τ, per-run log-SD .3). On development, D2a is met .82 of the time at 13·τ_k (.10 with a censored run), and its
   rate falls at 20.
-- **B1, B1-SGD, D3-b and A4b** (clock.b_chances, 200,000 draws): for each form taken as the truth, the chance that each
+- **B1, BN, B1-SGD, BN-SGD and A4b** (clock.b_chances, 200,000 draws): for each form taken as the truth, the chance that each
   is chosen, per-run log-SD .3, at the family's seeds. A4c's table is computed by the tally on the test items, by the
   same locked code.
 - **The joint decision** (clock.joint_chances): under each family A null and each family B truth, the chance that the
@@ -335,20 +388,18 @@ The paper prints the rates beside each result.
 ## 10. Order of work
 
 1. The ToxicSpans Qwen3-4B starting-model passes, which v2's addenda make (no training).
-2. The predictions, by the code to be locked, on those passes: `python -m evidence.clock family-a`, `family-c` and
-   `family-d`, written to protocol/v3/predictions/. They hold the levels, the trap's levels, the mixture's weight, every
-   predicted number and the chance rates, each with its provenance (the code id and the SHA-256 of the analysis files
+2. The predictions, by the code to be locked, on those passes: `python -m evidence.clock family-a`, written to
+   protocol/v3/predictions/. They hold the levels, every predicted number and the chance rates, each with its provenance (the code id and the SHA-256 of the analysis files
    and of the pass files read).
 2b. The SGD rate: the measuring run (train --arm topk --top-k k_3 --top-words L --k 8 --prompts 32 --optimizer sgd
-   --lr 0 --steps 8, by the code to be locked; no update moves the model), then `python -m evidence.clock sgd-rate`,
+   --clip 0 --lr 0 --steps 8, by the code to be locked; no update moves the model), then `python -m evidence.clock sgd-rate`,
    written to predictions/sgd_rate.json.
 2c. Before 2b, once: a development pilot on CodiEsp (G = 8, the rate measured there the same way, 150 updates) that
-   SGD at that rate neither stalls nor diverges. LoRA starts with B = 0, so under SGD the A matrices move little at
-   first. If it stalls or diverges, the rate's rule (a factor on the measured rate) or the clip is changed here, in this
+   SGD at that rate, unclipped, neither stalls nor diverges. LoRA starts with B = 0, so under SGD the A matrices move
+   little at first. If it stalls or diverges, the rate's rule (a factor on the measured rate) is changed here, in this
    file, before the lock, and the change is dated.
 3. The run list: `python scripts/v3_runs.py` fills its template's braces from the predictions into protocol/v3/runs.tsv.
-   A run that needs a value the predictions leave empty (S1 and S2 when C1 is no test; family D when no weight
-   qualifies) is not in it, and a --shadow that needs one is dropped.
+   A run that needs a value the predictions leave empty is not in it, and a --shadow that needs one is dropped.
 4. The lock: this file, the analysis code (clock.py, regime.py, tally.py, dials.py, curve.py, predict.py), v3's training
    code, scripts/v3_runs.py, the predictions and runs.tsv, in one commit (scripts/ci/check_lock.py --write v3).
    check_lock refuses predictions made by other code than the code it locks, and a runs.tsv that is not the template
@@ -361,7 +412,7 @@ The paper prints the rates beside each result.
    its line of runs.tsv and the lock's code id (predict.checked_config), and computes every criterion above from the
    runs' saved replies and evaluations (tally.v3). Runs not finished and runs that failed are listed and left out.
 
-If compute runs short, the cuts, in order: O4; family D; b = 4 at R2 and one trap level; the SGD control; family B;
-family A to 4 seeds. A cut is written under "Changes after the lock" before the runs it removes would have started.
+If compute runs short, the cuts, in order: b_n1024; the SGD N arm (b_sgd_n64); b_g2 and b_sgd_g2; the rest of the
+SGD arms; the rest of family B; family A to 4 seeds. A cut is written under "Changes after the lock" before the runs it removes would have started.
 
 ## Changes after the lock
