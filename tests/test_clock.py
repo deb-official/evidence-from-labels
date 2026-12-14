@@ -232,3 +232,13 @@ def test_group_ratios_follow_the_lone_success_bound():
     c = {k: (k - 1) / math.sqrt(k) for k in (4, 8, 16)}
     assert got["rho_4"] == pytest.approx(c[8] / c[4], rel=0.03)
     assert got["rho_16"] == pytest.approx(c[8] / c[16], rel=0.03)
+
+
+def test_item_inputs_in_log_space_where_the_unpaid_mass_is_below_float_precision():
+    lp = np.array([-0.1, -45.0, -50.0])
+    got = clock.item_inputs(lp, np.array([True, False, False]))
+    assert math.isfinite(got["logit"]) and got["logit"] > 40 and got["gap"] == pytest.approx(-44.9)
+    ordinary = clock.item_inputs(np.log(np.array([0.5, 0.3, 0.2])), np.array([False, True, True]))
+    assert ordinary["logit"] == pytest.approx(math.log(0.5 / 0.5)) and ordinary["collisions"] == pytest.approx(
+        (0.6**2 + 0.4**2) + 1.0
+    )

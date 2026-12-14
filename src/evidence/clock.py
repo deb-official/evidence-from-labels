@@ -23,6 +23,12 @@ from collections.abc import Sequence
 
 import numpy as np
 
+
+def logsumexp(a: np.ndarray) -> float:
+    m = float(np.max(a))
+    return m + math.log(float(np.exp(np.asarray(a) - m).sum()))
+
+
 K = 8  # replies per group in training (train.py --k)
 EPS = 1e-4  # grpo.advantages' constant in the standardization
 C = 13.0  # real updates per unit of the model's time, fitted on the exploratory runs (development data)
@@ -370,16 +376,15 @@ def item_inputs(lp: np.ndarray, paid: np.ndarray) -> dict[str, float] | None:
     the model's own, unnormalized, mass). None if every candidate or none is paid."""
     if paid.all() or not paid.any():
         return None
-    p = np.exp(lp - lp.max())
-    p /= p.sum()
-    P = float(p[paid].sum())
-    inside, outside = p[paid] / P, p[~paid] / (1 - P)
-    m = min(float(np.exp(lp)[paid].sum()), 1.0)
+    a, b = logsumexp(lp[paid]), logsumexp(lp[~paid])  # in log space: an unpaid mass below 1e-16 does not divide by 0
+    inside, outside = np.exp(lp[paid] - a), np.exp(lp[~paid] - b)
+    m = min(math.exp(min(a, 0.0)), 1.0)
     return {
         "gap": float(lp[~paid].max() - lp[paid].max()),
-        "logit": math.log(P / (1 - P)),
+        "logit": float(a - b),
         "collisions": float(inside @ inside + outside @ outside),
-        "win": 1 - (1 - m) ** K,
+        "tops": float(inside.max() + outside.max()),
+        "win": -math.expm1(K * math.log1p(-m)) if m < 1 else 1.0,
     }
 
 
@@ -427,9 +432,12 @@ def family_a(task: str, files: Sequence, L: int, gate: float, out=None) -> dict:
                     paid = sets[k]
                     v = paid.astype(float)
                     per_k[k]["F"].append(curve.curve(lp, v, s, (0.0,)).slope)
-                    p = np.exp(lp - lp.max())
-                    p /= p.sum()
-                    per_k[k]["Q"].append(float(p[paid] @ s[paid] / p[paid].sum()) if paid.any() else float(p @ s))
+                    if paid.any():
+                        w = np.exp(lp[paid] - logsumexp(lp[paid]))
+                        per_k[k]["Q"].append(float(w @ s[paid]))
+                    else:
+                        w = np.exp(lp - logsumexp(lp))
+                        per_k[k]["Q"].append(float(w @ s))
                     key = f"{d['note']}\t{d.get('label', d.get('code'))}"
                     per_k[k]["inputs"].append((key, item_inputs(lp, paid) if paid.any() else "uncut"))
     F = {k: float(np.mean(v["F"])) for k, v in per_k.items()}
