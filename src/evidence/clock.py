@@ -383,6 +383,21 @@ def item_inputs(lp: np.ndarray, paid: np.ndarray) -> dict[str, float] | None:
     }
 
 
+def paid_sets(labels: np.ndarray, ks: Sequence[int]) -> dict[int, np.ndarray]:
+    """The topk arm's paid candidates for each k, from the label reward of every candidate of the item (curve's plant,
+    over the same candidates as train.top_cut's): those at or above the k-th best value, ties kept; none if the label
+    reward pays no candidate."""
+    order = np.sort(labels)[::-1]
+    out = {}
+    for k in ks:
+        if order[0] <= 0:
+            out[k] = np.zeros(len(labels), dtype=bool)
+        else:
+            cut = order[min(k, len(order)) - 1]
+            out[k] = (labels > 0) & (labels >= cut - 1e-12)
+    return out
+
+
 def family_a(task: str, files: Sequence, L: int, gate: float, out=None) -> dict:
     """Family A's levels and predictions from the setting's passes: each grid k's mean first-order term and score
     (regime.levels' inputs, the topk arm scored by dials as training pays it), the levels, and per level the log clock's
@@ -391,11 +406,10 @@ def family_a(task: str, files: Sequence, L: int, gate: float, out=None) -> dict:
     import gzip
     import json
 
-    from evidence import curve, dials, regime
+    from evidence import curve, regime
 
-    extra = {f"topk{k}": dials.topk(f"{k},{L}") for k in regime.GRID}
     xs = {(x.note.id, x.label): x for x in curve.chosen("dev", "probe", task)}
-    cand = curve.Rewards(task, "dev", extra)
+    cand = curve.Rewards(task, "dev")
     per_k: dict[int, dict[str, list]] = {k: {"F": [], "Q": [], "inputs": []} for k in regime.GRID}
     n_items = 0
     for f in files:
@@ -408,9 +422,10 @@ def family_a(task: str, files: Sequence, L: int, gate: float, out=None) -> dict:
                 n_items += 1
                 lp, scored = got
                 s = scored["human"][0]
+                sets = paid_sets(scored["plant"][0], regime.GRID)
                 for k in regime.GRID:
-                    v = scored[f"topk{k}"][0]
-                    paid = v >= 1 - 1e-12
+                    paid = sets[k]
+                    v = paid.astype(float)
                     per_k[k]["F"].append(curve.curve(lp, v, s, (0.0,)).slope)
                     p = np.exp(lp - lp.max())
                     p /= p.sum()

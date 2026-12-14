@@ -188,3 +188,19 @@ def clock_grid():
     from evidence import regime
 
     return regime.GRID
+
+
+def test_the_paid_sets_are_the_dial_s(corpus):
+    from evidence import curve, dials
+
+    rewards = curve.Rewards("codiesp", "dev")
+    seen = 0
+    for x in curve.chosen("dev", "probe", "codiesp"):
+        quotes = [q for _, _, q in curve.candidates(x.note.text, 4)]
+        labels = rewards(x, quotes)["plant"][0]
+        sets = clock.paid_sets(labels, (1, 2, 8))
+        for k in (1, 2, 8):
+            want = dials.topk(f"{k},4")(x, quotes) >= 1 - 1e-12
+            assert np.array_equal(sets[k], want), k
+            seen += bool(want.any())
+    assert seen
