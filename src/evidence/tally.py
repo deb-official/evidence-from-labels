@@ -35,6 +35,33 @@ def ratios(times: Mapping, order: Sequence, base) -> list[float | None]:
     return out
 
 
+RATIO_DRAWS = 10_000
+
+
+def ratio_intervals(times: Mapping, order: Sequence, base, seed: str, draws: int = RATIO_DRAWS) -> list[list[float]]:
+    """A seed bootstrap of ratios(): each key's seeds and base's resampled with replacement (draws seeded by `seed`),
+    the 95% percentile interval (order statistics) of the ratio of the medians; a resample with a censored median
+    gives inf (or 0 when only base's is), so an interval can reach them."""
+    import hashlib
+
+    rng = np.random.default_rng(int.from_bytes(hashlib.sha256(seed.encode()).digest()[:8], "little"))
+
+    def medians(k) -> np.ndarray:
+        v = np.asarray(list(times[k].values()), dtype=float)
+        return np.median(v[rng.integers(0, len(v), (draws, len(v)))], axis=1)
+
+    b = medians(base)
+    out = []
+    for k in order:
+        m = medians(k)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            r = np.where(np.isinf(m) & np.isinf(b), np.nan, m / b)
+        r = r[~np.isnan(r)]
+        q = [float(np.percentile(r, v, method="inverted_cdf")) for v in (2.5, 97.5)]  # order statistics: inf is kept
+        out.append(q if len(r) else [math.nan, math.nan])
+    return out
+
+
 def nearest(observed: Sequence[float | None], forms: Mapping[str, Sequence[float | None]]) -> dict:
     """Each form's sum of squared log errors against the observed ratios, and the form with the smallest. A form whose
     prediction has a ratio that is not finite and positive is not scored (it predicted no take-off there), and the
@@ -64,6 +91,7 @@ def d2a(take_off: Mapping[int, Mapping[int, float]], predicted: Sequence[float],
     ]
     return {
         "ratios": obs,
+        "intervals": ratio_intervals(take_off, ks, ks[-1], "v3/d2a"),
         "predicted": list(predicted),
         "within": within,
         "page_p": page_p,
@@ -96,7 +124,11 @@ def d2c(take_off: Mapping[int, Mapping[int, float]], forms: Mapping[str, Sequenc
     """D2c: which form's ratios to the densest level (log, linear, count, flat) are nearest the observed ones'."""
     ks = sorted(take_off)
     obs = ratios(take_off, ks, ks[-1])[:-1]
-    return {"observed": obs, **nearest(obs, {n: list(v)[:-1] if v is not None else None for n, v in forms.items()})}
+    return {
+        "observed": obs,
+        "intervals": ratio_intervals(take_off, ks[:-1], ks[-1], "v3/d2c"),
+        **nearest(obs, {n: list(v)[:-1] if v is not None else None for n, v in forms.items()}),
+    }
 
 
 def quarter_ratio(gaps: Mapping[str, float], times: Mapping[str, float]) -> float | None:
@@ -140,7 +172,12 @@ def b1(
     sizes = sorted(g for g in take_off if g != base)
     obs = ratios(take_off, sizes, base)
     preds = {n: (None if f is None else [f[f"G{g}"] for g in sizes]) for n, f in forms.items()}
-    return {"G": sizes, "observed": obs, **nearest(obs, preds)}
+    return {
+        "G": sizes,
+        "observed": obs,
+        "intervals": ratio_intervals(take_off, sizes, base, "v3/b1"),
+        **nearest(obs, preds),
+    }
 
 
 def d3b(divergence: Mapping[float, Mapping[int, float]], rho_g: float | None, rho_r: float | None) -> dict:

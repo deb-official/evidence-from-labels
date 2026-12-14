@@ -205,6 +205,9 @@ def test_family_a_reads_passes_and_predicts_every_form(corpus, tmp_path, sampled
             f.write(json.dumps(row) + "\n")
     got = clock.family_a("codiesp", [path], 4, out=tmp_path / "pred.json")
     assert got["items"] > 0 and len(got["levels"]) == 4 and got["gate_by_item"] == sampled
+    assert got["provenance"]["files"][0]["name"] == "pass.jsonl.gz" and set(got["provenance"]["analysis"]) == set(
+        clock.ANALYSIS
+    )
     if sampled:
         assert 0.5 < got["g0"] < 1 and got["per_level"][got["levels"][0]]["count_updates"] > 0
         b = got["family_b"]

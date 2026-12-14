@@ -136,3 +136,12 @@ def test_a4_inputs_read_saved_replies_and_leave_out_what_v_flips(corpus, tmp_pat
     assert got["test_items"] == [a] and got["v_flipped"] == [b]
     assert got["u"] == {1: {a: 10.0}, 2: {a: INF}}  # seed 2: paid at the last evaluation only, censored
     assert got["per_item"] == ({a: 1.0}, [{a: 10.0}, {a: INF}])
+
+
+def test_ratio_intervals_cover_the_ratio_and_reach_inf_when_censored():
+    t = runs({1: 275, 64: 100})
+    (lo, hi), _ = tally.ratio_intervals(t, [1, 64], 64, "t", draws=2000)
+    assert lo <= 2.75 <= hi and hi < 3.5
+    t[1][5] = t[1][4] = t[1][3] = INF  # three of five censored: the median is censored
+    (lo, hi), _ = tally.ratio_intervals(t, [1, 64], 64, "t", draws=2000)
+    assert hi == INF

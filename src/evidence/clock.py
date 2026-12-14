@@ -518,6 +518,26 @@ def quarter_ratio(gap: np.ndarray, times: np.ndarray) -> float | None:
     return math.inf if not math.isfinite(second) else (second / first if first > 0 else None)
 
 
+ANALYSIS = ("clock.py", "regime.py", "tally.py")  # the files that compute the predictions and the tallies
+
+
+def provenance(files: Sequence) -> dict:
+    """What a predictions file was computed from: the code id, the SHA-256 of each analysis file (v3's lock names them),
+    numpy and the machine, and each pass file's name and SHA-256."""
+    from pathlib import Path
+
+    from evidence import code_id, predict
+
+    here = Path(__file__).parent
+    return {
+        "code": code_id(),
+        "analysis": {n: hashlib.sha256((here / n).read_bytes()).hexdigest() for n in ANALYSIS},
+        "numpy": np.__version__,
+        "environment": predict.environment(),
+        "files": [{"name": Path(f).name, "sha256": hashlib.sha256(Path(f).read_bytes()).hexdigest()} for f in files],
+    }
+
+
 def check_candidates(d: dict, text: str, L: int, where: object = "") -> None:
     """Draft 4's input check: a pass's quotes for an item are exactly curve.candidates(text, L)'s, every run of 1 to L
     words (so the pass was run at the training's --top-words), each quote at least once."""
@@ -601,6 +621,7 @@ def family_a(task: str, files: Sequence, L: int, out=None) -> dict:
     table = item_gate_rate(passes, of) if of else None  # no samples: no gate (a test's passes)
     g0 = float(np.mean(passes)) / of if of else 1.0
     result: dict = {"task": task, "L": L, "gate_by_item": bool(of), "g0": g0, "items": n_items, "F": F, "Q": Q}
+    result["provenance"] = provenance(files)
     result["start_share"] = start
     result |= {**chosen, "per_level": {}}
     weights = [dials.weights(x) for x, _, _ in replies]
@@ -773,6 +794,7 @@ def family_c(task: str, files: Sequence, bonus: float = 1.0, draws: int = PULL_D
     result: dict = {
         "task": task,
         "bonus": bonus,
+        "provenance": provenance(files),
         "items": len(replies),
         "replies": total,
         "W": list(WS),
