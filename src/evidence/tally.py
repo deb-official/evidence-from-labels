@@ -1,0 +1,308 @@
+"""Protocol v3's criteria, judged from the runs' outcomes against the predictions commit (clock.family_a, family_c).
+
+Every function here takes plain numbers: per level (or group size, or bonus) and seed, a time in updates, inf where
+the run is censored at the horizon. The runs' readers (regime.trajectories, regime.shares, regime.first_time) give
+them. The predictions are the commit's, read before any outcome.
+
+A seed median that is inf is censored. A ratio with a censored median is no ratio: a criterion that needs it is not met
+(D2a) or makes no choice (D2c, A4b, B1, D3-b)."""
+
+from __future__ import annotations
+
+import itertools
+import math
+from collections.abc import Mapping, Sequence
+
+import numpy as np
+
+FACTOR = 1.5  # D2a's tolerance on each ratio, and D3-b's least separation of its two predictions
+ALPHA = 0.05
+UPDATES_PER_UNIT = 13.0  # D2b's constant, fitted on four overtakings of one reward in the exploratory study
+
+
+def median(values: Sequence[float]) -> float:
+    """The seed median; inf if censored (the median is a censored run, or the mean of two with one censored)."""
+    return float(np.median(np.asarray(list(values), dtype=float)))
+
+
+def ratios(times: Mapping, order: Sequence, base) -> list[float | None]:
+    """The ratio of each key's seed median to base's, in order; None where either median is censored or base's is 0."""
+    b = median(times[base].values())
+    out = []
+    for k in order:
+        m = median(times[k].values())
+        out.append(m / b if math.isfinite(m) and math.isfinite(b) and b > 0 else None)
+    return out
+
+
+def nearest(observed: Sequence[float | None], forms: Mapping[str, Sequence[float | None]]) -> dict:
+    """Each form's sum of squared log errors against the observed ratios, and the form with the smallest. A form whose
+    prediction has a ratio that is not finite and positive is not scored (it predicted no take-off there), and the
+    paper says what it predicted; if an observed ratio is censored, no form is chosen."""
+    errors: dict[str, float | None] = {}
+    censored = any(o is None or not math.isfinite(o) or o <= 0 for o in observed)
+    for name, pred in forms.items():
+        ok = pred is not None and all(p is not None and math.isfinite(p) and p > 0 for p in pred)
+        errors[name] = (
+            float(sum((math.log(o) - math.log(p)) ** 2 for o, p in zip(observed, pred, strict=True)))
+            if ok and not censored
+            else None
+        )
+    scored = {n: e for n, e in errors.items() if e is not None}
+    return {"errors": errors, "chosen": min(scored, key=scored.get) if scored and not censored else None}
+
+
+def d2a(take_off: Mapping[int, Mapping[int, float]], predicted: Sequence[float], page_p: float) -> dict:
+    """D2a: met if Page's test on the take-offs has p <= ALPHA (whether or not A1 rejected) and each of the three
+    ratios of the seed-median take-offs to the densest level's lies within FACTOR of the log clock's tau_{k_j}/tau_{k_4}
+    (predicted, from the commit, in level order and ending at the densest's 1). A censored ratio is not met."""
+    ks = sorted(take_off)
+    obs = ratios(take_off, ks, ks[-1])
+    within = [
+        o is not None and p is not None and math.isfinite(p) and abs(math.log(o) - math.log(p)) <= math.log(FACTOR)
+        for o, p in zip(obs[:-1], predicted[:-1], strict=True)
+    ]
+    return {
+        "ratios": obs,
+        "predicted": list(predicted),
+        "within": within,
+        "page_p": page_p,
+        "met": page_p <= ALPHA and all(within),
+    }
+
+
+def d2b(take_off: Mapping[int, Mapping[int, float]], tau: Mapping[int, float]) -> dict:
+    """D2b, a description: 13·tau_k (the log clock with no gate, the convention 13 was fitted under) beside each level's
+    seed-median take-off, in updates."""
+    return {
+        k: {"predicted": UPDATES_PER_UNIT * tau[k], "observed": median(take_off[k].values())} for k in sorted(take_off)
+    }
+
+
+def c_dial(take_off: Mapping[int, Mapping[int, float]], tau: Mapping[int, float]) -> float | None:
+    """c_dial: updates per unit of the log clock on the dial's runs, the geometric mean over family A's levels of the
+    seed-median take-off over tau_k (the commit's); None if a median is censored or a tau is not finite and positive.
+    A constant fitted on family A, used to read other families' predicted times in updates, never to judge family A."""
+    logs = []
+    for k in sorted(take_off):
+        m = median(take_off[k].values())
+        if not math.isfinite(m) or m <= 0 or not 0 < tau[k] < math.inf:
+            return None
+        logs.append(math.log(m / tau[k]))
+    return float(math.exp(np.mean(logs)))
+
+
+def d2c(take_off: Mapping[int, Mapping[int, float]], forms: Mapping[str, Sequence[float | None]]) -> dict:
+    """D2c: which form's ratios to the densest level (log, linear, count, flat) are nearest the observed ones'."""
+    ks = sorted(take_off)
+    obs = ratios(take_off, ks, ks[-1])[:-1]
+    return {"observed": obs, **nearest(obs, {n: list(v)[:-1] if v is not None else None for n, v in forms.items()})}
+
+
+def quarter_ratio(gaps: Mapping[str, float], times: Mapping[str, float]) -> float | None:
+    """One run's A4b ratio: its test items ordered by gap (the commit's item_gaps), the median first time paid U of the
+    second quarter over the first quarter's; None with fewer than 8 test items or a first quarter's median that is
+    censored or 0, inf when only the second quarter's median is censored."""
+    keys = sorted((k for k in times if k in gaps), key=lambda k: (gaps[k], k))
+    q = len(keys) // 4
+    if q < 2:
+        return None
+    first = median([times[k] for k in keys[:q]])
+    second = median([times[k] for k in keys[q : 2 * q]])
+    if not math.isfinite(first) or first <= 0:
+        return None
+    return second / first if math.isfinite(second) else math.inf
+
+
+def a4b(
+    u: Mapping[int, Mapping[int, Mapping[str, float]]],
+    gaps: Mapping[int, Mapping[str, float]],
+    predicted: Mapping[int, Mapping[str, float | None]],
+) -> dict:
+    """A4b, per level: the seed median of each run's quarter ratio (u[level][seed][item] = the item's first update at
+    which its greedy quote is paid and stays paid, inf if never, over the test items), and the form (log, linear,
+    count) nearest it on the log scale. A censored or missing median makes no choice."""
+    out = {}
+    for k in sorted(u):
+        per_seed = [quarter_ratio(gaps[k], u[k][s]) for s in sorted(u[k])]
+        value = None if any(r is None for r in per_seed) else median(per_seed)
+        choice = nearest([value], {n: [p] for n, p in predicted[k].items()})
+        out[k] = {"per_seed": per_seed, "value": value, **choice}
+    return out
+
+
+def b1(
+    take_off: Mapping[int, Mapping[int, float]], forms: Mapping[str, Mapping[str, float | None]], base: int = 8
+) -> dict:
+    """B1: the ratios of seed-median take-offs at each group size G to G = base's, and the form (clock, count, flat;
+    each {"G4": ..., "G16": ...} from the commit) with the smallest sum of squared log errors. A censored median makes
+    no choice."""
+    sizes = sorted(g for g in take_off if g != base)
+    obs = ratios(take_off, sizes, base)
+    preds = {n: (None if f is None else [f[f"G{g}"] for g in sizes]) for n, f in forms.items()}
+    return {"G": sizes, "observed": obs, **nearest(obs, preds)}
+
+
+def d3b(divergence: Mapping[float, Mapping[int, float]], rho_g: float | None, rho_r: float | None) -> dict:
+    """D3-b: the observed ratio of seed-median divergence times, the larger bonus's to the smaller's, against the
+    start-rate ratios of group-standardized advantages (rho_G) and of raw rewards (rho_R). Met if nearer rho_G on the
+    log scale; a description (no verdict) if the two predictions are less than FACTOR apart, either is missing, or a
+    median is censored."""
+    small, large = sorted(divergence)
+    obs = ratios(divergence, [large], small)[0]
+    usable = all(r is not None and math.isfinite(r) and r > 0 for r in (rho_g, rho_r))
+    apart = usable and abs(math.log(rho_g) - math.log(rho_r)) >= math.log(FACTOR)
+    if obs is None or not apart:
+        return {"observed": obs, "rho_G": rho_g, "rho_R": rho_r, "judged": False, "met": None}
+    met = abs(math.log(obs) - math.log(rho_g)) < abs(math.log(obs) - math.log(rho_r))
+    return {"observed": obs, "rho_G": rho_g, "rho_R": rho_r, "judged": True, "met": met}
+
+
+# -- the descriptive families: D and O4 --------------------------------------------------------------------------------
+
+BOOT_DRAWS = 10_000
+
+
+def difference(a: Sequence[float], b: Sequence[float], seed: str) -> dict:
+    """The difference of two cells' seed means, with its 95% percentile interval over BOOT_DRAWS resamples of each
+    cell's seeds (draws seeded by `seed`)."""
+    import hashlib
+
+    a, b = np.asarray(list(a), dtype=float), np.asarray(list(b), dtype=float)
+    rng = np.random.default_rng(int.from_bytes(hashlib.sha256(seed.encode()).digest()[:8], "little"))
+    boots = a[rng.integers(0, len(a), (BOOT_DRAWS, len(a)))].mean(1) - b[
+        rng.integers(0, len(b), (BOOT_DRAWS, len(b)))
+    ].mean(1)
+    lo, hi = np.percentile(boots, [2.5, 97.5])
+    return {"difference": float(a.mean() - b.mean()), "interval": [float(lo), float(hi)]}
+
+
+def family_d(quote_f1: Mapping[str, Mapping[int, Mapping[int, float]]], control: str, reference: str) -> dict:
+    """Family D, descriptive: per arm (quote_f1[arm][seed] = {update: dev quote F1}), the mean dev quote F1 over updates
+    5 to 25 against the reference's (V, the verdict-only cell), and over the last three evaluations against the
+    control's (the label reward's), each a difference of seed means with its interval."""
+    from evidence.regime import early, late
+
+    out = {}
+    for arm, runs in quote_f1.items():
+        if arm in (control, reference):
+            continue
+        out[arm] = {
+            "early_vs_reference": difference(
+                [early(r) for r in runs.values()], [early(r) for r in quote_f1[reference].values()], f"v3/d/{arm}/early"
+            ),
+            "late_vs_control": difference(
+                [late(r) for r in runs.values()], [late(r) for r in quote_f1[control].values()], f"v3/d/{arm}/late"
+            ),
+        }
+    return out
+
+
+O4_READINGS = {  # draft 2's readings, fixed before the runs
+    "answer_verdict_loss": "transfer of representation",
+    "answer": "credit on the quote tokens (if answer with the loss on the verdict line does not lift)",
+    "gate": "the gate (if it alone lifts)",
+    "random": "an artifact",
+}
+
+
+def o4(quote_f1: Mapping[str, Mapping[int, Mapping[int, float]]], reference: str, update: int = 150) -> dict:
+    """O4, descriptive: each arm against the reference (V) at the update, by v2's outcome rule (predict.outcome, "se"):
+    +1 it lifts, -1 it falls short, 0 no call; with the difference of seed means and its interval, and the reading
+    fixed for the arm if it lifts."""
+    from evidence.predict import outcome
+
+    ref = [r[update] for r in quote_f1[reference].values()]
+    out = {}
+    for arm, runs in quote_f1.items():
+        if arm == reference:
+            continue
+        vals = [r[update] for r in runs.values()]
+        call = outcome(vals, ref)
+        out[arm] = {
+            "call": call,
+            **difference(vals, ref, f"v3/o4/{arm}"),
+            "reading": O4_READINGS.get(arm) if call > 0 else None,
+        }
+    return out
+
+
+# -- A4 and A4b's inputs: the test items and U, from the runs' saved replies --------------------------------------
+
+
+def paid_by_step(run: object, xs: Mapping[str, object], k: int, L: int, cuts: dict | None = None) -> dict:
+    """A run's greedy quotes begun as yes (its --save-replies files evals/step_<step>.jsonl.gz, rows of kind
+    "started"), scored by the topk reward at level k as training pays it: {step: {item: paid}}, the item keyed
+    "note<TAB>label". cuts caches train.top_cut by (item, k)."""
+    from pathlib import Path
+
+    from evidence import dials, score, train
+    from evidence.evaluate import read_lines
+    from evidence.prompt import STARTED
+
+    cuts = {} if cuts is None else cuts
+    out = {}
+    for f in sorted((Path(run) / "evals").glob("step_*.jsonl.gz")):
+        step = int(f.name.removeprefix("step_").removesuffix(".jsonl.gz"))
+        row = {}
+        for kind, note, label, text in read_lines(f):
+            key = f"{note}\t{label}"
+            if kind != "started" or key not in xs:
+                continue
+            x = xs[key]
+            w = dials.weights(x)
+            if (key, k) not in cuts:
+                cuts[key, k] = train.top_cut(x, w, k, L)
+            setting = {"top_k": k, "top_words": L}
+            row[key] = score.reward("topk", x, STARTED + text, w, setting=setting, cut=cuts[key, k]) == 2.0
+        out[step] = row
+    return out
+
+
+def first_paid(paid: Mapping[int, Mapping[str, bool]]) -> dict[str, float]:
+    """U per item: the first evaluation at which its quote is paid and stays paid at the next evaluation; inf if never
+    (paid at the last evaluation alone is censored)."""
+    steps = sorted(paid)
+    keys = set().union(*(paid[s] for s in steps)) if steps else set()
+    out = {}
+    for key in keys:
+        out[key] = next(
+            (float(a) for a, b in itertools.pairwise(steps) if paid[a].get(key) and paid[b].get(key)),
+            math.inf,
+        )
+    return out
+
+
+def a4_inputs(
+    level_runs: Mapping[int, Mapping[int, object]],
+    v_runs: Sequence[object],
+    predicted: Mapping[int, Mapping[str, float]],
+    gaps: Mapping[int, Mapping[str, float]],
+    xs: Mapping[str, object],
+    L: int,
+) -> dict:
+    """A4 and A4b's inputs per level k (level_runs[k][seed] = the run's folder; v_runs: V's folders; predicted[k] and
+    gaps[k]: the commit's item_times_log and item_gaps). The test items are the probe items with a cut (those the
+    commit lists) whose quote is unpaid at update 0 in the level's runs and never paid at level k in any evaluation of
+    any run of V. Gives, per level: the test items, regime.per_item's (predicted times, [U by item per seed]), and
+    A4b's u[seed] and gaps over the test items; beside them, V's own U at the level over the same test items' complement
+    that V does flip (reported, not tested)."""
+    cuts: dict = {}
+    out = {}
+    for k, runs in level_runs.items():
+        v_paid = [paid_by_step(r, xs, k, L, cuts) for r in v_runs]
+        flipped = {key for p in v_paid for row in p.values() for key, ok in row.items() if ok}
+        per_seed = {s: paid_by_step(r, xs, k, L, cuts) for s, r in runs.items()}
+        start = {key for p in per_seed.values() for key, ok in p.get(0, {}).items() if ok}
+        test = sorted(key for key in predicted[k] if key not in flipped and key not in start)
+        u = {s: {key: v for key, v in first_paid(p).items() if key in test} for s, p in per_seed.items()}
+        for s in u:
+            u[s] |= {key: math.inf for key in test if key not in u[s]}
+        out[k] = {
+            "test_items": test,
+            "per_item": ({key: predicted[k][key] for key in test}, [u[s] for s in sorted(u)]),
+            "u": u,
+            "gaps": {key: gaps[k][key] for key in test},
+            "v_flipped": sorted(flipped & set(predicted[k])),
+        }
+    return out
