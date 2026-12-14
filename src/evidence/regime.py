@@ -38,9 +38,11 @@ def analysis_digest() -> str:
     return hashlib.sha256(HERE.read_bytes()).hexdigest()
 
 
-def item_terms(d: dict, x, cand: curve.Rewards, rewards: Sequence[str]) -> dict[str, dict[str, float]] | None:
-    """One item's methods, per reward, from its line of a starting-model pass; None when curve.read_item would leave the
-    item out (no mention, no candidate, or no candidate that overlaps the marks)."""
+def read_candidates(d: dict, x, cand: curve.Rewards) -> tuple[np.ndarray, dict[str, list[np.ndarray]]] | None:
+    """One item's candidates from its line of a starting-model pass, as curve.read_item reads them: each distinct quote
+    once, with the log-probability of its first run. Gives (log-probabilities, every reward's scores of the candidates,
+    human among them); None when curve.read_item would leave the item out (no mention, no candidate, or no candidate
+    that overlaps the marks)."""
     text = x.note.text
     kept: dict[str, float] = {}
     first: dict[str, int] = {}
@@ -52,10 +54,19 @@ def item_terms(d: dict, x, cand: curve.Rewards, rewards: Sequence[str]) -> dict[
     if not x.mentions or not quotes:
         return None
     scored = cand(x, quotes, [first[q] for q in quotes])
-    s = scored["human"][0]
-    if s.max() == 0:
+    if scored["human"][0].max() == 0:
         return None
-    lp = np.array(list(kept.values()), dtype=float)
+    return np.array(list(kept.values()), dtype=float), scored
+
+
+def item_terms(d: dict, x, cand: curve.Rewards, rewards: Sequence[str]) -> dict[str, dict[str, float]] | None:
+    """One item's methods, per reward, from its line of a starting-model pass; None when read_candidates leaves the
+    item out."""
+    got = read_candidates(d, x, cand)
+    if got is None:
+        return None
+    lp, scored = got
+    s = scored["human"][0]
     mass = np.exp(lp)  # pi_0's probability of each candidate, as the model gives it
     p = np.exp(lp - curve.logsumexp(lp))  # renormalized over the candidates
     row: dict[str, dict[str, float]] = {m: {} for m in METHODS}
