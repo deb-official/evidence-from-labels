@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import hashlib
+import itertools
 import json
 import math
 from collections.abc import Sequence
@@ -172,8 +173,6 @@ def page(blocks: Sequence[Sequence[float]]) -> dict:
     order. L = sum over levels of level x rank sum, ranks within each block (midranks for ties). The exact null permutes
     each block's ranks over the levels, independently; p = P(L >= observed). For a falling trend, give the values
     negated."""
-    import itertools
-
     dist = {0: 1}
     observed = 0
     total = 1
@@ -197,8 +196,6 @@ def page(blocks: Sequence[Sequence[float]]) -> dict:
 
 def page_critical(levels: int, seeds: int, alpha: float = 0.05) -> tuple[float, float]:
     """The smallest L, without ties, whose exact p is at most alpha, and that p."""
-    import itertools
-
     one: dict[int, int] = {}
     for perm in itertools.permutations(range(1, levels + 1)):
         s = sum((j + 1) * x for j, x in enumerate(perm))
@@ -216,6 +213,63 @@ def page_critical(levels: int, seeds: int, alpha: float = 0.05) -> tuple[float, 
         if p <= alpha:
             return float(L), p
     return math.inf, 1.0
+
+
+# -- family A's levels and the shares read from saved replies ---------------------------------------------------------
+
+GRID = (1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256)  # the top-k values the level rule chooses from
+FALLBACK = (1, 4, 16, 64)  # the levels when the rule's check fails
+NEAR = 0.95  # k_4: the smallest k whose mean first-order term is at least this share of its maximum over GRID
+
+
+def levels(first_order: dict[int, float], score: dict[int, float]) -> dict:
+    """Family A's four levels from each grid k's mean first-order term F and score Q(inf): k_1 = 1; k_4 the smallest k
+    with F >= NEAR x max F; k_2 and k_3 the grid values nearest, on the log scale, to the geometric points between.
+    The check: F rises and the score falls across the four (strictly); if not, FALLBACK, and A3 is a description."""
+    top = max(first_order[k] for k in GRID)
+    k4 = next(k for k in GRID if first_order[k] >= NEAR * top)
+    chosen = [1]
+    for j in (1, 2):
+        goal = math.log(k4) * j / 3
+        chosen.append(min((k for k in GRID if 1 < k < k4), key=lambda k: abs(math.log(k) - goal), default=k4))
+    chosen.append(k4)
+    ok = len(set(chosen)) == 4 and all(
+        first_order[a] < first_order[b] and score[a] > score[b] for a, b in itertools.pairwise(chosen)
+    )
+    return {"levels": chosen if ok else list(FALLBACK), "rule": chosen, "check": ok}
+
+
+def shares(texts: dict[tuple[str, str], str], xs: Sequence, arm: str, setting: dict, cut_of, weights_of) -> dict:
+    """At one evaluation, from the greedy quotes begun as yes (texts, by item): the paid share (topk: the share of all
+    the items whose reply earns the bonus, score.reward 2; an item without a cut is unpaid) or the trap share (trap: the
+    share whose reply passes the gate and quotes at least trap_words words in all)."""
+    from evidence import score
+    from evidence.plant import words
+    from evidence.prompt import STARTED, parse
+
+    hit = 0
+    for x in xs:
+        text = STARTED + texts[(x.note.id, x.label)]
+        if arm == "topk":
+            hit += score.reward("topk", x, text, weights_of(x), setting=setting, cut=cut_of(x)) == 2.0
+        elif arm == "trap":
+            r = parse(text)
+            hit += score.gate(r, x) and sum(len(words(q)) for q in r.quotes) >= setting["trap_words"]
+        else:
+            raise ValueError(f"no share for the {arm} arm")
+    return {"share": hit / len(xs), "items": len(xs)}
+
+
+def first_time(times: Sequence[float], values: Sequence[float], level: float) -> float:
+    """The first time, by linear interpolation between evaluations, at which the values reach the level; inf if they
+    never do (censored at the last evaluation)."""
+    for i, v in enumerate(values):
+        if v >= level:
+            if i == 0:
+                return float(times[0])
+            a, b = values[i - 1], v
+            return float(times[i - 1] + (level - a) / (b - a) * (times[i] - times[i - 1]))
+    return math.inf
 
 
 # -- the runs ----------------------------------------------------------------------------------------------------------

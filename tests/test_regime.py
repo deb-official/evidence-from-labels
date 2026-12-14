@@ -149,3 +149,48 @@ def test_page_s_exact_null_matches_the_reviewed_critical_values():
     tied = regime.page([[1, 2, 3, float("inf")], [1, 2, float("inf"), float("inf")], [2, 1, 3, 4]])
     assert 0 < tied["p"] < 0.2
     assert regime.midranks([3, 1, 3, float("inf")]) == [2.5, 1.0, 2.5, 4.0]
+
+
+def test_the_level_rule_and_its_fallback():
+    from evidence import regime
+
+    F = {k: min(k, 64) / 64 for k in regime.GRID}  # rises to its maximum at 64, then flat
+    Q = {k: 1 / (1 + k) for k in regime.GRID}
+    got = regime.levels(F, Q)
+    assert got["levels"] == [1, 4, 16, 64] and got["check"]
+    flat = dict.fromkeys(regime.GRID, 1.0)
+    bad = regime.levels(flat, Q)
+    assert not bad["check"] and bad["levels"] == list(regime.FALLBACK)
+
+
+def test_first_time_interpolates_and_censors():
+    from evidence import regime
+
+    assert regime.first_time([0, 10, 20], [0.1, 0.3, 0.5], 0.4) == pytest.approx(15)
+    assert regime.first_time([0, 10, 20], [0.1, 0.2, 0.3], 0.4) == float("inf")
+
+
+def test_shares_read_the_bonus_and_the_trap(corpus):
+    from evidence import regime, score, train
+    from evidence.items import items
+
+    xs = [x for x in items("dev") if x.gold and x.mentions]
+    gain = regime.curve.Rewards("codiesp", "dev").gain
+    w = {(x.note.id, x.label): gain.weights(x.note, x.label, False) for x in xs}
+    first = {}
+    for x in xs:
+        cands = [q for _, _, q in regime.curve.candidates(x.note.text, 4)]
+        first[x.note.id, x.label] = max(cands, key=lambda q: score.peak_f1([q], w[x.note.id, x.label] or {}))
+    texts = {k: f' "{q}"' for k, q in first.items()}
+    cut = {(x.note.id, x.label): train.top_cut(x, w[x.note.id, x.label], 1, 4) for x in xs}
+    got = regime.shares(
+        texts,
+        xs,
+        "topk",
+        {"top_k": 1, "top_words": 4},
+        lambda x: cut[x.note.id, x.label],
+        lambda x: w[x.note.id, x.label],
+    )
+    assert got["share"] == pytest.approx(sum(c is not None for c in cut.values()) / len(xs))
+    trap = regime.shares(texts, xs, "trap", {"trap_words": 10**6, "trap_bonus": 1.0}, None, None)
+    assert trap["share"] == 0
