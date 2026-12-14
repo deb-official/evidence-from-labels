@@ -8,6 +8,7 @@ import os
 import random
 import subprocess
 import sys
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
@@ -408,6 +409,12 @@ def test_the_files_the_check_and_the_day_of_the_count(made, tmp_path, monkeypatc
 
 def test_the_forms_of_numbers():
     assert [report_v2.decimals(x) for x in (0.5, 10.5, -0.05, 1.0)] == [".50", "10.50", "−.05", "1.00"]
+    # halves round away from zero: a share of counts exactly, a float as written (.285 is .28499999... in binary)
+    assert [report_v2.decimals(x) for x in (Fraction(5, 8), 0.625, 0.285, -0.125)] == [".63", ".63", ".29", "−.13"]
+    assert report_v2.decimals(0.2279275895682586, 3) == ".228"
+    assert report_v2.word(4) == "four"
+    with pytest.raises(SystemExit, match="a count of 0"):
+        report_v2.word(0)
     # bounds in pairs: whole, or rounded outward with two decimals
     assert [report_v2.bound(x, up) for x, up in ((4.0, False), (-3.0, True), (0.025, False), (0.025, True))] == [
         "4",
@@ -556,12 +563,13 @@ def test_the_exploratory_study_s_numbers_from_the_committed_files():
         "x_trial_sep_orderable": "12",
         "x_trial_sep_right": "6",
         "x_exact_trial_rank": "fifth",
+        "x_other_sep_right_max": "6",  # the trial run's: agreement 4, agreement on samples 2, best of 16 3
         # agreement against the score: 4 separated pairs contested, the score right on each; three rewards that trained
         # worse than the exact-match reward are above it by agreement
         "x_agree_sep_contested": "4",
         "x_out_trained_above": "three",
-        # the pass/fail calls against the starting level, and the four that training separated from the verdict-only
-        # reward
+        # the pass/fail calls, the score against the bar (each example's starting quote quality) by a paired bootstrap,
+        # and the four that training separated from the verdict-only reward
         "x_call_exact": "pass",
         "x_call_plant": "pass",
         "x_call_corrupt": "pass",
@@ -575,12 +583,12 @@ def test_the_exploratory_study_s_numbers_from_the_committed_files():
 
 
 def explore_tree(tmp_path):
-    """A copy of what the exploratory numbers read: the lock, the development order, the runs' logs and CodiEsp's
-    predictions."""
+    """A copy of what the exploratory and share numbers read: the lock, the development order, the runs' logs, CodiEsp's
+    predictions and the share."""
     root = report_v2.ROOT
-    rels = ["protocol/v2/lock.json", "protocol/v2/development.tsv", report_v2.EXPLORE]
-    rels += [str(f.relative_to(root)) for f in root.glob("results/runs/*/evals.jsonl")]
-    rels += [str(f.relative_to(root)) for f in root.glob("results/explore/runs/*/evals.jsonl")]
+    rels = ["protocol/v2/lock.json", "protocol/v2/development.tsv", report_v2.EXPLORE, report_v2.SHARE]
+    for logs in report_v2.RUN_LOGS:
+        rels += [str(f.relative_to(root)) for f in root.glob(f"{logs}/*/*") if f.name in ("config.json", "evals.jsonl")]
     for rel in rels:
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_bytes((root / rel).read_bytes())
@@ -589,7 +597,7 @@ def explore_tree(tmp_path):
 
 def set_eval(root, run, step, value):
     """A run's dev quote F1 at an update, in its log."""
-    (log,) = [f for f in (root / "results/runs" / run, root / "results/explore/runs" / run) if f.is_dir()]
+    log = report_v2.run_folder(root, run)
     rows = [json.loads(x) for x in (log / "evals.jsonl").read_text().splitlines() if x.strip()]
     for e in rows:
         if e.get("step") == step and e.get("split") == "dev":
@@ -668,25 +676,96 @@ def test_the_share_s_numbers_from_the_committed_file():
         "x_sharet_end_brevity": "94%",
         "x_share_plant": "46%",
         "x_share_corrupt": "31%",
-        "x_share_under_half": "two",
+        "x_share_plant_mean": ".691",  # plant750_s1-2 at update 150: (.6367 + .7458) / 2
     }
 
 
 def test_a_share_file_that_does_not_fit_stops_the_share_s_numbers(tmp_path):
-    for rel in ("protocol/v2/lock.json", report_v2.SHARE):
-        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / rel).write_bytes((report_v2.ROOT / rel).read_bytes())
-    kept = json.loads((tmp_path / report_v2.SHARE).read_text())
-    for changed in (
-        {**kept, "task": "hotel"},
-        {**kept, "code": "0" * 16},
-        {**kept, "rewards": {**kept["rewards"], "exact": {**kept["rewards"]["exact"], "updates": {}}}},
+    root = explore_tree(tmp_path)
+    assert report_v2.share_numbers(root) == report_v2.share_numbers()
+    kept = json.loads((root / report_v2.SHARE).read_text())
+
+    def at_end(reward, count):
+        """The share with a reward's count at update 150 changed, and its share with it."""
+        v = kept["rewards"][reward]
+        end = {**v["updates"]["150"], "count": count, "share": count / v["updates"]["150"]["examples"]}
+        return {**kept, "rewards": {**kept["rewards"], reward: {**v, "updates": {**v["updates"], "150": end}}}}
+
+    plant = kept["rewards"]["plant"]["updates"]["150"]
+    for changed, match in (
+        ({**kept, "task": "hotel"}, "not CodiEsp's share"),
+        ({**kept, "code": "0" * 16}, "made at code id 0000000000000000, not the lock's"),
+        (
+            {**kept, "rewards": {**kept["rewards"], "exact": {**kept["rewards"]["exact"], "updates": {}}}},
+            "exact is not",
+        ),
+        (
+            {
+                **kept,
+                "rewards": {
+                    **kept["rewards"],
+                    "plant": {
+                        **kept["rewards"]["plant"],
+                        "updates": {**kept["rewards"]["plant"]["updates"], "150": {**plant, "share": 0.9}},
+                    },
+                },
+            },
+            "count over its examples",
+        ),
+        (at_end("plant", plant["examples"] // 2 + 1), "only the label reward and half-corrupted marks"),
+        (at_end("brevity", 1), "half-corrupted marks end in their preferred quotes least"),
     ):
-        (tmp_path / report_v2.SHARE).write_text(json.dumps(changed))
-        with pytest.raises(SystemExit, match="share"):
-            report_v2.share_numbers(tmp_path)
+        (root / report_v2.SHARE).write_text(json.dumps(changed))
+        with pytest.raises(SystemExit, match=match):
+            report_v2.share_numbers(root)
+    (root / report_v2.SHARE).write_text(json.dumps(kept))
+    set_eval(root, "plant750_s1", predict.STEPS, 0.9)  # the label reward's long runs now average above its runs
+    with pytest.raises(SystemExit, match="average below its runs in Table 2"):
+        report_v2.share_numbers(root)
+
+
+def test_the_paper_s_sentences_on_the_exploratory_study_are_checked(tmp_path):
+    """The pass/fail calls come from the predictions' bar, recorded as their values give them; a sentence of the paper
+    that the numbers no longer bear out stops the report."""
+    root = explore_tree(tmp_path)
+    kept = json.loads((root / report_v2.EXPLORE).read_text())
+    bar = kept["methods"]["bar"]
+
+    def write(pred):
+        (root / report_v2.EXPLORE).write_text(json.dumps(pred))
+
+    lacking = {**kept, "methods": {m: v for m, v in kept["methods"].items() if m != "bar"}}
+    plant = kept["pass_fail"]["score"]["plant"]
+    for changed, match in (
+        (lacking, "no bar or no pass/fail calls"),
+        ({k: v for k, v in kept.items() if k != "pass_fail"}, "no bar or no pass/fail calls"),
+        ({**kept, "methods": {**kept["methods"], "bar": {**bar, "numbers": {"bar": 0.3}}}}, "starting level"),
+        (
+            {
+                **kept,
+                "pass_fail": {
+                    **kept["pass_fail"],
+                    "score": {**kept["pass_fail"]["score"], "plant": {**plant, "call": -1}},
+                },
+            },
+            "a recorded pass/fail call is not what its values give",
+        ),
+    ):
+        write(changed)
+        with pytest.raises(SystemExit, match=match):
+            report_v2.exploratory(root)
+    # agreement on the starting model's samples without its call on brevity: the introduction's sentence fails
+    agreement = {r: c for r, c in kept["pass_fail"]["agreement"].items() if r != "brevity"}
+    write({**kept, "pass_fail": {**kept["pass_fail"], "agreement": agreement}})
+    with pytest.raises(SystemExit, match="agreement on the starting model's samples gives brevity a pass"):
+        report_v2.exploratory(root)
+    with pytest.raises(SystemExit, match="not as the paper says: one; three"):
+        report_v2.hold({"one": False, "two": True, "three": False})
 
 
 def test_the_forms_of_percents():
     assert [report_v2.percent(x) for x in (0.459, 0.4549, 0.0051, 1.0)] == ["46%", "45%", "1%", "100%"]
     assert [report_v2.percent(x, 1) for x in (0.0094, 0.03248, 0.0286)] == ["0.9%", "3.2%", "2.9%"]
+    # a share of counts rounds exactly, halves up: 285 of 1000, 1001 of 2000, 1 of 8
+    assert [report_v2.percent(Fraction(285, 1000)), report_v2.percent(Fraction(1001, 2000), 1)] == ["29%", "50.1%"]
+    assert report_v2.percent(Fraction(1, 8), 1) == "12.5%" and report_v2.percent(Fraction(1, 8)) == "13%"

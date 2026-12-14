@@ -37,6 +37,8 @@ import math
 import subprocess
 import sys
 from datetime import datetime
+from decimal import ROUND_HALF_UP, Decimal
+from fractions import Fraction
 from math import comb
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -98,7 +100,23 @@ TABLE2 = ("exact", "plant", "corrupt50", "description", "codes", "brevity")  # t
 SHORT = {"corrupt50": "corrupt"}  # a reward's name in the x_ keys, where it is not its own
 EXPLORE = "results/explore/predictions/codiesp-Qwen3-4B.json"  # CodiEsp's predictions (results/explore/README.md)
 SHARE = "results/explore/share_codiesp.json"  # the share on CodiEsp's exploratory runs (results/explore/README.md)
+# a code id covers the files that decide the runs and their evaluation, not the analysis code (predict.py, curve.py,
+# pool.py, share.py): results/explore/README.md names the commits that made each file
+COVERS = "(the code id covers the files that decide the runs)"
 ORDINALS = {1: "first", 2: "second", 3: "third", 4: "fourth", 5: "fifth", 6: "sixth"}
+
+
+def word(n: int) -> str:
+    """A count in words, for the counts the paper spells out; a count it has no word for stops the report."""
+    if n not in WORDS:
+        raise SystemExit(f"a count of {n}, which the paper's wording does not take")
+    return WORDS[n]
+
+
+def hold(claims: dict[str, bool]) -> None:
+    """Stop unless each sentence the paper says of these numbers holds: each claim names where the paper says it."""
+    if failed := [claim for claim, ok in claims.items() if not ok]:
+        raise SystemExit("not as the paper says: " + "; ".join(failed))
 
 
 def signed(s: str) -> str:
@@ -106,9 +124,24 @@ def signed(s: str) -> str:
     return s.replace("-", "−")
 
 
-def decimals(x: float, k: int = 2) -> str:
-    """k decimals, without a leading zero: .79, 1.00, −.05."""
-    s = f"{x:.{k}f}"
+def exact(x: float | Fraction | Decimal) -> Decimal:
+    """x as a decimal: a fraction of counts exactly (to 28 digits), a float by its shortest form, so that a value
+    such as .285 rounds as written."""
+    if isinstance(x, Decimal):
+        return x
+    if isinstance(x, Fraction):
+        return Decimal(x.numerator) / Decimal(x.denominator)
+    return Decimal(repr(x))
+
+
+def rounded(x: float | Fraction | Decimal, k: int) -> str:
+    """x with k decimals, halves rounded away from zero."""
+    return f"{exact(x).quantize(Decimal(1).scaleb(-k), rounding=ROUND_HALF_UP):.{k}f}"
+
+
+def decimals(x: float | Fraction, k: int = 2) -> str:
+    """k decimals, without a leading zero: .79, 1.00, −.05 (halves rounded away from zero, as in percent)."""
+    s = rounded(x, k)
     return signed(s.replace("0.", ".", 1) if s.lstrip("-").startswith("0.") else s)
 
 
@@ -478,7 +511,7 @@ def table4(record: dict, mids: dict[str, dict | None], left: list[str]) -> dict:
     # over the settings, the result is the share right with its exact interval (none if no reward was separated)
     share = NONE
     if record["interval"] is not None:
-        share = f"{decimals(record['right'] / record['of'])} {shares(record['interval'])}"
+        share = f"{decimals(Fraction(record['right'], record['of']))} {shares(record['interval'])}"
     rows.append(
         [
             f"over the {WORDS.get(len(order), len(order))}",
@@ -604,22 +637,45 @@ def lock_numbers(root: Path = ROOT) -> dict[str, str]:
     return n
 
 
-def percent(x: float, k: int = 0) -> str:
-    """A share as a percent with k decimals, rounded half up."""
-    return f"{math.floor(100 * 10**k * x + 0.5) / 10**k:.{k}f}%"
+def percent(x: float | Fraction, k: int = 0) -> str:
+    """A share as a percent with k decimals, halves rounded up; give a share of counts as a Fraction."""
+    return f"{rounded(exact(x) * 100, k)}%"
+
+
+# the runs' committed logs: v1's, the exploratory runs of 150 updates and of 750 (results/explore/README.md)
+RUN_LOGS = ("results/runs", "results/explore/runs", "results/explore/long")
+DEVELOPMENT = "protocol/v2/development.tsv"
+
+
+def run_folder(root: Path, run: str) -> Path:
+    """A run's committed log folder (config.json, evals.jsonl), in one of RUN_LOGS."""
+    found = [root / d / run for d in RUN_LOGS if (root / d / run).is_dir()]
+    if len(found) != 1:
+        raise SystemExit(f"{run}: {len(found)} folders of its log")
+    return found[0]
 
 
 def run_eval(root: Path, run: str, step: int) -> dict:
-    """A development run's dev evaluation at an update, from its committed log (in results/runs or
-    results/explore/runs)."""
-    found = [f for f in (root / "results" / "runs" / run, root / "results" / "explore" / "runs" / run) if f.is_dir()]
-    if len(found) != 1:
-        raise SystemExit(f"{run}: {len(found)} folders of its log")
-    rows = [json.loads(x) for x in (found[0] / "evals.jsonl").read_text().splitlines() if x.strip()]
+    """A run's dev evaluation at an update, from its committed log."""
+    rows = [json.loads(x) for x in (run_folder(root, run) / "evals.jsonl").read_text().splitlines() if x.strip()]
     at = [e for e in rows if e.get("step") == step and e.get("split") == "dev"]
     if len(at) != 1:
         raise SystemExit(f"{run}: {len(at)} dev evaluations at update {step}")
     return at[0]
+
+
+def development(root: Path, lock: dict) -> tuple[dict[str, dict[int, float]], dict[tuple[str, int], str]]:
+    """The development order's values (DEVELOPMENT, checked against lock.json): each reward's value by seed, and the
+    run of each reward and seed."""
+    if lock["files"].get(DEVELOPMENT) != sha256(root / DEVELOPMENT):
+        raise SystemExit(f"{DEVELOPMENT}: not the file that lock.json records")
+    cells: dict[str, dict[int, float]] = {}
+    runs: dict[tuple[str, int], str] = {}
+    with (root / DEVELOPMENT).open(newline="") as f:
+        for row in csv.DictReader(f, delimiter="\t"):
+            cells.setdefault(row["reward"], {})[int(row["seed"])] = float(row["value"])
+            runs[row["reward"], int(row["seed"])] = row["run"]
+    return cells, runs
 
 
 def exploratory(root: Path = ROOT) -> dict[str, str]:
@@ -630,22 +686,16 @@ def exploratory(root: Path = ROOT) -> dict[str, str]:
     reward's lowest-seed run at predict.TRIAL_STEP, its aggregate value: the runs kept no per-example rows); from
     CodiEsp's predictions (EXPLORE): each method's numbers and what it orders. A method can order a pair when it makes a
     call, a predicted tie included, and orders it right when the call is training's outcome (a tie is never right).
-    The pass/fail call compares the score's number with the starting level (no per-example bar was kept)."""
+    The pass/fail calls are those the predictions record (predict.with_pass_fail): the score against the bar, the
+    starting model's quote quality on each example, whose mean must be the runs' starting level. hold checks what the
+    paper's sentences say of these numbers beyond their values: a rank, a call, which pairs training separated."""
     lock = json.loads((root / "protocol" / "v2" / "lock.json").read_text())
-    rel = "protocol/v2/development.tsv"
-    if lock["files"].get(rel) != sha256(root / rel):
-        raise SystemExit(f"{rel}: not the file that lock.json records")
-    cells: dict[str, dict[int, float]] = {}
-    runs: dict[tuple[str, int], str] = {}
-    with (root / rel).open(newline="") as f:
-        for row in csv.DictReader(f, delimiter="\t"):
-            cells.setdefault(row["reward"], {})[int(row["seed"])] = float(row["value"])
-            runs[row["reward"], int(row["seed"])] = row["run"]
+    cells, runs = development(root, lock)
     if lacking := [r for r in TABLE2 if r not in cells]:
-        raise SystemExit(f"{rel} has no runs of {', '.join(lacking)}")
+        raise SystemExit(f"{DEVELOPMENT} has no runs of {', '.join(lacking)}")
     for (r, s), run in runs.items():
         if abs(run_eval(root, run, predict.STEPS)["quote_f1"] - cells[r][s]) > 1e-12:
-            raise SystemExit(f"{run}: its log's value at update {predict.STEPS} is not {rel}'s")
+            raise SystemExit(f"{run}: its log's value at update {predict.STEPS} is not {DEVELOPMENT}'s")
     starts = {run_eval(root, run, 0)["quote_f1"] for run in runs.values()}
     if len(starts) != 1:
         raise SystemExit(f"the development runs start at {len(starts)} levels, not one")
@@ -657,11 +707,11 @@ def exploratory(root: Path = ROOT) -> dict[str, str]:
     separated = [k for k in pairs if out[k] != 0]
     key = {r: SHORT.get(r, r) for r in TABLE2}
     n = {
-        "x_table2_rewards": WORDS[len(TABLE2)],
+        "x_table2_rewards": word(len(TABLE2)),
         "x_table2_pairs": str(len(pairs)),
         "x_sep_pairs": str(len(separated)),
         "x_sep_welch": str(sum(predict.outcome(vals[a], vals[b], "welch") != 0 for a, b in pairs)),
-        "x_two_seed_rewards": WORDS[sum(len(cells[r]) == 2 for r in TABLE2)],
+        "x_two_seed_rewards": word(sum(len(cells[r]) == 2 for r in TABLE2)),
         "x_start_level": decimals(start, 3),
     }
     for r in TABLE2:
@@ -671,8 +721,8 @@ def exploratory(root: Path = ROOT) -> dict[str, str]:
     above = [v for v in vals["brevity"] if v > mean["codes"]]
     if len(below) + len(above) != len(vals["brevity"]):
         raise SystemExit("a brevity run ends between the starting level and the verdict-only reward's mean")
-    n["x_brevity_runs"], n["x_brevity_below_start"] = WORDS[len(vals["brevity"])], WORDS[len(below)]
-    n["x_brevity_above_codes"] = WORDS[len(above)]
+    n["x_brevity_runs"], n["x_brevity_below_start"] = word(len(vals["brevity"])), word(len(below))
+    n["x_brevity_above_codes"] = word(len(above))
     # without each reward's lowest seed
     rest = {r: [v for s, v in cells[r].items() if s != min(cells[r])] for r in TABLE2}
     n["x_trial_without_sep"] = str(sum(predict.outcome(rest[a], rest[b]) != 0 for a, b in pairs))
@@ -681,7 +731,9 @@ def exploratory(root: Path = ROOT) -> dict[str, str]:
     if (pred["task"], pred["setting"]) != ("codiesp", "codiesp-Qwen3-4B"):
         raise SystemExit(f"{EXPLORE}: not CodiEsp's predictions")
     if pred["provenance"]["code"] != lock["code"]:
-        raise SystemExit(f"{EXPLORE}: made with code {pred['provenance']['code']}, not the locked code")
+        raise SystemExit(
+            f"{EXPLORE}: made at code id {pred['provenance']['code']}, not the lock's {lock['code']} {COVERS}"
+        )
     methods = pred["methods"]
 
     def record(m: str) -> tuple[int, int, int]:
@@ -706,7 +758,7 @@ def exploratory(root: Path = ROOT) -> dict[str, str]:
             n[f"x_agree_{key[r]}"] = decimals(methods["correlation"]["numbers"][r], 3)
             values = methods["agreement"]["values"][r]
             n[f"x_samples_{key[r]}"] = decimals(methods["agreement"]["numbers"][r], 3)
-            n[f"x_samples_share_{key[r]}"] = percent(sum(v is not None for v in values) / len(values))
+            n[f"x_samples_share_{key[r]}"] = percent(Fraction(sum(v is not None for v in values), len(values)))
     # the separated pairs where agreement over all candidates and the score both make a call, and differ
     by_score = {k: predict.pair_call(methods["score"]["pairs"], *k) for k in separated}
     by_agree = {k: predict.pair_call(methods["correlation"]["pairs"], *k) for k in separated}
@@ -716,23 +768,34 @@ def exploratory(root: Path = ROOT) -> dict[str, str]:
     n["x_agree_sep_contested"] = str(len(contested))
     # agreement over all candidates ranks the exact-match reward below rewards that training separated below it
     corr = methods["correlation"]["numbers"]
-    n["x_out_trained_above"] = WORDS[
+    n["x_out_trained_above"] = word(
         sum(
             corr.get(r) is not None and corr[r] > corr["exact"] and out[("exact", r)] == 1
             for r in TABLE2
             if r != "exact"
         )
-    ]
+    )
     n["x_exact_varies_share"] = n["x_samples_share_exact"]
     n["x_brevity_agree_start"] = decimals(methods["agreement"]["numbers"]["brevity"], 2)
-    # the pass/fail calls, the score's number against the starting level, and those training bore out
-    calls = {r: (1 if score[r] > start else -1 if score[r] < start else 0) for r in TABLE2 if r != predict.BASELINE}
+    # the pass/fail calls, the score against the bar by the protocol's rule (a paired item-bootstrap, a predicted tie
+    # wrong), as the predictions record them, and those that training bore out
+    if "bar" not in methods or "pass_fail" not in pred:
+        raise SystemExit(f"{EXPLORE}: no bar or no pass/fail calls (results/explore/README.md)")
+    if len(bars := list(methods["bar"]["numbers"].values())) != 1 or abs(bars[0] - start) > 1e-12:
+        raise SystemExit(f"{EXPLORE}: its bar's mean is not the runs' starting level, {start}")
+    recorded = pred["pass_fail"]
+    now = predict.pass_fail_calls(pred)
+    if any(not predict.same_call(now.get(m, {}).get(r), c) for m, rows in recorded.items() for r, c in rows.items()):
+        raise SystemExit(f"{EXPLORE}: a recorded pass/fail call is not what its values give")
+    calls = {r: c["call"] for r, c in recorded["score"].items()}
+    if set(calls) != set(TABLE2) - {predict.BASELINE} or not set(calls.values()) <= {1, -1, 0}:
+        raise SystemExit(f"{EXPLORE}: its pass/fail calls are not one for each of Table 2's rewards")
     for r, c in calls.items():
         n[f"x_call_{key[r]}"] = {1: "pass", -1: "fail", 0: "tie"}[c]
     n[f"x_call_{predict.BASELINE}"] = "none"
     against = {r: predict.outcome(vals[r], vals[predict.BASELINE]) for r in calls}
     if any(against[r] not in (0, c) for r, c in calls.items()):
-        raise SystemExit("a pass/fail call that training separated went the other way: Section 3 says all were right")
+        raise SystemExit("a pass/fail call on a reward that training separated is wrong: Section 3 says all were right")
     n["x_pf_cases"] = WORDS[sum(o != 0 for o in against.values())]
     n["x_fail_below_brevity"] = decimals(score[predict.BASELINE] - score["brevity"], 3)
     n["x_fail_below_start"] = decimals(start - score["brevity"], 2)
@@ -743,6 +806,60 @@ def exploratory(root: Path = ROOT) -> dict[str, str]:
     n["x_trial_orderable"], n["x_trial_sep_orderable"] = str(len(pairs)), str(len(separated))
     n["x_trial_sep_right"] = str(sum((trial[a] > trial[b]) == (out[(a, b)] > 0) for a, b in separated))
     n["x_exact_trial_rank"] = ORDINALS[sorted(TABLE2, key=lambda r: -trial[r]).index("exact") + 1]
+    # the most that a measure other than the score orders as training did (Section 3's "at most")
+    others = [int(n[f"x_{m}_sep_right"]) for m in ("agree", "samples", "best16", "trial")]
+    n["x_other_sep_right_max"] = str(max(others))
+
+    def outcome(a: str, b: str) -> int:
+        return out[(a, b)] if (a, b) in out else -out[(b, a)]
+
+    if len({score[r] for r in TABLE2}) != len(TABLE2):
+        raise SystemExit("two rewards have the same score: the paper's ranks by score would not be defined")
+    ranked = sorted(TABLE2, key=lambda r: -score[r])  # by the score, highest first
+    i = ranked.index("corrupt50")
+    neighbours = ranked[max(i - 1, 0) : i] + ranked[i + 1 : i + 2]
+    welch = [k for k in pairs if predict.outcome(vals[k[0]], vals[k[1]], "welch") != 0]
+    by_agreement = sorted((r for r in TABLE2 if corr.get(r) is not None), key=lambda r: corr[r])
+    label = (
+        calls["plant"] == 1
+        and ranked[1] == "plant"
+        and predict.pair_call(methods["score"]["pairs"], "plant", "corrupt50") == 0
+        and outcome("plant", "corrupt50") == 0
+        and against["plant"] == 1
+    )
+    brevity = (
+        mean["brevity"] < mean[predict.BASELINE]
+        and calls["brevity"] == -1
+        and by_agreement[0] == "brevity"
+        and min(TABLE2, key=lambda r: mean[r]) == "brevity"
+    )
+    samples_pass = (recorded.get("agreement", {}).get("brevity") or {}).get("call") == 1
+    hold(
+        {
+            "Section 3: the score orders every separated pair as training did": int(n["x_score_sep_right"])
+            == len(separated),
+            "Section 3: each other measure orders fewer of them so": max(others) < len(separated),
+            "Section 3: description overlap is the one reward not separated from the verdict-only reward": (
+                [r for r in calls if against[r] == 0] == ["description"]
+            ),
+            "Section 3: Welch's t separates fewer pairs, each with brevity": (
+                len(welch) < len(separated) and all("brevity" in k for k in welch)
+            ),
+            "Section 3: verdict-only training ends above the starting level": mean[predict.BASELINE] > start,
+            "Section 3: brevity scores below the verdict-only reward and the starting level": (
+                score["brevity"] < min(score[predict.BASELINE], start)
+            ),
+            "Section 3: the label reward passes, second by score, in a predicted tie with half-corrupted marks, "
+            "which training did not separate from it, and training bore out the pass": label,
+            "Section 5: training did not separate half-corrupted marks from its two neighbours in score": (
+                len(neighbours) == 2 and all(outcome("corrupt50", r) == 0 for r in neighbours)
+            ),
+            "Section 1: the score ranks the exact-match reward first": ranked[0] == "exact",
+            "Section 1: brevity ends below the verdict-only reward on average, its pass/fail call is a fail, and it is "
+            "last by agreement over all candidates and by training": brevity,
+            "Section 1: agreement on the starting model's samples gives brevity a pass": samples_pass,
+        }
+    )
     return n
 
 
@@ -752,23 +869,57 @@ def share_numbers(root: Path = ROOT) -> dict[str, str]:
     greedy quote is one of its preferred passages at updates 0 and predict.STEPS (its runs pooled)."""
     data = json.loads((root / SHARE).read_text())
     lock = json.loads((root / "protocol" / "v2" / "lock.json").read_text())
-    if data["task"] != "codiesp" or data["code"] != lock["code"]:
-        raise SystemExit(f"{SHARE}: not CodiEsp's share at the locked code")
+    if data["task"] != "codiesp":
+        raise SystemExit(f"{SHARE}: not CodiEsp's share")
+    if data["code"] != lock["code"]:
+        raise SystemExit(f"{SHARE}: made at code id {data['code']}, not the lock's {lock['code']} {COVERS}")
     end = str(predict.STEPS)
-    n = {"x_share_rewards": WORDS[len(data["rewards"])]}
-    ends = []
+    n = {"x_share_rewards": word(len(data["rewards"]))}
+    ends: dict[str, Fraction] = {}
     for r, v in data["rewards"].items():
         at = v["updates"]
         if set(at) != {"0", end} or set(at["0"]["runs"]) != set(at[end]["runs"]):
             raise SystemExit(f"{SHARE}: {r} is not at updates 0 and {end} with the same runs")
         k = SHORT.get(r, r)
         n[f"x_sharet_runs_{k}"] = str(len(at["0"]["runs"]))
-        n[f"x_sharet_pref_{k}"] = percent(v["examples_with_a_preference"] / v["of"])
-        n[f"x_sharet_start_{k}"] = percent(at["0"]["share"], 1)
-        n[f"x_sharet_end_{k}"] = percent(at[end]["share"])
-        ends.append(at[end]["share"])
+        shared = {u: Fraction(at[u]["count"], at[u]["examples"]) for u in ("0", end)}
+        if any(abs(at[u]["share"] - float(x)) > 1e-12 for u, x in shared.items()):
+            raise SystemExit(f"{SHARE}: {r}'s share is not its count over its examples")
+        n[f"x_sharet_pref_{k}"] = percent(Fraction(v["examples_with_a_preference"], v["of"]))
+        n[f"x_sharet_start_{k}"] = percent(shared["0"], 1)
+        n[f"x_sharet_end_{k}"] = percent(shared[end])
+        ends[r] = shared[end]
     n["x_share_plant"], n["x_share_corrupt"] = n["x_sharet_end_plant"], n["x_sharet_end_corrupt"]
-    n["x_share_under_half"] = WORDS[sum(x < 0.5 for x in ends)]
+    # the human-marks and label rewards' runs are of 750 updates, read at update STEPS: the label reward's mean there
+    runs = {r: sorted(v["updates"][end]["runs"]) for r, v in data["rewards"].items()}
+    steps = {run: json.loads((run_folder(root, run) / "config.json").read_text())["steps"] for run in runs["plant"]}
+    long = [run_eval(root, run, predict.STEPS)["quote_f1"] for run in runs["plant"]]
+    n["x_share_plant_mean"] = decimals(sum(long) / len(long), 3)
+    plant = development(root, lock)[0]["plant"].values()
+    least = sorted(ends, key=ends.get)
+    hold(
+        {
+            "Section 5: only the label reward and half-corrupted marks end on fewer than half": {
+                r for r, x in ends.items() if x < Fraction(1, 2)
+            }
+            == {"plant", "corrupt50"},
+            "Section 5: half-corrupted marks end in their preferred quotes least": least[0] == "corrupt50"
+            and ends[least[0]] < ends[least[1]],
+            "Appendix, the share's table: its rewards are the human-marks, exact-match and label rewards, "
+            "half-corrupted marks and brevity": set(runs) == {"human", "exact", "plant", "corrupt50", "brevity"},
+            "Appendix, the share's table: the human-marks and label rewards' runs are their two runs of 750 updates": (
+                all(len(runs[r]) == 2 for r in ("human", "plant"))
+                and runs["human"] == ["human750_s1", "human750_s2"]
+                and set(steps.values()) == {750}
+            ),
+            "Appendix, the share's table: the label reward's runs there average below its runs in Table 2": (
+                sum(long) / len(long) < sum(plant) / len(plant)
+            ),
+            "Appendix, the share's table: brevity's runs are its seeds 3 to 6": (
+                runs["brevity"] == [f"brevity_s{k}" for k in range(3, 7)]
+            ),
+        }
+    )
     return n
 
 
