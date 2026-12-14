@@ -371,19 +371,46 @@ SGD); the rate cross reads half the rate alone.
     only), fed in order to the trained cell's own optimizer (its rate, betas, ε, clip) acting on a shadow copy of B
     that starts at 0; at updates 8, 16, ..., 64 Λ̄_k is read with B set to the shadow: change(t), and its linear part
     q_k·B̃(t). The gradients are all drawn at the start, so the replay holds the optimizer's first steps, momentum,
-    the clip and the curvature along the accumulated step, noise included, and leaves out every change of the
-    gradients as the model moves. V_roll = change(64)/64; V1, the first-order velocity (−rate·q·m̂ under SGD,
-    −rate·Σ q_j m̂_j/(√v̂_j + ε) under AdamW, from the cell's block sums), beside it; each with a leave-one-block-out
-    jackknife over the eight blocks.
-  - **R0, the scope check.** Per optimizer, the replay's N ratios V_roll(256)/V_roll(N) at N = 64 and 1024, with their
-    jackknife intervals, against the first-order form (SGD: 1 and 1; AdamW: noise_curve at b). If both lie within 1.25
-    of it, the N forms stand and this file records "second-order check passed". Otherwise the replay's ratios become a
-    fourth N form for that optimizer, "replay", read by BN or BN-SGD as flat and root are, its chance table added, and
-    the claim is reworded before the runs: "the batch does not enter the mean step; its noise delays take-off by what
-    the replayed steps say". If V_roll at N = 64 under SGD is not above 0 in every jackknife replicate, the one SGD
-    rate is lowered before the lock (a cell forecast to stall is not kept). The noise drag's check: across k_3's three
-    G = 8 cells under SGD, 1 − change(64)/linear(64) should fall as 1/N; if it does not, the replay is reading
-    something else, and the paper says so.
+    the clip, the updates with no mixed group (skipped, as training skips them) and the curvature along the
+    accumulated step, noise included, and leaves out every change of the gradients as the model moves. **Every cell is
+    read at 64 updates**: the N = 64 cell's 256 saved updates are four replays of 64, each from B = 0 with a new
+    optimizer, and its numbers are their means. Per cell: L = linear(64)/64, D = (linear(64) − change(64))/64 (the
+    drag), V_roll = L − D. Each with a leave-one-block-out jackknife (replicate j drops the j-th eighth of every
+    replay). V1, the first-order velocity (−rate·q·m̂ under SGD, −rate·Σ q_j m̂_j/(√v̂_j + ε) under AdamW, from the
+    cell's block sums), beside it; under AdamW it counts the updates AdamW skips (its step is about V1·√(1 − q0)) and
+    uses unclipped sums, which the replay has exactly. The measuring runs use the adapter of seed 0; the replay refuses
+    a probe made at another seed, task or model, and a measuring run whose noise.json does not hold all its updates
+    (a measuring run is never resumed: GradSums refuses to write over saved gradients).
+  - **R0, the scope check** (velocity.scope_check; level k_3, G = 8, the base rate, both optimizers at N = 64, 256 and
+    1024; it refuses if one is missing).
+    - **SGD.** L is pooled over the three cells, weights in proportion to N (the first-order velocity does not depend
+      on N). ρ_N = (L − D_256)/(L − D_N), N = 64 and 1024, against 1. Its 90% interval: block j dropped in every
+      replay of every cell at once, 8 replicates, on the log scale (Student's t, 7 degrees).
+    - **AdamW.** ρ_N = V_roll(256)/V_roll(N), as two factors: L(256)/L(N), against noise_curve(b)·√((1 − q0(256))/
+      (1 − q0(N))), and (1 − D_256/L_256)/(1 − D_N/L_N), against 1; the cells' errors in quadrature. R0 reads the
+      second. A miss of the first is recorded as "the b-curve's premise fails at the start", never as a drag, and adds
+      no form.
+    - **Passed:** the point within 1.25 of the form and its interval within 1.5 of it, at both N. **Failed:** an
+      interval wholly beyond 1.25 of the form; then the replay's ratios become that optimizer's fourth N form,
+      "replay", read by BN or BN-SGD as flat and root are, its chance table added, and the claim is reworded before
+      the runs: "the batch does not enter the mean step; its noise delays take-off by what the replayed steps say".
+      **Unresolved** otherwise: that optimizer's N cells' measuring runs are doubled once and R0 read again; if still
+      unresolved, the forms stand, this file records "second-order check unresolved" with the intervals, and the claim
+      says "to first order in the rate; on the starting model the drag lies between x and y".
+    - **The premise.** ρ_N forecasts T(N)/T(256) if the drag's share stays what it is over the first 64 updates. The
+      share at updates 16, 32 and 64 is printed, and the mean path's own share (the replay of the cell's mean
+      gradient, no noise). At second order the noise's drag is a drift per update whose share does not grow with t;
+      the path's own curvature does, at every N alike. Nothing is extrapolated to the take-off.
+    - **The noise drag's check.** Under SGD, (D_64 − D_256)/(D_256 − D_1024) should be 4 (a drag of the form a + c/N);
+      and the twins, N = 64 at a quarter of the rate over 256 updates, N = 256 at the rate over 64 and N = 1024 at four
+      times the rate over 16, should give the same change (rate/N held fixed; velocity replay --horizon). If not, the
+      replay is reading something else, and the paper says so.
+    - **The rate.** If L − D_64 under SGD is not above 0 in every replicate, the SGD rate is halved (at most twice),
+      R0 is read again at the new rate, and the change is dated here.
+    - **Checks printed with it.** The pruning: on 32 items, the change at the first replay's last shadow over the kept
+      candidates against all of them (the kept sets are fixed at the start; a long walk returns mass to dropped
+      candidates, which understates the drag). The rounding: in the development dry run, marks 8 and 64 read once with
+      the model in float32 as well (the probe reads B through the adapter in bfloat16, and `linear` is exact).
   - V1's ratios in the rewarded direction across the dial and G are reported beside the b-forms; if they part from
     the b-forms by more than 1.5 at any level, the paper says which the data follow.
   - Absolute take-off times from the replay (the nats to close over the replay's velocity, with no fitted constant)
@@ -584,8 +611,9 @@ The paper prints the rates beside each result.
    protocol/v3/predictions/. They hold the levels, every predicted number and the chance rates, each with its provenance (the code id and the SHA-256 of the analysis files
    and of the pass files read).
 2b. The thirteen measuring runs of section 4 (clock.noise_cells: train --arm topk --top-k k --top-words L --k G
-   --prompts items --optimizer sgd --clip 0 --lr 0 --steps 64, or 256 with 8 items (clock.measure_steps), by the code
-   to be locked; no update moves the model).
+   --prompts items --optimizer sgd --clip 0 --lr 0 --steps 64, or 256 with 8 items (clock.measure_steps), --seed 0
+   (the adapter the probe uses), --eval-at 0 (the model never moves, so one evaluation), by the code to be locked; no
+   update moves the model).
    Then `python -m evidence.clock sgd-rate` on k_3's G = 8, 32-item run, written to predictions/sgd_rate.json, and
    `python -m evidence.clock noise-scale` on all of them, written to predictions/noise_scale.json.
 2c. Before 2b, once: a development pilot on CodiEsp, one seed each, 150 updates, unclipped SGD at the rate measured
@@ -599,7 +627,8 @@ The paper prints the rates beside each result.
    second-order check's second branch applies (section 4) before the lock; the rate is not doubled again without
    reading the ratio again.
 2d. The second-order check (section 4), after 2b and before 3: `python -m evidence.velocity probe` and `... replay`
-   on the measuring runs' saved gradients, written to predictions/velocity.json, with R0's outcome recorded here.
+   on the measuring runs' saved gradients (about 130 GB on the cluster's scratch; checked before 2b), written to
+   predictions/velocity.json, with R0's outcome recorded here.
 3. The run list: `python scripts/v3_runs.py` fills its template's braces from the predictions into protocol/v3/runs.tsv
    (it refuses until family_a.json, sgd_rate.json and noise_scale.json all exist).
    A run that needs a value the predictions leave empty is not in it, and a --shadow that needs one is dropped.

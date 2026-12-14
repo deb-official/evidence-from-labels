@@ -101,6 +101,8 @@ class GradSums:
             from pathlib import Path
 
             self.folder = Path(folder) / "grads"
+            if self.folder.exists() and any(self.folder.iterdir()):  # a resumed run would restart at 0 over them
+                raise ValueError(f"{self.folder} already holds gradients: a measuring run is not resumed")
             self.folder.mkdir(parents=True, exist_ok=True)
 
     def add(self, params: list[nn.Parameter], present: bool = True) -> float:
@@ -139,16 +141,18 @@ class GradSums:
         return {"updates": self.t, "per_block": self.per, "sq_norms": self.sq, "gram": self.gram()}
 
     def tensors(self) -> dict:
-        """The gradients' sum and their entrywise squares' sum, per parameter, in total and per block (for the
-        first-order velocity and its jackknife); "keep", the indices whose per-update gradients are in grads/."""
+        """The gradients' sum and their entrywise squares' sum, per parameter; per block, for the parameters in keep
+        only, in its order (the first-order velocity and its jackknife; all if keep is None); "keep", the indices whose
+        per-update gradients are in grads/."""
         n = len(self.blocks[0])
         total = [sum(b[i] for b in self.blocks) for i in range(n)]
         squares = [sum(b[i] for b in self.block_squares) for i in range(n)]
+        idx = self.keep if self.keep is not None else list(range(n))
         return {
             "sum": [x.cpu() for x in total],
             "sum_sq": [x.cpu() for x in squares],
-            "block_sum": [[x.cpu() for x in b] for b in self.blocks],
-            "block_sum_sq": [[x.cpu() for x in b] for b in self.block_squares],
+            "block_sum": [[b[i].cpu() for i in idx] for b in self.blocks],
+            "block_sum_sq": [[b[i].cpu() for i in idx] for b in self.block_squares],
             "keep": self.keep,
         }
 

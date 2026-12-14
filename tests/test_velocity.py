@@ -99,23 +99,64 @@ def test_v1_under_adamw_divides_by_the_root_of_the_mean_square():
     )
 
 
-def test_r0_passes_a_flat_sgd_and_the_noise_curve_and_flags_a_drag():
+def cell(L: float, D: float, spread: float = 0.01, q0: float = 0.0, seed: int = 0) -> dict:
+    """A replay_cell result with jackknife replicates scattered by `spread` (relative)."""
+    rng = np.random.default_rng(seed)
+    lj = (L * (1 + spread * rng.standard_normal(8))).tolist()
+    dj = (D * (1 + spread * rng.standard_normal(8))).tolist()
+    return {"L": L, "D": D, "v_roll": L - D, "L_jack": lj, "D_jack": dj, "q0": q0}
+
+
+def test_r0_passes_no_drag_fails_a_drag_and_is_unresolved_when_noisy():
     from evidence import clock
 
     b = 512.0
     curve_ = clock.noise_curve(b)
-    adamw = {256: {"v": 1.0, "se_log": 0.05}, 64: {"v": 1 / curve_["N64"], "se_log": 0.05}}
-    adamw[1024] = {"v": 1 / curve_["N1024"], "se_log": 0.05}
-    sgd = {n: {"v": 0.5, "se_log": 0.05, "all_positive": True} for n in (64, 256, 1024)}
-    got = velocity.scope_check({"sgd": sgd, "adamw": adamw}, b)
-    assert got["passed"] and got["branch"] == "second-order check passed"
+    adamw = {
+        ("adamw", n): cell(1 / curve_.get(f"N{n}", 1.0), 0.05 / curve_.get(f"N{n}", 1.0), seed=n)
+        for n in (64, 256, 1024)
+    }
+    sgd = {("sgd", n): cell(1.0, 0.05, seed=n) for n in (64, 256, 1024)}
+    got = velocity.scope_check(sgd | adamw, b)
+    assert got["outcome"] == "passed" and got["branch"] == "second-order check passed"
     assert got["sgd"]["ratios"]["N64"]["ratio"] == pytest.approx(1.0)
-    dragged = {**sgd, 64: {"v": 0.5 / 1.8, "se_log": 0.05, "all_positive": True}}
-    got = velocity.scope_check({"sgd": dragged, "adamw": adamw}, b)
-    assert not got["passed"] and got["branch"] == "replay form" and not got["sgd"]["ratios"]["N64"]["within"]
-    stalled = {**sgd, 64: {"v": -0.1, "se_log": None, "all_positive": False}}
-    got = velocity.scope_check({"sgd": stalled, "adamw": adamw}, b)
-    assert got["sgd"]["lower_rate"] and got["sgd"]["ratios"]["N64"]["ratio"] is None
+    assert got["adamw"]["b_curve_premise"]["N64"]["outcome"] == "passed"
+    dragged = sgd | {("sgd", 64): cell(1.0, 0.5, seed=64)}  # (1 − .05)/(1 − .5) = 1.9
+    got = velocity.scope_check(dragged | adamw, b)
+    assert got["sgd"]["ratios"]["N64"]["outcome"] == "failed" and got["outcome"] == "failed"
+    assert got["branch"] == "replay form"
+    noisy = {("sgd", n): cell(1.0, 0.2, spread=0.6, seed=n) for n in (64, 256, 1024)}
+    assert velocity.scope_check(noisy | adamw, b)["sgd"]["outcome"] == "unresolved"
+    stalled = sgd | {("sgd", 64): cell(1.0, 1.1, seed=64)}
+    got = velocity.scope_check(stalled | adamw, b)
+    assert got["sgd"]["lower_rate"] and got["outcome"] == "lower the SGD rate"
+    root = {("adamw", n): cell(1 / clock.noise_curve(math.inf).get(f"N{n}", 1.0), 0.0, seed=n) for n in (64, 256, 1024)}
+    assert velocity.scope_check(sgd | root, math.inf)["adamw"]["b_curve_premise"]["N64"]["outcome"] == "passed"
+    with pytest.raises(ValueError, match="missing"):
+        velocity.scope_check(sgd, b)
+
+
+def test_classify_reads_the_interval_not_the_point_alone():
+    assert velocity.classify(1.1, [1.0, 1.2], 1.0) == "passed"
+    assert velocity.classify(1.1, [0.6, 2.0], 1.0) == "unresolved"  # the point near, the interval wide
+    assert velocity.classify(1.6, [1.3, 2.0], 1.0) == "failed"
+    assert velocity.classify(None, None, 1.0) == "unresolved"
+
+
+def test_a_256_update_cell_is_four_replays_of_64(tmp_path):
+    torch.manual_seed(2)
+    d = 30
+    q = [torch.randn(d)]
+    grads = [[torch.randn(d)] for _ in range(256)]
+    read = quadratic(q, 3.0)
+    got = velocity.replay_cell(read, [torch.zeros(d)], grads, "sgd", 0.01, 0.0, q)
+    parts = [
+        velocity.rollout(read, [torch.zeros(d)], grads[i : i + 64], "sgd", 0.01, 0.0, q) for i in range(0, 256, 64)
+    ]
+    assert got["runs"] == 4 and got["v_roll"] == pytest.approx(np.mean([p["change"][-1] for p in parts]) / 64)
+    assert got["L"] == pytest.approx(np.mean([p["linear"][-1] for p in parts]) / 64)
+    assert got["D"] == pytest.approx(got["L"] - got["v_roll"]) and len(got["D_jack"]) == 8
+    assert set(got["shares"]) == {"16", "32", "64"} and got["q0"] == 0.0
 
 
 def test_the_jackknife_needs_every_replicate_positive():

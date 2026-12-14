@@ -62,7 +62,12 @@ class ProbeItem:
 
 
 def probe_items(
-    task: str, files: Sequence, levels: Sequence[int], render: Callable[[object], str]
+    task: str,
+    files: Sequence,
+    levels: Sequence[int],
+    render: Callable[[object], str],
+    keep: float = KEEP,
+    cap: int = CAP,
 ) -> dict[int, list[ProbeItem]]:
     """Per level, the probe items the clock integrates (clock.family_a's reading of the passes): an item read by
     regime.read_candidates, its paid set at k (clock.paid_sets on the label reward), a cut with both classes non-empty
@@ -95,7 +100,7 @@ def probe_items(
                     r = clock.item_inputs(lp, sets[k])
                     if r is None or r["gap"] <= 0:
                         continue
-                    kp, ku = kept_candidates(lp, sets[k])
+                    kp, ku = kept_candidates(lp, sets[k], keep, cap)
                     key = f"{x.note.id}\t{x.label}"
                     out[k].append(ProbeItem(key, prompt, [quotes[i] for i in kp], [quotes[i] for i in ku], r["logit"]))
     return out
@@ -183,34 +188,39 @@ def make_optimizer(shadow: Sequence[torch.nn.Parameter], optimizer: str, lr: flo
     raise ValueError(f"optimizer {optimizer}")
 
 
+def fetch(g: object) -> list[torch.Tensor]:
+    """One update's gradient: a saved file (grads/NNNN.pt) or the tensors themselves."""
+    return g if isinstance(g, list) else torch.load(g)
+
+
 def rollout(
     read: Callable[[list[torch.Tensor]], float],
     shapes: Sequence[torch.Tensor],
-    files: Sequence,
+    grads: Sequence,
     optimizer: str,
     lr: float,
     clip: float,
     q: Sequence[torch.Tensor],
     marks: Sequence[int] | None = None,
-    skip_block: int | None = None,
-    blocks: int = 8,
+    skip: Sequence[int] = (),
+    start: float | None = None,
 ) -> dict:
-    """The replay: the saved per-update gradients (files, one list of tensors per update, in the order of shapes) fed
-    to the optimizer on a shadow of B that starts at 0; an update whose gradient is all zero (no mixed group) is skipped
-    as grpo.update skips it, and still counts as an update. clip > 0 clips the gradient's norm as grpo.update does. At
-    each mark (an update count; all of them by default) read(shadow) gives the probe at B = shadow, and the linear part
-    is q·shadow. skip_block drops one of `blocks` blocks of consecutive updates (the jackknife; the marks are then
-    counted in updates replayed). Gives {"marks", "change", "linear", "start", "steps_taken"}."""
+    """The replay: the per-update gradients (grads: files or lists of tensors in the order of shapes) fed in order to
+    the optimizer, built afresh, on a shadow of B that starts at 0; an update whose gradient is all zero (no mixed
+    group) is skipped as grpo.update skips it, and still counts as an update. clip > 0 clips the gradient's norm as
+    grpo.update does. skip: updates left out (the jackknife). At each mark (a count of updates replayed; all of them by
+    default) read(shadow) gives the probe at B = shadow; the linear part is q·shadow. Gives {"marks", "change",
+    "linear", "start", "steps_taken", "final"} (final: the shadow at the last update, not for JSON)."""
     dev = q[0].device
     shadow = [torch.nn.Parameter(torch.zeros_like(s, dtype=torch.float32, device=dev)) for s in shapes]
     opt = make_optimizer(shadow, optimizer, lr)
-    per = len(files) // blocks
-    order = [t for t in range(len(files)) if skip_block is None or t // per != skip_block]
+    dropped = set(skip)
+    order = [t for t in range(len(grads)) if t not in dropped]
     marks = list(marks) if marks is not None else [len(order)]
-    start = read([torch.zeros_like(s) for s in shadow])
+    start = read([torch.zeros_like(s) for s in shadow]) if start is None else start
     out: dict = {"marks": marks, "change": [], "linear": [], "start": start, "steps_taken": 0}
     for n, t in enumerate(order, 1):
-        g = torch.load(files[t])
+        g = fetch(grads[t])
         if any(bool(x.any()) for x in g):
             for s, x in zip(shadow, g, strict=True):
                 s.grad = x.to(dev, torch.float32)
@@ -223,7 +233,73 @@ def rollout(
             now = [s.detach() for s in shadow]
             out["change"].append(read(now) - start)
             out["linear"].append(float(sum((a * b).sum() for a, b in zip(q, now, strict=True))))
+    out["final"] = [s.detach().clone() for s in shadow]
     return out
+
+
+SEGMENT = 64  # every cell is read at 64 updates; a 256-update cell is four replays of 64 (round 6's check)
+SHARE_MARKS = (16, 32, 64)  # the drag's share is printed at these counts (the premise)
+
+
+def replay_cell(
+    read: Callable[[list[torch.Tensor]], float],
+    shapes: Sequence[torch.Tensor],
+    grads: Sequence,
+    optimizer: str,
+    lr: float,
+    clip: float,
+    q: Sequence[torch.Tensor],
+    blocks: int = MARKS,
+) -> dict:
+    """One cell's replay at SEGMENT updates: its saved updates split into runs of SEGMENT (four for a 256-update cell),
+    each replayed from B = 0 with a new optimizer, marks every SEGMENT/blocks. Per run L = linear(64)/64, C =
+    change(64)/64, D = L − C (the drag); the cell's numbers are the runs' means. The jackknife's replicate j drops the
+    j-th of `blocks` equal parts of every run and reads at the rest (56 of 64). Also the drag's share 1 − change/linear
+    at SHARE_MARKS, and q0, the share of updates with no gradient. Gives the numbers and "final" (the first run's last
+    shadow, for the pruning check)."""
+    if len(grads) % SEGMENT:
+        raise ValueError(f"{len(grads)} updates do not split into runs of {SEGMENT}")
+    runs = [grads[i : i + SEGMENT] for i in range(0, len(grads), SEGMENT)]
+    per = SEGMENT // blocks
+    start = read([torch.zeros_like(s, dtype=torch.float32, device=q[0].device) for s in shapes])
+    full = [rollout(read, shapes, g, optimizer, lr, clip, q, marks_of(SEGMENT, blocks), start=start) for g in runs]
+    reps = [
+        [
+            rollout(read, shapes, g, optimizer, lr, clip, q, skip=range(j * per, (j + 1) * per), start=start)
+            for g in runs
+        ]
+        for j in range(blocks)
+    ]
+    n_left = SEGMENT - per
+
+    def mean(xs) -> float:
+        return float(np.mean(xs))
+
+    L = mean([r["linear"][-1] for r in full]) / SEGMENT
+    C = mean([r["change"][-1] for r in full]) / SEGMENT
+    L_j = [mean([r["linear"][-1] for r in rep]) / n_left for rep in reps]
+    C_j = [mean([r["change"][-1] for r in rep]) / n_left for rep in reps]
+    marks = marks_of(SEGMENT, blocks)
+    shares = {}
+    for m in SHARE_MARKS:
+        i = marks.index(m)
+        lin, ch = mean([r["linear"][i] for r in full]), mean([r["change"][i] for r in full])
+        shares[str(m)] = drag(ch, lin)
+    taken = sum(r["steps_taken"] for r in full)
+    return {
+        "runs": len(runs),
+        "L": L,
+        "D": L - C,
+        "v_roll": C,
+        "L_jack": L_j,
+        "D_jack": [a - b for a, b in zip(L_j, C_j, strict=True)],
+        "v_roll_jack": C_j,
+        "shares": shares,
+        "q0": 1 - taken / len(grads),
+        "start": start,
+        "replay": [{k: v for k, v in r.items() if k != "final"} for r in full],
+        "final": full[0]["final"],
+    }
 
 
 def model_reader(policy, b_params: Sequence[torch.nn.Parameter], items: Sequence[ProbeItem], rows: int = 32):
@@ -252,35 +328,43 @@ def first_order_velocity(
     drop: int | None = None,
 ) -> float:
     """V1, nats per update: −lr·Σ q·m̂ under SGD, −lr·Σ q_j m̂_j/(√v̂_j + eps) under AdamW, with m̂ = S/T and v̂ = Q/T
-    from a measuring run's block sums on B (noise_sums.pt's block_sum, block_sum_sq at its keep indices); drop leaves
-    one block out (the jackknife)."""
-    keep, blocks = sums["keep"], len(sums["block_sum"])
+    from a measuring run's block sums on B (noise_sums.pt's block_sum and block_sum_sq, one list per block in the
+    order of its keep indices); drop leaves one block out (the jackknife). Under AdamW it counts the updates AdamW skips
+    (no mixed group: its step is about V1·√(1 − q0)) and uses unclipped sums; the replay has both exactly."""
+    blocks = len(sums["block_sum"])
     use = [j for j in range(blocks) if j != drop]
     per = sums["updates"] // blocks
     t = per * len(use)
     total = 0.0
-    for qi, i in zip(q, keep, strict=True):
-        s = sum(sums["block_sum"][j][i] for j in use).to(qi.device, torch.float32)
+    for pos, qi in enumerate(q):
+        s = sum(sums["block_sum"][j][pos] for j in use).to(qi.device, torch.float32)
         m = s / t
         if optimizer == "sgd":
             total += float((qi * m).sum())
         else:
-            v = sum(sums["block_sum_sq"][j][i] for j in use).to(qi.device, torch.float32) / t
+            v = sum(sums["block_sum_sq"][j][pos] for j in use).to(qi.device, torch.float32) / t
             total += float((qi * m / (v.sqrt() + eps)).sum())
     return -lr * total
 
 
-def jackknife(values: Sequence[float], full: float) -> dict:
-    """The leave-one-block-out jackknife of a positive estimate on the log scale: se_log, a 90% interval (Student's t
-    with blocks − 1 degrees, clock.JACK_Z), and whether every replicate is positive."""
-    from evidence.clock import JACK_Z
-
-    positive = all(v > 0 for v in values) and full > 0
-    if not positive:
-        return {"se_log": None, "interval": None, "all_positive": False}
+def jack_se(values: Sequence[float]) -> float | None:
+    """The leave-one-block-out jackknife's standard error of the log of a positive estimate; None if a replicate is
+    not positive."""
+    if not values or any(v <= 0 for v in values):
+        return None
     logs = np.log(values)
     n = len(values)
-    se = math.sqrt((n - 1) / n * float(((logs - logs.mean()) ** 2).sum()))
+    return math.sqrt((n - 1) / n * float(((logs - logs.mean()) ** 2).sum()))
+
+
+def jackknife(values: Sequence[float], full: float) -> dict:
+    """The jackknife of a positive estimate on the log scale: se_log, a 90% interval (Student's t with blocks − 1
+    degrees, clock.JACK_Z), and whether every replicate is positive."""
+    from evidence.clock import JACK_Z
+
+    se = jack_se(values) if full > 0 else None
+    if se is None:
+        return {"se_log": None, "interval": None, "all_positive": False}
     return {
         "se_log": se,
         "interval": [full * math.exp(-JACK_Z * se), full * math.exp(JACK_Z * se)],
@@ -288,39 +372,115 @@ def jackknife(values: Sequence[float], full: float) -> dict:
     }
 
 
-def scope_check(cells: dict, b: float) -> dict:
-    """R0 (PROTOCOL.md section 4), with no model. cells: per optimizer ("sgd", "adamw") and N (64, 256, 1024) the
-    replay's velocity "v" (change at the last mark over the updates) and its jackknife "se_log". The replay's N ratio
-    T(N)/T(256) = V(256)/V(N) against the first-order form (SGD 1; AdamW clock.noise_curve at b): within SCOPE_FACTOR
-    at both N for both optimizers, "passed"; otherwise that optimizer's replay ratios are its fourth N form. Under SGD,
-    a velocity at N = 64 not above 0 in every jackknife replicate asks for a lower rate."""
-    from evidence.clock import JACK_Z, N_SIZES, noise_curve
+INTERVAL_FACTOR = 1.5  # R0's "passed": the interval within this factor of the form as well
 
-    forms = {
-        "sgd": dict.fromkeys((f"N{n}" for n in N_SIZES), 1.0),
-        "adamw": noise_curve(b) if math.isfinite(b) else None,
+
+def classify(point: float | None, interval: list[float] | None, form: float) -> str:
+    """R0's three outcomes for one ratio: passed (the point within SCOPE_FACTOR of the form and the interval within
+    INTERVAL_FACTOR of it), failed (the interval wholly beyond SCOPE_FACTOR of the form, on one side), unresolved
+    otherwise (and whenever the point or the interval cannot be computed)."""
+    if point is None or interval is None:
+        return "unresolved"
+    if interval[0] > form * SCOPE_FACTOR or interval[1] < form / SCOPE_FACTOR:
+        return "failed"
+    near = abs(math.log(point / form)) <= math.log(SCOPE_FACTOR)
+    tight = interval[0] >= form / INTERVAL_FACTOR and interval[1] <= form * INTERVAL_FACTOR
+    return "passed" if near and tight else "unresolved"
+
+
+def ratio_row(point: float | None, se: float | None, form: float) -> dict:
+    from evidence.clock import JACK_Z
+
+    ok = point is not None and point > 0 and se is not None
+    interval = [point * math.exp(-JACK_Z * se), point * math.exp(JACK_Z * se)] if ok else None
+    return {
+        "ratio": point,
+        "interval": interval,
+        "form": form,
+        "outcome": classify(point if ok else None, interval, form),
     }
-    out: dict = {"factor": SCOPE_FACTOR}
-    for opt, by_n in cells.items():
-        base = by_n.get(256) or {}
-        rows = {}
-        for n in N_SIZES:
-            c = by_n.get(n) or {}
-            ok = (base.get("v") or 0) > 0 and (c.get("v") or 0) > 0
-            ratio = base["v"] / c["v"] if ok else None
-            se = math.hypot(base.get("se_log") or 0.0, c.get("se_log") or 0.0) if ok else None
-            want = (forms.get(opt) or {}).get(f"N{n}")
-            rows[f"N{n}"] = {
-                "ratio": ratio,
-                "interval": [ratio * math.exp(-JACK_Z * se), ratio * math.exp(JACK_Z * se)] if ok else None,
-                "first_order": want,
-                "within": ok and want is not None and abs(math.log(ratio / want)) <= math.log(SCOPE_FACTOR),
-            }
-        out[opt] = {"ratios": rows, "passed": all(r["within"] for r in rows.values())}
-        if opt == "sgd":
-            out[opt]["lower_rate"] = not (by_n.get(64) or {}).get("all_positive", False)
-    out["passed"] = all(out[o]["passed"] for o in cells) and not (out.get("sgd") or {}).get("lower_rate", False)
-    out["branch"] = "second-order check passed" if out["passed"] else "replay form"
+
+
+def scope_check(cells: dict, b: float) -> dict:
+    """R0 (PROTOCOL.md section 4), with no model. cells: {(optimizer, N): replay_cell's numbers} for level k_3, G = 8
+    and the base rate, both optimizers at N = 64, 256 and 1024 (raises otherwise). Every cell is read at 64 updates.
+    SGD: L pooled over the three cells (weights N; the first-order velocity does not depend on N), ρ_N = (L − D_256)/
+    (L − D_N), its interval from the same block dropped in every cell at once; form 1. AdamW: ρ_N = V(256)/V(N) is
+    reported as two factors, L(256)/L(N) against noise_curve(b)·√((1 − q0(256))/(1 − q0(N))) (a miss is "the b-curve's
+    premise fails at the start", not a drag), and (1 − D_256/L_256)/(1 − D_N/L_N) against 1, which R0 reads; the
+    cells' errors in quadrature. Outcomes per classify; an optimizer fails if any N fails, passes if both pass, else is
+    unresolved. Under SGD, L − D_64 not above 0 in every replicate asks for a lower rate. Also the noise drag's check
+    (D_64 − D_256)/(D_256 − D_1024), 4 if the drag goes as 1/N."""
+    from evidence.clock import N_SIZES, noise_curve
+
+    need = [(o, n) for o in ("sgd", "adamw") for n in (64, 256, 1024)]
+    if missing := [c for c in need if c not in cells]:
+        raise ValueError(f"R0 needs a replay at every N under both optimizers; missing {missing}")
+    out: dict = {"factor": SCOPE_FACTOR, "interval_factor": INTERVAL_FACTOR, "b": b}
+    sgd = {n: cells[("sgd", n)] for n in (64, 256, 1024)}
+    weights = {n: float(n) for n in sgd}
+    total = sum(weights.values())
+    pooled = sum(weights[n] * sgd[n]["L"] for n in sgd) / total
+    blocks = len(sgd[256]["L_jack"])
+    pooled_j = [sum(weights[n] * sgd[n]["L_jack"][j] for n in sgd) / total for j in range(blocks)]
+
+    def rho(lp: float, d_base: float, d_n: float) -> float | None:
+        top, low = lp - d_base, lp - d_n
+        return top / low if top > 0 and low > 0 else None
+
+    rows = {}
+    for n in N_SIZES:
+        point = rho(pooled, sgd[256]["D"], sgd[n]["D"])
+        reps = [rho(pooled_j[j], sgd[256]["D_jack"][j], sgd[n]["D_jack"][j]) for j in range(blocks)]
+        se = jack_se(reps) if None not in reps else None
+        rows[f"N{n}"] = ratio_row(point, se, 1.0)
+    low = [pooled - sgd[64]["D"]] + [pooled_j[j] - sgd[64]["D_jack"][j] for j in range(blocks)]
+    out["sgd"] = {"pooled_L": pooled, "ratios": rows, "lower_rate": any(v <= 0 for v in low)}
+    span = sgd[256]["D"] - sgd[1024]["D"]
+    out["sgd"]["drag_check"] = {"observed": (sgd[64]["D"] - sgd[256]["D"]) / span if span else None, "if_1_over_N": 4.0}
+    adam = {n: cells[("adamw", n)] for n in (64, 256, 1024)}
+    curve = noise_curve(b)
+    rows, premise = {}, {}
+    for n in N_SIZES:
+        base, c = adam[256], adam[n]
+        f1 = base["L"] / c["L"] if c["L"] and base["L"] > 0 and c["L"] > 0 else None
+        want1 = curve[f"N{n}"] * math.sqrt((1 - base["q0"]) / (1 - c["q0"]))
+        se1 = math.hypot(jack_se(base["L_jack"]) or math.nan, jack_se(c["L_jack"]) or math.nan)
+        premise[f"N{n}"] = ratio_row(f1, se1 if math.isfinite(se1) else None, want1)
+
+        def kept(x: dict) -> tuple[float | None, list[float | None]]:
+            s0 = 1 - x["D"] / x["L"] if x["L"] else None
+            return s0, [1 - d / ell if ell else None for d, ell in zip(x["D_jack"], x["L_jack"], strict=True)]
+
+        (sb, sbj), (sn, snj) = kept(base), kept(c)
+        f2 = sb / sn if sb and sn and sb > 0 and sn > 0 else None
+        seb = jack_se(sbj) if None not in sbj else None
+        sen = jack_se(snj) if None not in snj else None
+        se2 = math.hypot(seb, sen) if seb is not None and sen is not None else None
+        rows[f"N{n}"] = ratio_row(f2, se2, 1.0)
+        rows[f"N{n}"]["v_ratio"] = base["v_roll"] / c["v_roll"] if base["v_roll"] > 0 and c["v_roll"] > 0 else None
+    out["adamw"] = {"ratios": rows, "b_curve_premise": premise}
+    for opt in ("sgd", "adamw"):
+        got = [r["outcome"] for r in out[opt]["ratios"].values()]
+        out[opt]["outcome"] = (
+            "failed" if "failed" in got else "passed" if all(g == "passed" for g in got) else "unresolved"
+        )
+    outcomes = {out[o]["outcome"] for o in ("sgd", "adamw")}
+    out["outcome"] = (
+        "lower the SGD rate"
+        if out["sgd"]["lower_rate"]
+        else "failed"
+        if "failed" in outcomes
+        else "passed"
+        if outcomes == {"passed"}
+        else "unresolved"
+    )
+    out["branch"] = {
+        "passed": "second-order check passed",
+        "failed": "replay form",
+        "unresolved": "double the unresolved cells' measuring runs once, then read again",
+        "lower the SGD rate": "halve the SGD rate (at most twice), then read again",
+    }[out["outcome"]]
     return out
 
 
@@ -341,6 +501,7 @@ def main(argv: list[str] | None = None) -> None:
         p.add_argument("--model", required=True)
         p.add_argument("--rows", type=int, default=32)
         p.add_argument("--checkpointing", action="store_true")
+        p.add_argument("--dtype", default="bfloat16", help="float32 for the development run's rounding check")
         p.add_argument("--out", required=True)
     probe = sub.choices["probe"]
     probe.add_argument("--levels", required=True, help="comma-separated levels")
@@ -348,24 +509,31 @@ def main(argv: list[str] | None = None) -> None:
     replay = sub.choices["replay"]
     replay.add_argument("--level", type=int, required=True)
     replay.add_argument("--cell", required=True, help="the measuring run's folder")
-    replay.add_argument("--q", required=True, help="the probe's q file for the level")
+    replay.add_argument("--q", required=True, help="the probe's q file for the level (probe_k*.json beside it)")
     replay.add_argument("--optimizer", choices=("sgd", "adamw"), required=True)
     replay.add_argument("--lr", type=float, required=True)
     replay.add_argument("--clip", type=float, required=True)
+    replay.add_argument("--horizon", type=int, default=0, help="also one replay over this many updates (the twins)")
+    replay.add_argument("--pruning-items", type=int, default=32, help="items for the pruning check")
     scope = sub.add_parser("scope", help="R0 from the replays' files (no model)")
     scope.add_argument("--replays", nargs="+", required=True)
     scope.add_argument("--noise", required=True, help="noise_scale.json")
+    scope.add_argument("--family-a", required=True, help="family_a.json (k_3)")
+    scope.add_argument("--sgd-rate", required=True, help="sgd_rate.json")
     scope.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     if a.command == "scope":
+        k3 = json.loads(Path(a.family_a).read_text())["family_b"]["level"]
+        rates = {"sgd": json.loads(Path(a.sgd_rate).read_text())["rate"], "adamw": 5e-5}
         cells: dict = {}
         for f in a.replays:
             r = json.loads(Path(f).read_text())
-            cells.setdefault(r["optimizer"], {})[r["n"]] = {
-                "v": r["v_roll"],
-                "se_log": r["jackknife"]["se_log"],
-                "all_positive": r["jackknife"]["all_positive"],
-            }
+            if r["level"] != k3 or r["g"] != 8 or not math.isclose(r["lr"], rates[r["optimizer"]]):
+                continue  # R0 reads k_3, G = 8 at the base rate only
+            key = (r["optimizer"], r["n"])
+            if key in cells:
+                raise ValueError(f"{f}: a second replay for {key}")
+            cells[key] = r
         noise = json.loads(Path(a.noise).read_text())
         Path(a.out).write_text(json.dumps(scope_check(cells, noise["b"]), indent=1) + "\n")
         return
@@ -375,7 +543,7 @@ def main(argv: list[str] | None = None) -> None:
 
     pattern = Path(a.files)
     files = sorted(pattern.parent.glob(pattern.name))
-    policy = Policy.load(resolve(a.model))
+    policy = Policy.load(resolve(a.model), dtype=getattr(torch, a.dtype))
     if a.checkpointing:
         policy.model.gradient_checkpointing_enable({"use_reentrant": False})
     out = Path(a.out)
@@ -386,13 +554,14 @@ def main(argv: list[str] | None = None) -> None:
 
     if a.command == "probe":
         levels = [int(k) for k in a.levels.split(",")]
-        params = [p.requires_grad_(True) for p in policy.add_lora(seed=a.seed)]
-        b_params = [p for p in params if not p.detach().any()]
+        params = policy.add_lora(seed=a.seed)
+        b_params = [p.requires_grad_(True) for p in params if not p.detach().any()]
         items = probe_items(a.task, files, levels, render)
         for k in levels:
             value, q = probe_grad(policy, b_params, items[k], a.rows)
             torch.save([x.cpu() for x in q], out / f"q_k{k}.pt")
             info = {"level": k, "items": len(items[k]), "value": value, "seed": a.seed}
+            info |= {"task": a.task, "model": a.model, "dtype": a.dtype}
             info["clock_logit"] = float(np.mean([x.logit for x in items[k]])) if items[k] else None
             info["kept"] = int(sum(len(x.paid) + len(x.unpaid) for x in items[k]))
             (out / f"probe_k{k}.json").write_text(json.dumps(info, indent=1) + "\n")
@@ -401,27 +570,44 @@ def main(argv: list[str] | None = None) -> None:
     config = json.loads((cell / "config.json").read_text())
     if config.get("top_k") != a.level or config.get("lr") != 0.0:
         raise ValueError(f"{cell}: not a measuring run at level {a.level}")
+    info = json.loads(Path(a.q).with_name(f"probe_k{a.level}.json").read_text())
+    same = {"seed": config.get("seed"), "task": a.task, "model": a.model, "level": a.level}
+    if odd := [k for k, v in same.items() if info.get(k) != v]:
+        raise ValueError(f"{a.q}: the probe's {', '.join(odd)} differ from this cell's")
+    if config.get("task") != a.task or config.get("model") != a.model:
+        raise ValueError(f"{cell}: ran {config.get('task')} on {config.get('model')}")
+    updates = json.loads((cell / "noise.json").read_text())["updates"]
+    if updates != config.get("steps"):
+        raise ValueError(f"{cell}: noise.json holds {updates} updates of {config.get('steps')} (a resumed run?)")
     params = [p.requires_grad_(False) for p in policy.add_lora(seed=config["seed"])]
     sums = torch.load(cell / "noise_sums.pt")
-    sums["updates"] = json.loads((cell / "noise.json").read_text())["updates"]
+    sums["updates"] = updates
     b_params = [params[i] for i in sums["keep"]]
     q = [x.to(policy.device) for x in torch.load(a.q)]
     items = probe_items(a.task, files, [a.level], render)[a.level]
     read = model_reader(policy, b_params, items, a.rows)
     grads = load_grads(cell)
-    if len(grads) != sums["updates"]:
-        raise ValueError(f"{cell}: {len(grads)} saved gradients for {sums['updates']} updates")
-    full = rollout(read, b_params, grads, a.optimizer, a.lr, a.clip, q, marks_of(len(grads)))
-    blocks = len(sums["block_sum"])
-    per = len(grads) // blocks
-    jack = [
-        rollout(read, b_params, grads, a.optimizer, a.lr, a.clip, q, skip_block=j, blocks=blocks)["change"][-1]
-        / (len(grads) - per)
-        for j in range(blocks)
-    ]
-    v_roll = full["change"][-1] / len(grads)
+    if len(grads) != updates:
+        raise ValueError(f"{cell}: {len(grads)} saved gradients for {updates} updates")
+    got = replay_cell(read, b_params, grads, a.optimizer, a.lr, a.clip, q)
+    final = got.pop("final")
+    # the pruning check: on the first items, the change at the first run's last shadow over the kept candidates and
+    # over all of them (the kept sets are fixed at the start; a long walk can return mass to dropped candidates)
+    n_check = min(a.pruning_items, len(items))
+    full_items = probe_items(a.task, files, [a.level], render, keep=0.0, cap=10**9)[a.level][:n_check]
+    zero = [torch.zeros_like(x) for x in final]
+    sub_read = model_reader(policy, b_params, items[:n_check], a.rows)
+    all_read = model_reader(policy, b_params, full_items, a.rows)
+    pruning = {
+        "items": n_check,
+        "kept": sub_read(final) - sub_read(zero),
+        "all": all_read(final) - all_read(zero),
+    }
+    # the path's own share: the replay of the cell's mean gradient, no noise
+    mean = [sum(sums["block_sum"][j][pos] for j in range(len(sums["block_sum"]))) / updates for pos in range(len(q))]
+    path = rollout(read, b_params, [mean] * SEGMENT, a.optimizer, a.lr, a.clip, q, SHARE_MARKS, start=got["start"])
     v1 = first_order_velocity(q, sums, a.optimizer, a.lr)
-    v1_jack = [first_order_velocity(q, sums, a.optimizer, a.lr, drop=j) for j in range(blocks)]
+    v1_jack = [first_order_velocity(q, sums, a.optimizer, a.lr, drop=j) for j in range(len(sums["block_sum"]))]
     result = {
         "cell": str(cell),
         "level": a.level,
@@ -430,18 +616,23 @@ def main(argv: list[str] | None = None) -> None:
         "optimizer": a.optimizer,
         "lr": a.lr,
         "clip": a.clip,
+        "seed": config["seed"],
+        "dtype": a.dtype,
         "items": len(items),
-        "replay": full,
-        "v_roll": v_roll,
-        "v_lin": full["linear"][-1] / len(grads),
+        **got,
+        "path_shares": {
+            str(m): drag(c, ell) for m, c, ell in zip(SHARE_MARKS, path["change"], path["linear"], strict=True)
+        },
+        "pruning": pruning,
         "v1": v1,
-        "drag": drag(full["change"][-1], full["linear"][-1]),
-        "jackknife": jackknife(jack, v_roll) | {"values": jack},
         "v1_jackknife": jackknife(v1_jack, v1) | {"values": v1_jack},
+        "jackknife": jackknife(got["v_roll_jack"], got["v_roll"]),
     }
-    (out / f"replay_{a.optimizer}_k{a.level}_g{config['k']}_n{result['n']}_lr{a.lr:g}.json").write_text(
-        json.dumps(result, indent=1) + "\n"
-    )
+    if a.horizon:
+        h = rollout(read, b_params, grads[: a.horizon], a.optimizer, a.lr, a.clip, q, start=got["start"])
+        result["horizon"] = {"updates": a.horizon, "change": h["change"][-1], "linear": h["linear"][-1]}
+    name = f"replay_{a.optimizer}_k{a.level}_g{config['k']}_n{result['n']}_lr{a.lr:g}_{a.dtype}.json"
+    (out / name).write_text(json.dumps(result, indent=1) + "\n")
 
 
 if __name__ == "__main__":
