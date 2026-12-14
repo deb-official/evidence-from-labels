@@ -29,6 +29,7 @@ rounded outward.
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import itertools
 import json
@@ -93,6 +94,10 @@ HOTEL = "hotel-Qwen3-4B"
 # hotel's frozen copy scores the first 50 probe pairs in the order drawn (protocol v2 section 4; slurm/addenda.sbatch,
 # --extra-items 50)
 FROZEN_ITEMS = 50
+TABLE2 = ("exact", "plant", "corrupt50", "description", "codes", "brevity")  # the exploratory study's Table 2, in order
+SHORT = {"corrupt50": "corrupt"}  # a reward's name in the x_ keys, where it is not its own
+EXPLORE = "results/explore/predictions/codiesp-Qwen3-4B.json"  # CodiEsp's predictions (results/explore/README.md)
+ORDINALS = {1: "first", 2: "second", 3: "third", 4: "fourth", 5: "fifth", 6: "sixth"}
 
 
 def signed(s: str) -> str:
@@ -594,6 +599,146 @@ def lock_numbers(root: Path = ROOT) -> dict[str, str]:
     return n
 
 
+def percent(x: float) -> str:
+    """A share as a whole percent, rounded half up."""
+    return f"{math.floor(100 * x + 0.5)}%"
+
+
+def run_eval(root: Path, run: str, step: int) -> dict:
+    """A development run's dev evaluation at an update, from its committed log (in results/runs or
+    results/explore/runs)."""
+    found = [f for f in (root / "results" / "runs" / run, root / "results" / "explore" / "runs" / run) if f.is_dir()]
+    if len(found) != 1:
+        raise SystemExit(f"{run}: {len(found)} folders of its log")
+    rows = [json.loads(x) for x in (found[0] / "evals.jsonl").read_text().splitlines() if x.strip()]
+    at = [e for e in rows if e.get("step") == step and e.get("split") == "dev"]
+    if len(at) != 1:
+        raise SystemExit(f"{run}: {len(at)} dev evaluations at update {step}")
+    return at[0]
+
+
+def exploratory(root: Path = ROOT) -> dict[str, str]:
+    """The exploratory study's numbers (x_ keys; CodiEsp with Qwen3-4B, 150 updates), for Table 2's six rewards. From
+    development.tsv (checked against lock.json): each reward's outcome, the mean over its seeds, and the pairs that
+    training separates (two standard errors, and by Welch's t), with each run's value checked against its log; from
+    the runs' logs: the starting level (every run's dev quote quality at update 0, all equal) and the trial run (each
+    reward's lowest-seed run at predict.TRIAL_STEP, its aggregate value: the runs kept no per-example rows); from
+    CodiEsp's predictions (EXPLORE): each method's numbers and what it orders. A method can order a pair when it makes a
+    call, a predicted tie included, and orders it right when the call is training's outcome (a tie is never right).
+    The pass/fail call compares the score's number with the starting level (no per-example bar was kept)."""
+    lock = json.loads((root / "protocol" / "v2" / "lock.json").read_text())
+    rel = "protocol/v2/development.tsv"
+    if lock["files"].get(rel) != sha256(root / rel):
+        raise SystemExit(f"{rel}: not the file that lock.json records")
+    cells: dict[str, dict[int, float]] = {}
+    runs: dict[tuple[str, int], str] = {}
+    with (root / rel).open(newline="") as f:
+        for row in csv.DictReader(f, delimiter="\t"):
+            cells.setdefault(row["reward"], {})[int(row["seed"])] = float(row["value"])
+            runs[row["reward"], int(row["seed"])] = row["run"]
+    if lacking := [r for r in TABLE2 if r not in cells]:
+        raise SystemExit(f"{rel} has no runs of {', '.join(lacking)}")
+    for (r, s), run in runs.items():
+        if abs(run_eval(root, run, predict.STEPS)["quote_f1"] - cells[r][s]) > 1e-12:
+            raise SystemExit(f"{run}: its log's value at update {predict.STEPS} is not {rel}'s")
+    starts = {run_eval(root, run, 0)["quote_f1"] for run in runs.values()}
+    if len(starts) != 1:
+        raise SystemExit(f"the development runs start at {len(starts)} levels, not one")
+    start = starts.pop()
+    vals = {r: list(cells[r].values()) for r in cells}
+    mean = {r: sum(v) / len(v) for r, v in vals.items()}
+    pairs = list(itertools.combinations(TABLE2, 2))
+    out = {k: predict.outcome(vals[k[0]], vals[k[1]]) for k in pairs}
+    separated = [k for k in pairs if out[k] != 0]
+    key = {r: SHORT.get(r, r) for r in TABLE2}
+    n = {
+        "x_table2_rewards": WORDS[len(TABLE2)],
+        "x_table2_pairs": str(len(pairs)),
+        "x_sep_pairs": str(len(separated)),
+        "x_sep_welch": str(sum(predict.outcome(vals[a], vals[b], "welch") != 0 for a, b in pairs)),
+        "x_two_seed_rewards": WORDS[sum(len(cells[r]) == 2 for r in TABLE2)],
+        "x_start_level": decimals(start, 3),
+    }
+    for r in TABLE2:
+        n[f"x_out_{key[r]}"], n[f"x_seeds_{key[r]}"] = decimals(mean[r], 3), str(len(cells[r]))
+    # brevity's runs: below the starting level, and the others above the verdict-only reward's mean
+    below = [v for v in vals["brevity"] if v < start]
+    above = [v for v in vals["brevity"] if v > mean["codes"]]
+    if len(below) + len(above) != len(vals["brevity"]):
+        raise SystemExit("a brevity run ends between the starting level and the verdict-only reward's mean")
+    n["x_brevity_runs"], n["x_brevity_below_start"] = WORDS[len(vals["brevity"])], WORDS[len(below)]
+    n["x_brevity_above_codes"] = WORDS[len(above)]
+    # without each reward's lowest seed
+    rest = {r: [v for s, v in cells[r].items() if s != min(cells[r])] for r in TABLE2}
+    n["x_trial_without_sep"] = str(sum(predict.outcome(rest[a], rest[b]) != 0 for a, b in pairs))
+
+    pred = json.loads((root / EXPLORE).read_text())
+    if (pred["task"], pred["setting"]) != ("codiesp", "codiesp-Qwen3-4B"):
+        raise SystemExit(f"{EXPLORE}: not CodiEsp's predictions")
+    methods = pred["methods"]
+
+    def record(m: str) -> tuple[int, int, int]:
+        """Of the pairs: those m can order; of the separated, those it can order and those it orders right."""
+        calls = {k: predict.pair_call(methods[m]["pairs"], *k) for k in pairs}
+        sep = [k for k in separated if calls[k] is not None]
+        return sum(c is not None for c in calls.values()), len(sep), sum(calls[k] == out[k] for k in sep)
+
+    score = methods["score"]["numbers"]
+    for prefix, m in (("score", "score"), ("agree", "correlation"), ("samples", "agreement"), ("best16", "rerank16")):
+        can, can_sep, right = record(m)
+        n[f"x_{prefix}_orderable"], n[f"x_{prefix}_sep_right"] = str(can), str(right)
+        if m != "score":
+            n[f"x_{prefix}_sep_orderable"] = str(can_sep)
+        elif can_sep != len(separated):
+            raise SystemExit("the score cannot order every pair that training separated, as Table 2 says it does")
+    for r in TABLE2:
+        n[f"x_score_{key[r]}"] = decimals(score[r], 3)
+        if (
+            r != predict.BASELINE
+        ):  # agreement has no number for the verdict-only reward, which pays every quote the same
+            n[f"x_agree_{key[r]}"] = decimals(methods["correlation"]["numbers"][r], 3)
+            values = methods["agreement"]["values"][r]
+            n[f"x_samples_{key[r]}"] = decimals(methods["agreement"]["numbers"][r], 3)
+            n[f"x_samples_share_{key[r]}"] = percent(sum(v is not None for v in values) / len(values))
+    # the separated pairs where agreement over all candidates and the score both make a call, and differ
+    by_score = {k: predict.pair_call(methods["score"]["pairs"], *k) for k in separated}
+    by_agree = {k: predict.pair_call(methods["correlation"]["pairs"], *k) for k in separated}
+    contested = [k for k in separated if None not in (by_score[k], by_agree[k]) and by_score[k] != by_agree[k]]
+    if any(by_score[k] != out[k] for k in contested):
+        raise SystemExit("the score is wrong on a separated pair it contests with agreement: Section 3 says otherwise")
+    n["x_agree_sep_contested"] = str(len(contested))
+    # agreement over all candidates ranks the exact-match reward below rewards that training separated below it
+    corr = methods["correlation"]["numbers"]
+    n["x_out_trained_above"] = WORDS[
+        sum(
+            corr.get(r) is not None and corr[r] > corr["exact"] and out[("exact", r)] == 1
+            for r in TABLE2
+            if r != "exact"
+        )
+    ]
+    n["x_exact_varies_share"] = n["x_samples_share_exact"]
+    n["x_brevity_agree_start"] = decimals(methods["agreement"]["numbers"]["brevity"], 2)
+    # the pass/fail calls, the score's number against the starting level, and those training bore out
+    calls = {r: (1 if score[r] > start else -1 if score[r] < start else 0) for r in TABLE2 if r != predict.BASELINE}
+    for r, c in calls.items():
+        n[f"x_call_{key[r]}"] = {1: "pass", -1: "fail", 0: "tie"}[c]
+    n[f"x_call_{predict.BASELINE}"] = "none"
+    against = {r: predict.outcome(vals[r], vals[predict.BASELINE]) for r in calls}
+    if any(against[r] not in (0, c) for r, c in calls.items()):
+        raise SystemExit("a pass/fail call that training separated went the other way: Section 3 says all were right")
+    n["x_pf_cases"] = WORDS[sum(o != 0 for o in against.values())]
+    n["x_fail_below_brevity"] = decimals(score[predict.BASELINE] - score["brevity"], 3)
+    n["x_fail_below_start"] = decimals(start - score["brevity"], 2)
+    # the trial run: each reward's lowest-seed run at TRIAL_STEP, which orders every pair (no ties among these values)
+    trial = {r: run_eval(root, runs[r, min(cells[r])], predict.TRIAL_STEP)["quote_f1"] for r in TABLE2}
+    if len(set(trial.values())) != len(trial):
+        raise SystemExit("two trial values are equal: the trial run would predict a tie")
+    n["x_trial_orderable"], n["x_trial_sep_orderable"] = str(len(pairs)), str(len(separated))
+    n["x_trial_sep_right"] = str(sum((trial[a] > trial[b]) == (out[(a, b)] > 0) for a, b in separated))
+    n["x_exact_trial_rank"] = ORDINALS[sorted(TABLE2, key=lambda r: -trial[r]).index("exact") + 1]
+    return n
+
+
 def dump(x) -> str:
     return json.dumps(x, indent=1, ensure_ascii=False) + "\n"
 
@@ -613,7 +758,10 @@ def main(argv: list[str] | None = None) -> None:
     preds = {p["setting"]: p for p in (json.loads(f.read_text()) for f in a.predictions)}
     numbers, tables = heldout(tally, preds)
     numbers["h_date_addenda"] = committed(a.count)
-    numbers.update(lock_numbers())
+    for more in (lock_numbers(), exploratory()):
+        if twice := sorted(numbers.keys() & more.keys()):
+            raise SystemExit(f"keys given twice: {', '.join(twice)}")
+        numbers.update(more)
     files = {a.out / "numbers.json": dump(dict(sorted(numbers.items()))), a.out / "tables.json": dump(tables)}
     if a.check:
         stale = [str(f) for f, text in files.items() if not f.exists() or f.read_text() != text]

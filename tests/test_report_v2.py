@@ -373,7 +373,7 @@ def test_the_files_the_check_and_the_day_of_the_count(made, tmp_path, monkeypatc
     commit("2026-12-16T15:00:00+00:00")
     report_v2.main(args)
     written = json.loads((tmp_path / "out" / "numbers.json").read_text())
-    assert written == {**numbers, "h_date_addenda": "13 December 2026", **lock}
+    assert written == {**numbers, "h_date_addenda": "13 December 2026", **lock, **report_v2.exploratory()}
     assert json.loads((tmp_path / "out" / "tables.json").read_text()) == tables
     report_v2.main([*args, "--check"])
     (tmp_path / "out" / "tables.json").write_text("{}\n")
@@ -474,3 +474,157 @@ def test_a_file_that_is_not_the_locked_one_stops_the_lock_s_numbers(monkeypatch,
     (tmp_path / "protocol/v2/lock.json").write_text(json.dumps(lock))
     with pytest.raises(SystemExit, match="differ_counts is not what its pairs give"):
         report_v2.lock_numbers(tmp_path)
+
+
+def test_the_exploratory_study_s_numbers_from_the_committed_files():
+    """On the committed files (development.tsv, the runs' logs, CodiEsp's predictions): the numbers of the exploratory
+    study, Table 2 and its sections."""
+    assert report_v2.exploratory() == {
+        # Table 2: six rewards, 15 pairs, 12 separated by two standard errors and 5 by Welch's t
+        "x_table2_rewards": "six",
+        "x_table2_pairs": "15",
+        "x_sep_pairs": "12",
+        "x_sep_welch": "5",
+        "x_two_seed_rewards": "three",
+        "x_start_level": ".228",
+        # training: the mean dev quote F1 after 150 updates, and the seeds
+        "x_out_exact": ".771",
+        "x_out_plant": ".759",
+        "x_out_corrupt": ".752",
+        "x_out_description": ".689",
+        "x_out_codes": ".565",
+        "x_out_brevity": ".278",
+        "x_seeds_exact": "2",
+        "x_seeds_plant": "5",
+        "x_seeds_corrupt": "2",
+        "x_seeds_description": "2",
+        "x_seeds_codes": "5",
+        "x_seeds_brevity": "6",
+        "x_brevity_runs": "six",
+        "x_brevity_below_start": "four",
+        "x_brevity_above_codes": "two",
+        "x_trial_without_sep": "3",
+        # the score, and agreement over all candidates and on the starting model's samples (with the share of
+        # examples where the reward varies)
+        "x_score_exact": ".864",
+        "x_score_plant": ".536",
+        "x_score_corrupt": ".491",
+        "x_score_description": ".388",
+        "x_score_codes": ".013",
+        "x_score_brevity": ".008",
+        "x_agree_exact": ".211",
+        "x_agree_plant": ".653",
+        "x_agree_corrupt": ".501",
+        "x_agree_description": ".712",
+        "x_agree_brevity": "−.024",
+        "x_samples_exact": ".773",
+        "x_samples_plant": ".748",
+        "x_samples_corrupt": ".887",
+        "x_samples_description": ".927",
+        "x_samples_brevity": ".568",
+        "x_samples_share_exact": "3%",
+        "x_samples_share_plant": "25%",
+        "x_samples_share_corrupt": "20%",
+        "x_samples_share_description": "18%",
+        "x_samples_share_brevity": "33%",
+        "x_exact_varies_share": "3%",
+        "x_brevity_agree_start": ".57",
+        # what each orders: of the 15 pairs, of the 12 separated, and as training did
+        "x_score_orderable": "15",
+        "x_score_sep_right": "12",
+        "x_agree_orderable": "10",
+        "x_agree_sep_orderable": "8",
+        "x_agree_sep_right": "4",
+        "x_samples_orderable": "6",
+        "x_samples_sep_orderable": "4",
+        "x_samples_sep_right": "2",
+        "x_best16_orderable": "15",
+        "x_best16_sep_orderable": "12",
+        "x_best16_sep_right": "3",
+        "x_trial_orderable": "15",
+        "x_trial_sep_orderable": "12",
+        "x_trial_sep_right": "6",
+        "x_exact_trial_rank": "fifth",
+        # agreement against the score: 4 separated pairs contested, the score right on each; three rewards that trained
+        # worse than the exact-match reward are above it by agreement
+        "x_agree_sep_contested": "4",
+        "x_out_trained_above": "three",
+        # the pass/fail calls against the starting level, and the four that training separated from the verdict-only
+        # reward
+        "x_call_exact": "pass",
+        "x_call_plant": "pass",
+        "x_call_corrupt": "pass",
+        "x_call_description": "pass",
+        "x_call_brevity": "fail",
+        "x_call_codes": "none",
+        "x_pf_cases": "four",
+        "x_fail_below_brevity": ".005",
+        "x_fail_below_start": ".22",
+    }
+
+
+def explore_tree(tmp_path):
+    """A copy of what the exploratory numbers read: the lock, the development order, the runs' logs and CodiEsp's
+    predictions."""
+    root = report_v2.ROOT
+    rels = ["protocol/v2/lock.json", "protocol/v2/development.tsv", report_v2.EXPLORE]
+    rels += [str(f.relative_to(root)) for f in root.glob("results/runs/*/evals.jsonl")]
+    rels += [str(f.relative_to(root)) for f in root.glob("results/explore/runs/*/evals.jsonl")]
+    for rel in rels:
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_bytes((root / rel).read_bytes())
+    return tmp_path
+
+
+def set_eval(root, run, step, value):
+    """A run's dev quote F1 at an update, in its log."""
+    (log,) = [f for f in (root / "results/runs" / run, root / "results/explore/runs" / run) if f.is_dir()]
+    rows = [json.loads(x) for x in (log / "evals.jsonl").read_text().splitlines() if x.strip()]
+    for e in rows:
+        if e.get("step") == step and e.get("split") == "dev":
+            e["quote_f1"] = value
+    (log / "evals.jsonl").write_text("".join(json.dumps(e) + "\n" for e in rows))
+
+
+def set_development(root, run, value):
+    """A run's value in development.tsv and in its log, with lock.json recording the new file."""
+    rel = "protocol/v2/development.tsv"
+    lines = (root / rel).read_text().splitlines(keepends=True)
+    head = lines[0].rstrip("\n").split("\t")
+    for i, line in enumerate(lines[1:], 1):
+        cells = line.rstrip("\n").split("\t")
+        if cells[head.index("run")] == run:
+            cells[head.index("value")] = repr(value)
+            lines[i] = "\t".join(cells) + "\n"
+    (root / rel).write_text("".join(lines))
+    lock = json.loads((root / "protocol/v2/lock.json").read_text())
+    lock["files"][rel] = sha(root / rel)
+    (root / "protocol/v2/lock.json").write_text(json.dumps(lock))
+    set_eval(root, run, predict.STEPS, value)
+
+
+def test_what_does_not_match_stops_the_exploratory_numbers(tmp_path):
+    root = explore_tree(tmp_path)
+    assert report_v2.exploratory(root) == report_v2.exploratory()
+    tsv = root / "protocol/v2/development.tsv"
+    kept = tsv.read_bytes()
+    tsv.write_bytes(kept + b"\n")
+    with pytest.raises(SystemExit, match=r"not the file that lock\.json records"):
+        report_v2.exploratory(root)
+    tsv.write_bytes(kept)
+    set_eval(root, "exact_s1", predict.STEPS, 0.5)
+    with pytest.raises(SystemExit, match="exact_s1: its log's value at update 150"):
+        report_v2.exploratory(root)
+    root = explore_tree(tmp_path)
+    set_eval(root, "plant_s11", 0, 0.3)
+    with pytest.raises(SystemExit, match="start at 2 levels, not one"):
+        report_v2.exploratory(root)
+    root = explore_tree(tmp_path)
+    set_development(root, "brevity_s1", 0.4)  # between the starting level, .228, and the verdict-only mean, .565
+    with pytest.raises(SystemExit, match="a brevity run ends between"):
+        report_v2.exploratory(root)
+    root = explore_tree(tmp_path)
+    pred = json.loads((root / report_v2.EXPLORE).read_text())
+    (root / report_v2.EXPLORE).write_text(json.dumps({**pred, "task": "hotel"}))
+    with pytest.raises(SystemExit, match="not CodiEsp's predictions"):
+        report_v2.exploratory(root)
