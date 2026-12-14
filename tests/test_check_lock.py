@@ -159,7 +159,47 @@ def test_v3_s_lock_names_its_predictions_and_the_code_that_judges(tmp_path, caps
     git(tmp_path, "commit", "-qm", "v3")
     assert lock.main([], tmp_path) == 0 and "v3 lock of" in capsys.readouterr().out
     put(tmp_path, {"protocol/v3/predictions/family_b.json": "{}"})
-    assert lock.main([], tmp_path) == 1 and "family_b.json is not named by the v3 lock" in capsys.readouterr().out
+    assert (
+        lock.main([], tmp_path) == 1 and "family_b.json was not made by the v3 lock's code" in capsys.readouterr().out
+    )
     (tmp_path / "protocol/v3/predictions/family_b.json").unlink()
     put(tmp_path, {"src/evidence/tally.py": "changed"})
     assert lock.main([], tmp_path) == 1 and "tally.py has changed since the v3 lock" in capsys.readouterr().out
+
+
+def test_v3_s_predictions_come_after_the_lock_from_its_code_and_fill_the_run_list(tmp_path, capsys):
+    lock = load()
+    template = (ROOT / "protocol" / "v3" / "runs.tsv").read_text()
+    put(tmp_path, {"protocol/v3/PROTOCOL.md": "v3\n", "protocol/v3/runs.tsv": template})
+    names = lock.to_lock("v3", tmp_path)
+    put(tmp_path, dict.fromkeys(names[2:], "code"))
+    lock.write_lock(tmp_path, "v3", names, "c3")
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-qm", "v3")
+    assert lock.main([], tmp_path) == 0 and ", 0 runs on the list" in capsys.readouterr().out
+    sha = hashlib.sha256(b"code").hexdigest()
+    prov = {"code": "c3", "analysis": {"clock.py": sha, "regime.py": sha, "tally.py": sha}}
+    made = {
+        "a": {"provenance": prov, "L": 24, "levels": [1, 4, 16, 64]},
+        "c": {"provenance": prov, "levels": {"R1": 20, "R2": 42}},
+        "d": {"provenance": prov, "share": 0.35},
+    }
+    put(tmp_path, {f"protocol/v3/predictions/family_{f}.json": json.dumps(v) for f, v in made.items()})
+    assert lock.main([], tmp_path) == 1 and "runs_resolved.tsv is not runs.tsv filled" in capsys.readouterr().out
+    want = lock.resolved(tmp_path, "protocol/v3")
+    put(tmp_path, {"protocol/v3/runs_resolved.tsv": want})
+    assert lock.main([], tmp_path) == 0 and ", 62 runs on the list" in capsys.readouterr().out
+    (tmp_path / "results/v3/runs").mkdir(parents=True)
+    assert lock.main([], tmp_path) == 1 and "results/v3/runs/v3_v_s1 is missing" in capsys.readouterr().out
+    assert "v3_c_s1_s1" not in want and "v3_c_r2_s1" in want and "--top-k 16" in want and "trap:{S1}" not in want
+    other = dict(made["d"], provenance={**prov, "code": "c4"})
+    put(tmp_path, {"protocol/v3/predictions/family_d.json": json.dumps(other)})
+    assert "family_d.json was not made by the v3 lock's code" in (lock.main([], tmp_path), capsys.readouterr().out)[1]
+
+
+def test_v3_s_run_list_is_what_its_script_writes():
+    spec = importlib.util.spec_from_file_location("v3_runs", ROOT / "scripts" / "v3_runs.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert (ROOT / "protocol" / "v3" / "runs.tsv").read_text() == module.template()

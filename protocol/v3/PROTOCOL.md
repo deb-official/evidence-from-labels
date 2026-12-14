@@ -280,7 +280,11 @@ The paper prints the rates beside each result.
 3. The predictions commit: `python -m evidence.clock family-a` and `family-c` on those passes, written to
    protocol/v3/predictions/, committed with a timestamp before the first v3 run. It holds the levels, the trap's levels,
    every predicted number and the chance rates. check_lock names these files from then on.
-4. The runs, listed in protocol/v3/runs.tsv.
+4. The runs. protocol/v3/runs.tsv is their template (scripts/v3_runs.py), its levels in braces. `python
+   scripts/v3_runs.py --resolve` fills it from the predictions commit into protocol/v3/runs_resolved.tsv, committed
+   with the predictions; a run that needs a level the predictions leave empty (S1 and S2 when C1 is no test) is not
+   made. scripts/ci/check_lock.py checks that the resolved list is the template filled from the committed predictions,
+   and that each predictions file records the lock's code id and analysis files.
 5. The tallies (tally.py, regime.py), on the finished runs only.
 
 If compute runs short, the cuts, in order: b = 4 at R2 and one trap level; family B; family A to 4 seeds. A cut is

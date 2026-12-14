@@ -57,6 +57,9 @@ PROTOCOLS = {  # version -> its folder, where its runs' results are committed, t
     ),
 }
 AMENDABLE = ("v2",)  # the protocols that take amendments (codes.tsv, amended.tsv)
+AFTER = ("v3",)  # the protocols whose predictions are made after the lock, from passes made after it, by the locked
+# code: a predictions file the lock does not name must record the lock's code id and analysis files (its provenance),
+# and the runs are the template runs.tsv filled from them (scripts/v3_runs.py), written to runs_resolved.tsv
 CODE = "src/evidence/"  # what amended.tsv may name
 AMENDED = b"\n## Changes after the lock\n"
 MADE = ("predictions", "selection")  # folders of a protocol's folder whose JSON files its lock names: the predictions,
@@ -153,6 +156,31 @@ def made_by(folder: Path) -> str:
     return json.loads((folder / "config.json").read_text())["code"]
 
 
+def made_by_locked(path: Path, lock: dict) -> bool:
+    """A predictions file made after the lock by the locked code: its provenance names the lock's code id and, for each
+    analysis file it names, the digest the lock holds."""
+    try:
+        prov = json.loads(path.read_text()).get("provenance") or {}
+    except (json.JSONDecodeError, AttributeError):
+        return False
+    analysis = prov.get("analysis") or {}
+    return (
+        prov.get("code") == lock["code"]
+        and bool(analysis)
+        and all(lock["files"].get(f"src/evidence/{n}") == sha for n, sha in analysis.items())
+    )
+
+
+def resolved(root: Path, folder: str) -> str | None:
+    """The run list the template and the predictions give (scripts/v3_runs.py), None before the predictions."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("v3_runs", ROOT / "scripts" / "v3_runs.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.resolved_text(root / folder)
+
+
 def check(root: Path) -> tuple[list[str], list[str]]:
     """What is wrong, and what holds, for every lock there is."""
     locks = {v: root / p[0] / "lock.json" for v, p in PROTOCOLS.items() if (root / p[0] / "lock.json").exists()}
@@ -198,12 +226,31 @@ def check(root: Path) -> tuple[list[str], list[str]]:
                 bad.append(f"{f}: the copy in {commit[:7]}, the {version} lock's commit, is not the one it names")
         for d in MADE:
             for path in sorted((root / folder / d).glob("*.json")):
-                if path.relative_to(root).as_posix() not in lock["files"]:
-                    bad.append(f"{path.relative_to(root).as_posix()} is not named by the {version} lock")
+                if path.relative_to(root).as_posix() in lock["files"]:
+                    continue
+                if version in AFTER and d == "predictions":
+                    if not made_by_locked(path, lock):
+                        bad.append(f"{path.relative_to(root).as_posix()} was not made by the {version} lock's code")
+                    continue
+                bad.append(f"{path.relative_to(root).as_posix()} is not named by the {version} lock")
         if (root / folder / PREVIEW).exists() and f"{folder}/{PREVIEW}" not in lock["files"]:
             bad.append(f"{folder}/{PREVIEW} is not named by the {version} lock (a preview comes before the lock)")
         bad += stale(root, folder)
         runs = [r for name in lists if name == "runs.tsv" for r in listed(root / folder / name)]
+        if version in AFTER:  # the runs are the template filled from the predictions
+            want = resolved(root, folder)
+            have = root / folder / "runs_resolved.tsv"
+            if want is None:
+                runs = []
+                if have.exists():
+                    bad.append(f"{folder}/runs_resolved.tsv exists before the predictions do")
+            elif not have.exists() or have.read_text() != want:
+                bad.append(
+                    f"{folder}/runs_resolved.tsv is not runs.tsv filled from the predictions (v3_runs.py --resolve)"
+                )
+                runs = []
+            else:
+                runs = listed(have)
         skipped = set(listed(root / folder / "not_run.tsv"))
         allowed = {lock["code"], *(r[0] for r in lines["codes.tsv"])}  # ids that amendments allow
         if (root / results).is_dir():
