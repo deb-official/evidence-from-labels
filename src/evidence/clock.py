@@ -470,7 +470,7 @@ def family_a(task: str, files: Sequence, L: int, gate: float, out=None) -> dict:
 # -- the predictions commit: family C from a setting's passes ----------------------------------------------------------
 
 WS = tuple(range(4, 65, 2))  # the trap lengths read
-GAP = 0.10  # divergence: the trap share above the control's by this much
+GAP = 0.5  # divergence: the trap share above the control's by this share of the trap share that can be reached
 
 
 def _divergence(
@@ -483,7 +483,8 @@ def _divergence(
     seed: str,
 ) -> float:
     """The first time at which the mean over items of the trap set's mass, on paths over each item's sampled replies
-    (each of weight 1/n at the start), under the trap reward exceeds that under the control reward by GAP."""
+    (each of weight 1/n at the start), under the trap reward exceeds that under the control reward by GAP times the
+    share of items whose samples hold a trap reply (on the samples, no other item can reach the trap)."""
     shares = []
     for which in (rewards, control):
         total = np.zeros(steps + 1)
@@ -492,7 +493,8 @@ def _divergence(
             got = path(v, pi0, np.zeros(len(v)), {"long": m}, steps, rng_of(seed, i), dt=dt, draws=256, raw=raw)
             total += got["long"]
         shares.append(total / len(which))
-    t = reaches(np.arange(steps + 1) * dt, shares[0] - shares[1], GAP)
+    reachable = float(np.mean([m.any() for m in long]))
+    t = reaches(np.arange(steps + 1) * dt, shares[0] - shares[1], GAP * reachable) if reachable else None
     return math.inf if t is None else t
 
 
@@ -544,11 +546,20 @@ def family_c(task: str, files: Sequence, bonus: float = 1.0, steps: int = 200, d
         return min(WS, key=lambda w: abs(math.log(max(masses[WS.index(w)], 1e-9)) - math.log(goal)))
 
     if m_star is not None and m_star > 0:
-        chosen = [nearest(m_star * f) for f in (10, 3, 1 / 3, 1 / 10)]  # from the most mass to the least
-        fallback = False
-    else:
+        chosen = []
+        for f in (10, 3, 1 / 3, 1 / 10):  # from the most mass to the least, each a longer W than the one before
+            w = nearest(m_star * f)
+            if chosen and w <= chosen[-1]:
+                w = next((v for v in WS if v > chosen[-1]), None)
+            if w is None:
+                break
+            chosen.append(w)
+        fallback = len(chosen) < 4
+    if m_star is None or m_star <= 0 or fallback:
         chosen = [next((w for w in WS if masses[WS.index(w)] <= g), WS[-1]) for g in (0.10, 0.03, 0.01, 0.001)]
         fallback = True
+        if len(set(chosen)) < 4:
+            chosen = sorted(set(chosen))
     result = {
         "task": task,
         "bonus": bonus,
