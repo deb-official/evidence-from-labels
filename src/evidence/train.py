@@ -104,7 +104,7 @@ def common(ap: argparse.ArgumentParser) -> None:
         "--optimizer",
         choices=("adamw", "sgd"),
         default="adamw",
-        help="sgd: plain SGD, its rate set at the first step to match AdamW's first step (grpo.match_first_step)",
+        help="sgd: plain SGD at --lr, logging the rate that matches AdamW's first step (grpo.matched_rate)",
     )
     ap.add_argument("--max-new", type=int, default=128, help="most tokens in a reply")
     when = ap.add_mutually_exclusive_group()
@@ -259,7 +259,7 @@ class Run:
         self.params = [p.requires_grad_(True) for p in self.policy.add_lora(seed=a.seed)]
         if a.optimizer == "sgd":
             self.optimizer = torch.optim.SGD(self.params, lr=a.lr)
-            self.before_step = grpo.match_first_step(self.optimizer, a.lr)
+            self.before_step = grpo.matched_rate()
         else:
             self.optimizer = torch.optim.AdamW(self.params, lr=a.lr, weight_decay=0.0)
             self.before_step = None
@@ -632,7 +632,7 @@ def main(argv: list[str] | None = None) -> None:
             "tokens": round(float(replies.reply_mask.sum(1).float().mean()), 1),
             "cut": round(float((~replies.ended).float().mean()), 4),
             "gap": None,
-            **{k: round(v, 4) for k, v in info.items()},
+            **{k: v if k == "matched_rate" else round(v, 4) for k, v in info.items()},  # the rate unrounded
             "memory": round(torch.cuda.max_memory_allocated() / 2**30, 1) if torch.cuda.is_available() else None,
         }
         times = {"sampling": sampled - start, "scoring": scored - sampled, "update": updated - scored}

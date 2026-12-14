@@ -153,24 +153,34 @@ def v3_runs():
 
 def test_v3_s_lock_names_its_predictions_made_by_the_locked_code_and_the_runs_filled_from_them(tmp_path, capsys):
     lock = load()
-    code = {f"src/evidence/{f}": "code" for f in ("clock.py", "regime.py", "tally.py")}
-    put(tmp_path, {"protocol/v3/PROTOCOL.md": "v3\n", **code})
+    code = {f"src/evidence/{f}": "code" for f in lock.ANALYSIS}
+    script = (ROOT / "scripts" / "v3_runs.py").read_text()
+    put(tmp_path, {"protocol/v3/PROTOCOL.md": "v3\n", **code, "scripts/v3_runs.py": script})
     sha = hashlib.sha256(b"code").hexdigest()
-    prov = {"code": "c3", "analysis": dict.fromkeys(("clock.py", "regime.py", "tally.py"), sha)}
+    prov = {"code": "c3", "analysis": dict.fromkeys(lock.ANALYSIS, sha)}
     made = {
         "a": {"provenance": prov, "L": 24, "levels": [1, 4, 16, 64]},
         "c": {"provenance": prov, "levels": {"R1": 20, "R2": 42}},
         "d": {"provenance": prov, "share": 0.35},
     }
     put(tmp_path, {f"protocol/v3/predictions/family_{f}.json": json.dumps(v) for f, v in made.items()})
+    put(tmp_path, {"protocol/v3/predictions/sgd_rate.json": json.dumps({"provenance": prov, "rate": 0.8})})
     runs = v3_runs().resolved_text(tmp_path / "protocol" / "v3")
     assert "v3_c_s1_s1" not in runs and "v3_c_r2_s1" in runs and "--top-k 16" in runs and "trap:{S1}" not in runs
-    put(tmp_path, {"protocol/v3/runs.tsv": runs})
+    assert "--optimizer sgd --seed 1 --steps 450 --lr 0.8 " in runs
+    put(tmp_path, {"protocol/v3/runs.tsv": runs.replace(" --optimizer sgd", "")})  # edited by hand: SGD made AdamW
     names = lock.to_lock("v3", tmp_path)
     assert names[:2] == ["protocol/v3/PROTOCOL.md", "protocol/v3/runs.tsv"]
-    assert names[2:5] == [f"protocol/v3/predictions/family_{f}.json" for f in "acd"]
+    assert names[2:6] == [
+        *(f"protocol/v3/predictions/family_{f}.json" for f in "acd"),
+        "protocol/v3/predictions/sgd_rate.json",
+    ]
     assert {f"src/evidence/{f}" for f in ("clock.py", "regime.py", "tally.py", "train.py")} <= set(names)
-    put(tmp_path, {f: "code" for f in names[5:] if f not in code})
+    assert names[-1] == "scripts/v3_runs.py"
+    put(tmp_path, {f: "code" for f in names[6:-1] if f not in code})
+    with pytest.raises(SystemExit, match=r"runs\.tsv is not the template filled from the predictions"):
+        lock.write_lock(tmp_path, "v3", names, "c3")
+    put(tmp_path, {"protocol/v3/runs.tsv": runs})
     with pytest.raises(SystemExit, match=r"family_a\.json was not made by the code being locked"):
         lock.write_lock(tmp_path, "v3", names, "c4")  # another code id than the predictions record
     lock.write_lock(tmp_path, "v3", names, "c3")

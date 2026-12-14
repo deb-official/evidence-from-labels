@@ -73,21 +73,19 @@ def update(
     return info
 
 
-def match_first_step(optimizer: torch.optim.Optimizer, lr: float) -> Callable[[list[nn.Parameter]], dict[str, float]]:
-    """Protocol v3's SGD arm: at the first step with a gradient, sets plain SGD's learning rate so that the step's norm
-    is AdamW's first step's at lr (each parameter with a gradient moved by lr, so lr times the root of their number),
-    lr * sqrt(n) / |g|, the gradient clipped; the rate is then fixed. It is kept in the optimizer's state ("matched"),
-    so a resumed run keeps it. Gives the rate in use, logged as "sgd_lr"."""
+MATCH_LR = 5e-5  # v2's AdamW rate: the SGD arm's rate is matched to AdamW's first step at it
+
+
+def matched_rate(lr: float = MATCH_LR) -> Callable[[list[nn.Parameter]], dict[str, float]]:
+    """Protocol v3's SGD arm, measured: the plain-SGD rate whose step on this (clipped) gradient has the norm of AdamW's
+    first step at lr (each parameter with a gradient moved by lr): lr * sqrt(n) / |g|. A run with --optimizer sgd logs
+    it at every update as "matched_rate"; the measuring run (--lr 0, so the model never moves) gives the starting
+    model's, whose geometric mean over its batches is the one rate every SGD run uses (clock.sgd_rate)."""
 
     def hook(params: list[nn.Parameter]) -> dict[str, float]:
-        group = optimizer.param_groups[0]
-        if not group.get("matched"):
-            grads = [p.grad for p in params if p.grad is not None]
-            n = sum(int((g != 0).sum()) for g in grads)
-            norm = math.sqrt(sum(float(g.float().pow(2).sum()) for g in grads))
-            if n and norm > 0:
-                for g in optimizer.param_groups:
-                    g["lr"], g["matched"] = lr * math.sqrt(n) / norm, True
-        return {"sgd_lr": float(group["lr"])}
+        grads = [p.grad for p in params if p.grad is not None]
+        n = sum(int((g != 0).sum()) for g in grads)
+        norm = math.sqrt(sum(float(g.float().pow(2).sum()) for g in grads))
+        return {"matched_rate": lr * math.sqrt(n) / norm if n and norm > 0 else None}
 
     return hook

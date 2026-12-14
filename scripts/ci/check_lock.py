@@ -62,7 +62,9 @@ CODE = "src/evidence/"  # what amended.tsv may name
 AMENDED = b"\n## Changes after the lock\n"
 MADE = ("predictions", "selection")  # folders of a protocol's folder whose JSON files its lock names: the predictions,
 # and the selection rule's outcome for each setting (evidence.pool)
-ANALYSIS = ("clock.py", "regime.py", "tally.py")  # what v3's predictions record of themselves (clock.provenance)
+# what v3's predictions record of themselves (clock.provenance)
+ANALYSIS = ("clock.py", "regime.py", "tally.py", "dials.py", "curve.py", "predict.py", "__init__.py")
+FILLED = {"v3": "scripts/v3_runs.py"}  # a protocol whose runs.tsv a locked script fills from its predictions
 PREVIEW = "count_preview.json"  # agreement's count made before the lock, if any: a preview, which the lock names
 
 
@@ -84,7 +86,28 @@ def to_lock(version: str, root: Path = ROOT) -> list[str]:
         *(f for files in made for f in files),
         *preview,
         *(f"src/evidence/{f}" for f in (*DECIDES, *judges)),
+        *([FILLED[version]] if version in FILLED else []),
     ]
+
+
+def unfilled(root: Path, version: str) -> list[str]:
+    """For a protocol in FILLED: runs.tsv unless it is the template filled from the predictions beside it, as the
+    script in root fills it."""
+    if version not in FILLED:
+        return []
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("filled_runs", root / FILLED[version])
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    folder = root / PROTOCOLS[version][0]
+    want = module.resolved_text(folder)
+    here = folder / "runs.tsv"
+    if want is None:
+        return [f"{PROTOCOLS[version][0]}/predictions: not complete, so runs.tsv cannot be checked"]
+    if not here.exists() or here.read_text() != want:
+        return [f"{PROTOCOLS[version][0]}/runs.tsv is not the template filled from the predictions ({FILLED[version]})"]
+    return []
 
 
 def stale(root: Path, folder: str) -> list[str]:
@@ -118,7 +141,7 @@ MADE_BY_CODE = ("v3",)  # protocols whose predictions the locked code computes f
 
 def unmade(root: Path, version: str, files: list[str], code: str) -> list[str]:
     """v3's predictions files that were not made by the code being locked: each records (its provenance) the code id
-    and the SHA-256 of clock.py, regime.py and tally.py, which must be the files the lock names."""
+    and the SHA-256 of each ANALYSIS file, which must be the files the lock names."""
     out = []
     folder = PROTOCOLS[version][0]
     for f in files:
@@ -138,7 +161,7 @@ def write_lock(root: Path, version: str, files: list[str], code: str) -> Path:
         raise SystemExit(f"{path.relative_to(root)}: there is a lock already")
     if old := stale(root, PROTOCOLS[version][0]):
         raise SystemExit("; ".join(old))
-    if version in MADE_BY_CODE and (wrong := unmade(root, version, files, code)):
+    if version in MADE_BY_CODE and (wrong := unmade(root, version, files, code) + unfilled(root, version)):
         raise SystemExit("; ".join(wrong))
     lock = {
         "locked": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -226,6 +249,7 @@ def check(root: Path) -> tuple[list[str], list[str]]:
         if (root / folder / PREVIEW).exists() and f"{folder}/{PREVIEW}" not in lock["files"]:
             bad.append(f"{folder}/{PREVIEW} is not named by the {version} lock (a preview comes before the lock)")
         bad += stale(root, folder)
+        bad += unfilled(root, version)
         runs = [r for name in lists if name == "runs.tsv" for r in listed(root / folder / name)]
         skipped = set(listed(root / folder / "not_run.tsv"))
         allowed = {lock["code"], *(r[0] for r in lines["codes.tsv"])}  # ids that amendments allow

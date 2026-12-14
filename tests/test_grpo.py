@@ -67,7 +67,7 @@ def test_checkpointing_and_budget_change_nothing(tokenizer_dir, budget):
     assert all(torch.allclose(a, b, atol=1e-6) for a, b in zip(*grads, strict=True))
 
 
-def test_sgd_s_first_step_has_adamw_s_norm_and_its_rate_then_stays():
+def test_sgd_at_the_matched_rate_steps_as_far_as_adamw_s_first_step():
     import math
 
     from evidence import grpo
@@ -78,27 +78,16 @@ def test_sgd_s_first_step_has_adamw_s_norm_and_its_rate_then_stays():
     grads = [torch.randn(s) * 1e-3 for s in shapes]
     grads[0][:4] = 0.0  # LoRA's A gets no gradient at the first step while B is zero: such entries do not move
 
-    def stepped(make, hooked):
+    def stepped(opt_of):
         ps = [torch.nn.Parameter(p.clone()) for p in start]
-        opt = make(ps)
-        hook = grpo.match_first_step(opt, 5e-5) if hooked else None
         for p, g in zip(ps, grads, strict=True):
             p.grad = g.clone()
-        info = hook(ps) if hook else {}
-        opt.step()
-        return ps, opt, hook, info
+        rate = grpo.matched_rate()(ps)["matched_rate"]
+        opt_of(ps, rate).step()
+        return math.sqrt(sum(float((p.detach() - s).pow(2).sum()) for p, s in zip(ps, start, strict=True))), rate
 
-    adam, *_ = stepped(lambda ps: torch.optim.AdamW(ps, lr=5e-5, weight_decay=0.0), False)
-    sgd, opt, hook, info = stepped(lambda ps: torch.optim.SGD(ps, lr=5e-5), True)
-
-    def moved(ps):
-        return math.sqrt(sum(float((p.detach() - s).pow(2).sum()) for p, s in zip(ps, start, strict=True)))
-
-    assert moved(sgd) == pytest.approx(moved(adam), rel=1e-3)
-    assert info["sgd_lr"] == opt.param_groups[0]["lr"] and opt.param_groups[0]["matched"]
-    for p, g in zip(sgd, grads, strict=True):
-        p.grad = 10 * g
-    assert hook(sgd)["sgd_lr"] == info["sgd_lr"]  # fixed after the first step
-    again = torch.optim.SGD([torch.nn.Parameter(p.clone()) for p in start], lr=5e-5)
-    again.load_state_dict(opt.state_dict())  # a resumed run keeps the rate
-    assert again.param_groups[0]["lr"] == info["sgd_lr"] and again.param_groups[0]["matched"]
+    adam, rate = stepped(lambda ps, r: torch.optim.AdamW(ps, lr=grpo.MATCH_LR, weight_decay=0.0))
+    sgd, same = stepped(lambda ps, r: torch.optim.SGD(ps, lr=r))
+    assert sgd == pytest.approx(adam, rel=1e-3) and rate == same
+    ps = [torch.nn.Parameter(p.clone()) for p in start]
+    assert grpo.matched_rate()(ps) == {"matched_rate": None}  # no gradient: no rate

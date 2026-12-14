@@ -41,9 +41,9 @@ SHADOW = " ".join(
 )
 
 
-def run(name: str, arm: str, seed: int, steps: int = 450, extra: str = "") -> str:
+def run(name: str, arm: str, seed: int, steps: int = 450, extra: str = "", lr: str = "5e-5") -> str:
     args = (
-        f"train {SETTING} {arm} --seed {seed} --steps {steps} --lr 5e-5 --eval-at {grid(steps)} --eval-n 1000"
+        f"train {SETTING} {arm} --seed {seed} --steps {steps} --lr {lr} --eval-at {grid(steps)} --eval-n 1000"
         f" --eval-begun --save-replies {SHADOW} {MEMORY}{extra}"
     )
     return f"{name}\t{args}"
@@ -63,10 +63,10 @@ def template() -> str:
         for g, items in ((4, 64), (16, 16)):
             arm = topk.replace("{k}", "{k_3}") + f" --k {g} --prompts {items}"
             lines.append(run(f"v3_b_g{g}_s{seed}", arm, seed))
-    for seed in range(1, 4):  # family B's positive control: plain SGD, its rate matched to AdamW's first step
+    for seed in range(1, 4):  # family B's positive control: plain SGD at one rate for every G (sgd_rate.json)
         for g, items in ((4, 64), (8, 32), (16, 16)):
             arm = topk.replace("{k}", "{k_3}") + f" --k {g} --prompts {items} --optimizer sgd"
-            lines.append(run(f"v3_b_sgd_g{g}_s{seed}", arm, seed))
+            lines.append(run(f"v3_b_sgd_g{g}_s{seed}", arm, seed, lr="{sgd_lr}"))
     for seed in range(1, 4):  # family C: the control, the levels, b = 4 at R2
         lines.append(run(f"v3_c_control_s{seed}", "--arm plant", seed))
         for w in ("R1", "R2", "S1", "S2"):
@@ -89,13 +89,15 @@ def template() -> str:
 def values(folder: Path) -> dict[str, object] | None:
     """The placeholders' values from the predictions commit; None if a predictions file is missing."""
     files = {f: folder / "predictions" / f"family_{f}.json" for f in "acd"}
-    if not all(p.exists() for p in files.values()):
+    rate = folder / "predictions" / "sgd_rate.json"
+    if not all(p.exists() for p in (*files.values(), rate)):
         return None
     a, c, d = (json.loads(files[f].read_text()) for f in "acd")
     out: dict[str, object] = {"L": a["L"], **{f"k_{j + 1}": k for j, k in enumerate(a["levels"])}}
     for w in ("R1", "R2", "S1", "S2"):
         out[w] = c["levels"].get(w)
     out["mix"] = d["share"]
+    out["sgd_lr"] = f"{json.loads(rate.read_text())['rate']:.6g}"
     return out
 
 
@@ -141,7 +143,7 @@ def main(argv: list[str]) -> int:
     path = OUT / "runs.tsv"
     text = resolved_text(OUT)
     if text is None:
-        raise SystemExit("the predictions commit is not complete (family_a, family_c and family_d)")
+        raise SystemExit("the predictions are not complete (family_a, family_c, family_d and sgd_rate)")
     if argv == ["--check"]:
         ok = path.exists() and path.read_text() == text
         print(

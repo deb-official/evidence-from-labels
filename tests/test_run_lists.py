@@ -136,7 +136,7 @@ def test_v3_s_run_template_parses_filled_with_and_without_c1_s_levels(tmp_path):
     spec = importlib.util.spec_from_file_location("v3_runs", ROOT / "scripts" / "v3_runs.py")
     v3 = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(v3)
-    levels = {"L": 24, "k_1": 1, "k_2": 4, "k_3": 16, "k_4": 64, "R1": 20, "R2": 42, "mix": 0.35}
+    levels = {"L": 24, "k_1": 1, "k_2": 4, "k_3": 16, "k_4": 64, "R1": 20, "R2": 42, "mix": 0.35, "sgd_lr": "0.8"}
     counts = []
     for extra in ({"S1": None, "S2": None}, {"S1": 56, "S2": 60}):
         rows = v3.resolve(v3.template(), levels | extra)

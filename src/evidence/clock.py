@@ -547,7 +547,15 @@ def quarter_ratio(gap: np.ndarray, times: np.ndarray) -> float | None:
     return math.inf if not math.isfinite(second) else (second / first if first > 0 else None)
 
 
-ANALYSIS = ("clock.py", "regime.py", "tally.py")  # the files that compute the predictions and the tallies
+ANALYSIS = (
+    "clock.py",
+    "regime.py",
+    "tally.py",
+    "dials.py",
+    "curve.py",
+    "predict.py",
+    "__init__.py",
+)  # the files that compute the predictions and the tallies
 
 
 def provenance(files: Sequence) -> dict:
@@ -1009,6 +1017,41 @@ def b_chances(
     return out
 
 
+SGD_BATCHES = 8  # the measuring run's updates (at --lr 0 the model never moves: the starting model's gradients)
+
+
+def sgd_rate(run: object, family_a: dict, out=None) -> dict:
+    """Family B's SGD rate, one for every G: from the measuring run (train --arm topk --top-k k_3 --k 8 --prompts 32
+    --optimizer sgd --lr 0 --steps SGD_BATCHES, by this code), the geometric mean over its updates of the rate that
+    matches AdamW's first step (grpo.matched_rate, logged as matched_rate in steps.jsonl)."""
+    import json
+    from pathlib import Path
+
+    from evidence import code_id
+
+    folder = Path(run)
+    config = json.loads((folder / "config.json").read_text())
+    want = {"arm": "topk", "top_k": family_a["family_b"]["level"], "top_words": family_a["L"], "k": 8, "prompts": 32}
+    want |= {"optimizer": "sgd", "lr": 0.0, "steps": SGD_BATCHES}
+    if odd := sorted(k for k, v in want.items() if config.get(k) != v):
+        raise ValueError(f"{folder}: not the measuring run ({', '.join(odd)} differ)")
+    if config.get("code") != code_id():
+        raise ValueError(f"{folder}: made by code {config.get('code')}, not this code ({code_id()})")
+    rows = [json.loads(line) for line in (folder / "steps.jsonl").read_text().splitlines() if line]
+    rates = [r["matched_rate"] for r in rows if r.get("matched_rate")]
+    if len(rates) != len(rows) or len(rows) != SGD_BATCHES:
+        raise ValueError(f"{folder}: {len(rates)} rates over {len(rows)} updates, not {SGD_BATCHES}")
+    result = {
+        "rate": float(np.exp(np.mean(np.log(rates)))),
+        "rates": rates,
+        "log_sd": float(np.std(np.log(rates), ddof=1)),
+        "provenance": provenance([folder / "config.json", folder / "steps.jsonl"]),
+    }
+    if out is not None:
+        Path(out).write_text(json.dumps(result, indent=1) + "\n")
+    return result
+
+
 def main(argv: list[str] | None = None) -> None:
     import argparse
 
@@ -1023,7 +1066,18 @@ def main(argv: list[str] | None = None) -> None:
         f.add_argument("--out", required=True)
         if name in ("family-a", "family-d"):
             f.add_argument("--L", type=int, required=True, help="the candidates' most words (the setting's L)")
+    r = sub.add_parser("sgd-rate", help="family B's one SGD rate, from the measuring run")
+    r.add_argument("--run", required=True, help="the measuring run's folder")
+    r.add_argument("--family-a", required=True, help="the family_a predictions file")
+    r.add_argument("--out", required=True)
     a = ap.parse_args(argv)
+    if a.command == "sgd-rate":
+        import json
+        from pathlib import Path
+
+        got = sgd_rate(a.run, json.loads(Path(a.family_a).read_text()), a.out)
+        print(f"SGD rate {got['rate']:.4g} (log-SD over batches {got['log_sd']:.3f})")
+        return
     files = curve.matching(a.files)
     if not files:
         raise SystemExit(f"no file matches {a.files}")

@@ -413,3 +413,23 @@ def test_the_mixture_is_the_dial_s_and_family_d_chooses_a_weight(corpus, tmp_pat
     got = clock.family_d("codiesp", [path], 4)
     assert set(got["F"]) == set(clock.MIX_SHARES) and got["F_codes"] == pytest.approx(0.0, abs=1e-12)
     assert got["share"] is None or (got["F"][got["share"]] < got["F_codes"] and got["match"][got["share"]] >= 0.9)
+
+
+def test_sgd_rate_is_the_geometric_mean_of_the_measuring_run_s_rates(tmp_path):
+    import json
+
+    from evidence import code_id
+
+    fa = {"L": 24, "family_b": {"level": 16}}
+    config = {"arm": "topk", "top_k": 16, "top_words": 24, "k": 8, "prompts": 32, "optimizer": "sgd", "lr": 0.0}
+    config |= {"steps": clock.SGD_BATCHES, "code": code_id()}
+    (tmp_path / "config.json").write_text(json.dumps(config))
+    rates = [0.5, 2.0] * (clock.SGD_BATCHES // 2)
+    (tmp_path / "steps.jsonl").write_text(
+        "".join(json.dumps({"step": i, "matched_rate": r}) + "\n" for i, r in enumerate(rates))
+    )
+    got = clock.sgd_rate(tmp_path, fa)
+    assert got["rate"] == pytest.approx(1.0) and got["rates"] == rates
+    (tmp_path / "config.json").write_text(json.dumps(config | {"lr": 5e-5}))
+    with pytest.raises(ValueError, match="not the measuring run"):
+        clock.sgd_rate(tmp_path, fa)
