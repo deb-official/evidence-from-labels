@@ -188,10 +188,15 @@ def interval(v: list[float]) -> str:
 
 
 def call_interval(c: dict) -> str:
-    """A pass/fail call's difference and its 95% interval, with three decimals, the interval rounded outward:
-    −.220 [−.245, −.196]."""
+    """A pass/fail call's difference and its 95% interval, the interval rounded outward: −.220 [−.245, −.196]. Three
+    decimals, or as many more as an interval that excludes zero needs so as not to touch it once rounded (the call is
+    not a tie): −.0004 [−.0030, −.0002]."""
     lo, hi = c["interval"]
-    return f"{decimals(c['difference'], 3)} [{decimals(outward(lo, 3, False), 3)}, {decimals(outward(hi, 3, True), 3)}]"
+    k = 3
+    while (lo > 0 and outward(lo, k, False) <= 0) or (hi < 0 and outward(hi, k, True) >= 0):
+        if (k := k + 1) > 6:
+            raise SystemExit(f"a call's interval [{lo}, {hi}] is within 10^-6 of zero: write it by hand")
+    return f"{decimals(c['difference'], k)} [{decimals(outward(lo, k, False), k)}, {decimals(outward(hi, k, True), k)}]"
 
 
 def shares(v: list[float]) -> str:
@@ -1064,7 +1069,10 @@ def exploratory_tables(root: Path = ROOT) -> dict[str, dict]:
         "head": ["reward", "seeds", "quote quality of each run", "mean", "standard error"],
         "rows": rows,
         "left": 3,
-        "bands": [[0, "the rewards of Table 2"], [len(TABLE2), "the frozen-copy reward and the comparison rewards"]],
+        "bands": [
+            [0, "the rewards whose scores were computed"],
+            [len(TABLE2), "the frozen-copy reward and the comparison rewards"],
+        ],
     }
     pairs = []
     for a, b in itertools.combinations(TABLE2, 2):

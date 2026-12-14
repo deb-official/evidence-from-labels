@@ -421,6 +421,19 @@ def test_the_files_the_check_and_the_day_of_the_count(made, tmp_path, monkeypatc
     assert json.loads((tmp_path / "out" / "tables.json").read_text()) == {**tables, **report_v2.exploratory_tables()}
     figures = json.loads((tmp_path / "out" / "figures.json").read_text())
     assert figures == {"order": json.loads(json.dumps(report_v2.figure_order(tally, preds, outcomes, planned)))}
+    real = report_v2.exploratory_tables
+    # the appendix's table separates a pair that Section 3 does not: by two standard errors, then by Welch's t
+    for column in (3, 4):
+
+        def flipped(root=report_v2.ROOT, column=column):
+            t = real(root)
+            next(row for row in t["explore_pairs"]["rows"] if row[column] == "no")[column] = "yes"
+            return t
+
+        monkeypatch.setattr(report_v2, "exploratory_tables", flipped)
+        with pytest.raises(SystemExit, match="not separated as Section 3 counts them"):
+            report_v2.main(args)
+    monkeypatch.setattr(report_v2, "exploratory_tables", real)
     report_v2.main([*args, "--check"])
     (tmp_path / "out" / "tables.json").write_text("{}\n")
     with pytest.raises(SystemExit, match="not what the inputs give"):
@@ -1017,7 +1030,10 @@ def test_the_exploratory_study_s_outcome_tables_from_the_committed_files(tmp_pat
         "head": ["reward", "seeds", "quote quality of each run", "mean", "standard error"],
         "rows": EXPLORE_RUNS,
         "left": 3,
-        "bands": [[0, "the rewards of Table 2"], [6, "the frozen-copy reward and the comparison rewards"]],
+        "bands": [
+            [0, "the rewards whose scores were computed"],
+            [6, "the frozen-copy reward and the comparison rewards"],
+        ],
     }
     assert tables["explore_pairs"] == {
         "head": ["pair", "difference", "standard error", "two standard errors", "Welch's t"],
@@ -1056,9 +1072,14 @@ def test_the_forms_of_a_call_s_interval():
     """Three decimals; the interval rounded away from its inside, so it never looks narrower than it is."""
     assert report_v2.call_interval({"difference": 0.56838, "interval": [0.448632, 0.681191]}) == ".568 [.448, .682]"
     assert report_v2.call_interval({"difference": -0.2196, "interval": [-0.2443, -0.1966]}) == "−.220 [−.245, −.196]"
-    # a bound on a multiple of .001 stays; one that rounds to zero has no sign
+    # a bound on a multiple of .001 stays; an interval that covers zero keeps three decimals
     assert report_v2.call_interval({"difference": 0.0005, "interval": [-0.0004, 0.002]}) == ".001 [−.001, .002]"
-    assert report_v2.call_interval({"difference": -0.0004, "interval": [-0.003, -0.0002]}) == ".000 [−.003, .000]"
+    assert report_v2.call_interval({"difference": 0.0002, "interval": [0, 0.003]}) == ".000 [.000, .003]"
+    # one that excludes zero gets the decimals it needs not to touch zero (a tie's look) once rounded outward
+    assert report_v2.call_interval({"difference": -0.0004, "interval": [-0.003, -0.0002]}) == "−.0004 [−.0030, −.0002]"
+    assert report_v2.call_interval({"difference": 0.00004, "interval": [0.00001, 0.0001]}) == ".00004 [.00001, .00010]"
+    with pytest.raises(SystemExit, match="within 10"):
+        report_v2.call_interval({"difference": 1e-8, "interval": [1e-9, 1e-7]})
 
 
 def test_the_forms_of_percents():
