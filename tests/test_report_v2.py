@@ -335,8 +335,10 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def test_the_files_the_check_and_the_day_of_the_count(made, tmp_path):
+def test_the_files_the_check_and_the_day_of_the_count(made, tmp_path, monkeypatch):
     preds, tally, numbers, tables, count = made
+    chosen_stand_in(monkeypatch, [])  # the lock's numbers, which the file also holds, read the data
+    lock = report_v2.lock_numbers()
     folder = tmp_path / "addenda"
     folder.mkdir()
     files = []
@@ -371,7 +373,7 @@ def test_the_files_the_check_and_the_day_of_the_count(made, tmp_path):
     commit("2026-12-16T15:00:00+00:00")
     report_v2.main(args)
     written = json.loads((tmp_path / "out" / "numbers.json").read_text())
-    assert written == {**numbers, "h_date_addenda": "13 December 2026"}
+    assert written == {**numbers, "h_date_addenda": "13 December 2026", **lock}
     assert json.loads((tmp_path / "out" / "tables.json").read_text()) == tables
     report_v2.main([*args, "--check"])
     (tmp_path / "out" / "tables.json").write_text("{}\n")
@@ -411,3 +413,64 @@ def test_the_forms_of_numbers():
         ".125",
         "1.000",
     ]
+
+
+def chosen_stand_in(monkeypatch, hotel_keys):
+    """curve.chosen without the data: CodiEsp's probe of 500 pairs, and as hotel's first 50 pairs drawn the given
+    keys."""
+    from types import SimpleNamespace
+
+    def chosen(split, items, task):
+        if task == "codiesp" and items == "probe":
+            keys = [(f"note{i}", "code") for i in range(500)]
+        elif task == "hotel" and items == str(report_v2.FROZEN_ITEMS):
+            keys = hotel_keys
+        else:
+            raise AssertionError((split, items, task))
+        return [SimpleNamespace(note=SimpleNamespace(id=a), label=b) for a, b in keys]
+
+    monkeypatch.setattr(report_v2.curve, "chosen", chosen)
+
+
+def test_the_lock_s_numbers_from_the_locked_files(monkeypatch):
+    """On the locked files themselves (protocol/v2 at the lock): the numbers the paper's sections 3, 4 and 7 give."""
+    hotel = json.loads((report_v2.ROOT / "protocol/v2/predictions/hotel-Qwen3-4B.json").read_text())["items"]
+    chosen_stand_in(monkeypatch, [tuple(k) for k in hotel[:49]] + [("not kept", "a pair")])
+    assert report_v2.lock_numbers() == {
+        "lk_date": "13 December 2026",  # locked 17:09 UTC, 12:09 Eastern
+        "lk_examples_codiesp": "500",
+        "lk_examples_toxicspans": "502",
+        "lk_examples_hatexplain": "599",
+        "lk_examples_hotel": "147",
+        "lk_examples_min": "147",
+        "lk_examples_max": "599",
+        "lk_frozen_hotel": "49",
+        # the selection files: 8 contested pairs in each setting; 20 the score calls strictly, 16 of them in the
+        # opposite direction to agreement over all candidates, 15 of those with the exact-match reward
+        "lk_contested": "24",
+        "lk_contested_per_setting": "8",
+        "lk_opposite": "16",
+        "lk_opposite_exact": "15",
+        "lk_score_ties": "4",
+        "lk_agree_ties": "4",
+        "lk_tox_strict": "12",  # 6 in each ToxicSpans setting
+    }
+
+
+def test_a_file_that_is_not_the_locked_one_stops_the_lock_s_numbers(monkeypatch, tmp_path):
+    chosen_stand_in(monkeypatch, [])
+    for rel in ("protocol/v2/lock.json", *json.loads((report_v2.ROOT / "protocol/v2/lock.json").read_text())["files"]):
+        if rel.startswith("protocol/v2/"):
+            (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / rel).write_bytes((report_v2.ROOT / rel).read_bytes())
+    sel = tmp_path / "protocol/v2/selection/hatexplain-Qwen3-4B.json"
+    d = json.loads(sel.read_text())
+    d["differ_counts"]["opposite"] += 1
+    sel.write_text(json.dumps(d))
+    with pytest.raises(SystemExit, match=r"not the file that lock\.json records"):
+        report_v2.lock_numbers(tmp_path)
+    lock = json.loads((tmp_path / "protocol/v2/lock.json").read_text())
+    lock["files"]["protocol/v2/selection/hatexplain-Qwen3-4B.json"] = hashlib.sha256(sel.read_bytes()).hexdigest()
+    (tmp_path / "protocol/v2/lock.json").write_text(json.dumps(lock))
+    with pytest.raises(SystemExit, match="differ_counts is not what its pairs give"):
+        report_v2.lock_numbers(tmp_path)

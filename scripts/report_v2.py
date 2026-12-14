@@ -7,7 +7,8 @@ tables take, read from what the locked commands wrote (protocol/v2/PROTOCOL.md, 
     python scripts/report_v2.py ... --check     fail if a written file is not what the inputs give
 
 Writes, into --out:
-- numbers.json: each held-out number or word by the key that the paper gives it (its \\Slot{k}{key}), as text;
+- numbers.json: each held-out number or word by the key that the paper gives it (its \\Slot{k}{key}), as text, and
+  the lock's numbers (lk_, lock_numbers: from the locked files, each checked against lock.json, and the data);
 - tables.json: the rows of the order test's table ("order") and of the pass/fail table ("passfail"), in the form of
   report.py's tables (head, left, rows, and groups over the columns).
 
@@ -39,7 +40,7 @@ from math import comb
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from evidence import predict
+from evidence import curve, predict
 
 ROOT = Path(__file__).resolve().parents[1]
 RULE = "se"  # the outcome rule of the tally that the paper reports (the Welch tally is reported beside it)
@@ -88,6 +89,10 @@ VERDICTS = {  # predict.pass_fail's result in a setting, in the paper's words ("
 WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six"}
 NONE = "—"  # a value that does not apply
 EASTERN = ZoneInfo("America/New_York")
+HOTEL = "hotel-Qwen3-4B"
+# hotel's frozen copy scores the first 50 probe pairs in the order drawn (protocol v2 section 4; slurm/addenda.sbatch,
+# --extra-items 50)
+FROZEN_ITEMS = 50
 
 
 def signed(s: str) -> str:
@@ -517,8 +522,76 @@ def committed(path: Path) -> str:
     then = git("show", f"{first}:./{name}")
     if not then or content(then) != content(path.read_text()):
         raise SystemExit(f"{path}: changed since the commit that added it ({first[:12]}), and not only its provenance")
+    return day(when)
+
+
+def day(when: str) -> str:
+    """An ISO time's day, US Eastern ("13 December 2026")."""
     t = datetime.fromisoformat(when).astimezone(EASTERN)
     return f"{t.day} {t:%B %Y}"
+
+
+def locked_file(root: Path, lock: dict, rel: str) -> dict:
+    """A file of the lock, read; stops unless lock.json records it with this SHA-256."""
+    path = root / rel
+    if lock["files"].get(rel) != sha256(path):
+        raise SystemExit(f"{rel}: not the file that lock.json records")
+    return json.loads(path.read_text())
+
+
+def lock_numbers(root: Path = ROOT) -> dict[str, str]:
+    """The lock's numbers (the lk_ keys), from protocol v2's locked files, each checked against lock.json: the
+    predictions (the examples each setting's score reads), the selection files (each setting of the order test: its
+    contested pairs before any run, among the rewards scored without a model, with each pair's two calls) and the
+    lock's time. Two need the data: the exploratory study's examples (CodiEsp's probe) and hotel's frozen-copy items,
+    those of the first FROZEN_ITEMS probe pairs that the predictions keep."""
+    lock = json.loads((root / "protocol" / "v2" / "lock.json").read_text())
+    preds = {}
+    for rel in sorted(lock["files"]):
+        if rel.startswith("protocol/v2/predictions/"):
+            p = locked_file(root, lock, rel)
+            preds[p["setting"]] = p
+    if set(preds) != set(SETTINGS):
+        raise SystemExit(f"the lock's predictions are for {', '.join(sorted(preds))}, not the four settings")
+    n: dict[str, str] = {"lk_date": day(lock["locked"])}
+    examples = {s: len(p["items"]) for s, p in preds.items()}
+    by_task: dict[str, set[int]] = {}
+    for s, p in preds.items():
+        by_task.setdefault(p["task"], set()).add(examples[s])
+    for task, sizes in sorted(by_task.items()):
+        if len(sizes) != 1:
+            raise SystemExit(f"{task}: its settings read {sorted(sizes)} examples, not one number")
+        n[f"lk_examples_{task}"] = str(sizes.pop())
+    n["lk_examples_min"], n["lk_examples_max"] = str(min(examples.values())), str(max(examples.values()))
+    n["lk_examples_codiesp"] = str(len(curve.chosen("dev", "probe", "codiesp")))
+    kept = {tuple(k) for k in preds[HOTEL]["items"]}
+    first = curve.chosen("dev", str(FROZEN_ITEMS), "hotel")
+    n["lk_frozen_hotel"] = str(sum((x.note.id, x.label) in kept for x in first))
+
+    each = {}  # per setting of the order test: contested pairs, those the score calls strictly, opposite, with exact
+    for rel in sorted(lock["files"]):
+        if not rel.startswith("protocol/v2/selection/"):
+            continue
+        sel = locked_file(root, lock, rel)
+        detail = sel["differ_detail"]
+        if sorted(detail) != sorted(sel["differ"]):
+            raise SystemExit(f"{rel}: its contested pairs and their details differ")
+        opposite = [pair for pair, d in detail.items() if d["score"] * d["correlation"] == -1]
+        got = (len(detail), sum(d["score"] != 0 for d in detail.values()), len(opposite))
+        counts = sel["differ_counts"]
+        if got != (counts["pairs"], counts["score_strict"], counts["opposite"]):
+            raise SystemExit(f"{rel}: differ_counts is not what its pairs give")
+        each[sel["setting"]] = (*got, sum("exact" in pair.split("|") for pair in opposite))
+    if not each:
+        raise SystemExit("lock.json records no selection files")
+    if len(per_setting := sorted({v[0] for v in each.values()})) != 1:
+        raise SystemExit(f"the order test's settings have {per_setting} contested pairs: Section 4 says one number")
+    pairs, strict, opposite, exact = (sum(v[i] for v in each.values()) for i in range(4))
+    n["lk_contested"], n["lk_contested_per_setting"] = str(pairs), str(per_setting[0])
+    n["lk_opposite"], n["lk_opposite_exact"] = str(opposite), str(exact)
+    n["lk_score_ties"], n["lk_agree_ties"] = str(pairs - strict), str(strict - opposite)  # the score's, agreement's
+    n["lk_tox_strict"] = str(sum(v[1] for s, v in each.items() if s.startswith("toxicspans-")))
+    return n
 
 
 def dump(x) -> str:
@@ -540,6 +613,7 @@ def main(argv: list[str] | None = None) -> None:
     preds = {p["setting"]: p for p in (json.loads(f.read_text()) for f in a.predictions)}
     numbers, tables = heldout(tally, preds)
     numbers["h_date_addenda"] = committed(a.count)
+    numbers.update(lock_numbers())
     files = {a.out / "numbers.json": dump(dict(sorted(numbers.items()))), a.out / "tables.json": dump(tables)}
     if a.check:
         stale = [str(f) for f, text in files.items() if not f.exists() or f.read_text() != text]
