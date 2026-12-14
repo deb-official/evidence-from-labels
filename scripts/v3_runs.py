@@ -1,17 +1,15 @@
 #!/usr/bin/env python3
-"""Writes protocol v3's run list (protocol/v3/PROTOCOL.md, sections 2 to 8) as a template, and fills it.
+"""Writes protocol v3's run list (protocol/v3/PROTOCOL.md, sections 2 to 8): its template filled from the predictions.
 
-    python scripts/v3_runs.py              write protocol/v3/runs.tsv, the template
-    python scripts/v3_runs.py --check      fail if the template is not what this script writes
-    python scripts/v3_runs.py --resolve    write protocol/v3/runs_resolved.tsv from the template and the predictions
-                                           commit (protocol/v3/predictions/family_a.json, family_c.json, family_d.json)
+    python scripts/v3_runs.py           write protocol/v3/runs.tsv from the predictions commit
+                                        (protocol/v3/predictions/family_a.json, family_c.json, family_d.json)
+    python scripts/v3_runs.py --check   fail if runs.tsv is not the template filled from those predictions
 
-The template names every run the protocol can make. Its arguments hold placeholders in braces, which the predictions
-commit fills (resolved): {k_1} to {k_4}, family A's levels; {R1}, {R2}, {S1}, {S2}, family C's levels; {mix}, family
-D's brevity weight; {L}, the setting's L. A run whose arguments need a placeholder that the predictions leave empty
-(S1 and S2 when C1 is no test) is not made; a --shadow whose value needs one is dropped from its run. slurm/runs.sbatch
-runs the resolved list; scripts/ci/check_lock.py checks that it is the template filled from the committed predictions.
-One run per line: its name, a tab, and the module of the package with its arguments. (Standard library only.)
+The template (template()) names every run the protocol can make, its levels in braces: {k_1} to {k_4}, family A's
+levels; {R1}, {R2}, {S1}, {S2}, family C's levels; {mix}, family D's brevity weight; {L}, the setting's L. A run that
+needs a level the predictions leave empty (S1 and S2 when C1 is no test) is not made; a --shadow that needs one is
+dropped from its run. The predictions and runs.tsv are made before v3's lock, which names both. One run per line: its
+name, a tab, and the module of the package with its arguments (slurm/runs.sbatch). (Standard library only.)
 """
 
 from __future__ import annotations
@@ -126,32 +124,30 @@ def resolve(text: str, vals: dict[str, object]) -> list[tuple[str, str]]:
 
 
 def resolved_text(folder: Path) -> str | None:
+    """runs.tsv as this script writes it from the predictions in folder; None if a predictions file is missing."""
     vals = values(folder)
     if vals is None:
         return None
-    rows = resolve((folder / "runs.tsv").read_text(), vals)
-    head = "# Protocol v3's runs, the template (runs.tsv) filled from predictions/ by scripts/v3_runs.py --resolve.\n"
+    rows = resolve(template(), vals)
+    head = "# Protocol v3's training runs, the template of scripts/v3_runs.py filled from predictions/.\n"
     return head + "".join(f"{n}\t{a}\n" for n, a in rows)
 
 
 def main(argv: list[str]) -> int:
     path = OUT / "runs.tsv"
+    text = resolved_text(OUT)
+    if text is None:
+        raise SystemExit("the predictions commit is not complete (family_a, family_c and family_d)")
     if argv == ["--check"]:
-        ok = path.exists() and path.read_text() == template()
-        print("runs.tsv is the template" if ok else "runs.tsv is not what scripts/v3_runs.py writes")
+        ok = path.exists() and path.read_text() == text
+        print(
+            "runs.tsv is the template filled from the predictions" if ok else "runs.tsv is not what v3_runs.py writes"
+        )
         return int(not ok)
-    if argv == ["--resolve"]:
-        text = resolved_text(OUT)
-        if text is None:
-            raise SystemExit("the predictions commit is not complete (family_a, family_c and family_d)")
-        (OUT / "runs_resolved.tsv").write_text(text)
-        print(f"{len(text.splitlines()) - 1} runs in protocol/v3/runs_resolved.tsv")
-        return 0
     if argv:
         raise SystemExit(__doc__)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(template())
-    print(f"{len(template().splitlines()) - 2} runs in the template")
+    path.write_text(text)
+    print(f"{len(text.splitlines()) - 1} runs in protocol/v3/runs.tsv")
     return 0
 
 

@@ -80,19 +80,7 @@ def lines(path: Path) -> dict[str, list[str]]:
 
 @pytest.mark.parametrize("path", LISTS, ids=lambda p: str(p.relative_to(ROOT)))
 def test_every_run_of_a_run_list_parses(path, tmp_path):
-    if path == ROOT / "protocol" / "v3" / "runs.tsv":  # v3's template: parse it filled, with and without C1's levels
-        spec = importlib.util.spec_from_file_location("v3_runs", ROOT / "scripts" / "v3_runs.py")
-        v3 = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(v3)
-        levels = {"L": 24, "k_1": 1, "k_2": 4, "k_3": 16, "k_4": 64, "R1": 20, "R2": 42, "mix": 0.35}
-        filled = {}
-        for extra in ({"S1": None, "S2": None}, {"S1": 56, "S2": 60}):
-            filled |= dict(v3.resolve(path.read_text(), levels | extra))
-        runs = {name: args.split() for name, args in filled.items()}
-        assert len(runs) == 68
-    else:
-        runs = lines(path)
-    for name, (module, *args) in runs.items():
+    for name, (module, *args) in lines(path).items():
         assert hasattr(importlib.import_module(f"evidence.{module}"), "main")
         argv = [*args, "--out", str(tmp_path / name)]
         if module == "train":
@@ -142,3 +130,19 @@ def test_the_addenda_job_knows_the_run_list_s_settings():
     for passes, _, _ in cases.values():
         assert {f"{passes}_start", f"{passes}_frozen"} <= listed
         assert any(n.startswith(f"{passes}_samples_") for n in listed)
+
+
+def test_v3_s_run_template_parses_filled_with_and_without_c1_s_levels(tmp_path):
+    spec = importlib.util.spec_from_file_location("v3_runs", ROOT / "scripts" / "v3_runs.py")
+    v3 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(v3)
+    levels = {"L": 24, "k_1": 1, "k_2": 4, "k_3": 16, "k_4": 64, "R1": 20, "R2": 42, "mix": 0.35}
+    counts = []
+    for extra in ({"S1": None, "S2": None}, {"S1": 56, "S2": 60}):
+        rows = v3.resolve(v3.template(), levels | extra)
+        counts.append(len(rows))
+        for name, args in rows:
+            _, *argv = args.split()
+            ap = train.arguments()
+            train.checked(ap, ap.parse_args([*argv, "--out", str(tmp_path / name)]))
+    assert counts == [62, 68]
