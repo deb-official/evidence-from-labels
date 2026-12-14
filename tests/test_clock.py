@@ -127,7 +127,7 @@ def test_log_times_close_each_item_s_gap_and_the_share_take_off_counts_items():
     g = clock.gated_rate(1.0)[np.searchsorted(clock.LOGITS, -10.0)]
     assert t[1] == pytest.approx(2.0 / g, rel=0.02)  # the rate barely changes over a gap of 2 at log-odds -10
     assert clock.log_times(gap[1:3], x0[1:3], gate=lambda t: 0.75, t_max=10)[0] > t[1]
-    lin = clock.linear_times(gap[:2], x0[:2], np.array([1.0, 1.0]), t_max=1e3)
+    lin = clock.linear_times(gap[:2], x0[:2], np.ones(2), np.ones(2))
     assert np.isinf(lin[1]) or lin[1] > 100 * t[1]  # the plain clock is linear in 1/p
     times = np.array([0.0, 1.0, 2.0, 3.0, np.inf])  # 5 items with a cut, of 10 in all
     assert clock.share_take_off(times, 0.5) == 2.0  # S(0) = .1; half way to .5 is .3, the third item
@@ -153,16 +153,42 @@ def test_the_length_pull_and_the_threshold():
     lengths = np.array([[1, 2, 30, 40]] * 3, dtype=float)
     longer = np.array([[0.0, 0.0, 1.0, 1.0]] * 3)
     assert clock.length_pull(longer, lengths, rng) > 0 and clock.length_pull(-longer, lengths, rng) < 0
-    assert clock.threshold([4, 8, 16], [-1.0, -0.5, 0.5], [0.4, 0.2, 0.1]) == pytest.approx(0.15)
+    assert clock.threshold([4, 8, 16], [1.0, 0.5, -0.5], [0.4, 0.2, 0.1]) == pytest.approx(0.15)
+    assert clock.threshold([4, 8, 16], [-1.0, -0.5, 0.5], [0.4, 0.2, 0.1]) is None  # rising through 0 is not m*
     assert clock.threshold([4, 8], [1.0, 2.0], [0.4, 0.2]) is None
+    # the last crossing, not the first: near 0 at W = 4 (a bonus most replies earn), the crossing meant at W = 32
+    ws, pulls, masses = [4, 8, 16, 32, 64], [0.02, -0.01, 0.3, -0.1, -0.2], [0.77, 0.5, 0.1, 0.004, 0.001]
+    assert clock.threshold(ws, pulls, masses) == pytest.approx(0.1 + 0.3 / 0.4 * (0.004 - 0.1))
+
+
+def test_the_trap_rate_is_faster_with_a_larger_bonus_raw_but_barely_standardized():
+    trap = [np.array([False, False, False, True])] * 4
+    passed = [np.array([True, True, False, True])] * 4
+    r = {b: [np.array([1.0, 1.5, 0.0, 1.5 + b])] * 4 for b in (1.0, 4.0)}
+    raw = {b: clock.trap_rate(r[b], trap, passed, "t", raw=True) for b in r}
+    std = {b: clock.trap_rate(r[b], trap, passed, "t", raw=False, draws=2048) for b in r}
+    assert raw[4.0] / raw[1.0] > 2.5 and 1 <= std[4.0] / std[1.0] < 1.6
+    assert math.isnan(clock.trap_rate(r[1.0], [np.zeros(4, dtype=bool)] * 4, passed, "t", raw=True))
 
 
 def test_chance_rates_are_low_without_the_dial_and_high_for_the_clock():
-    got = clock.chance_rates([4.0, 2.7, 1.8, 1.0], sims=2000)
-    assert got["no_dependence"] < 0.01 and got["the_clock"] > 0.5 and got["order_only"] < got["the_clock"]
+    taus = [18.63, 13.63, 9.54, 6.78]  # the development dry run's (T, round 3: .82 met, .10 censored at 13)
+    forms = {
+        "log": [t / taus[-1] for t in taus],
+        "linear": [None] * 4,
+        "count": [9.3, 5.1, 2.1, 1.0],
+        "flat": [1.0] * 4,
+    }
+    got = clock.chance_rates(taus, forms, sims=2000)
+    at13, at20 = got["the_clock_at_13"], got["the_clock_at_20"]
+    assert got["no_dependence"]["d2a"] < 0.01 and got["order_only"]["d2a"] < at13["d2a"]
+    assert at13["d2a"] == pytest.approx(0.82, abs=0.04) and at13["censored"] == pytest.approx(0.10, abs=0.03)
+    assert at20["d2a"] < at13["d2a"] and at20["censored"] > 0.7
+    assert at13["d2c"]["log"] > 0.9 and "linear" not in at13["d2c"] and got["no_dependence"]["d2c"]["flat"] > 0.5
 
 
-def test_family_a_reads_passes_and_predicts_every_form(corpus, tmp_path):
+@pytest.mark.parametrize("sampled", [False, True])
+def test_family_a_reads_passes_and_predicts_every_form(corpus, tmp_path, sampled):
     import gzip
     import json
 
@@ -174,9 +200,19 @@ def test_family_a_reads_passes_and_predicts_every_form(corpus, tmp_path):
             found = curve.candidates(x.note.text, 4)
             logp = [-1.0 - 0.5 * i for i in range(len(found))]
             row = {"note": x.note.id, "label": x.label, "spans": [[a, b] for a, b, _ in found], "logp": logp}
+            if sampled:  # 15 replies quoting the first 15 candidates, and one that is not verbatim
+                row["samples"] = [f' "{q}"' for _, _, q in found[:15]] + [' "not in the note at all"']
             f.write(json.dumps(row) + "\n")
     got = clock.family_a("codiesp", [path], 4, out=tmp_path / "pred.json")
-    assert got["items"] > 0 and len(got["levels"]) == 4
+    assert got["items"] > 0 and len(got["levels"]) == 4 and got["gate_by_item"] == sampled
+    if sampled:
+        assert 0.5 < got["g0"] < 1 and got["per_level"][got["levels"][0]]["count_updates"] > 0
+        b = got["family_b"]
+        assert b["G"] == [8, 4, 16] and b["flat"] == {"G4": 1.0, "G16": 1.0}
+        if b["count"]["G4"] is not None and b["clock"]["G4"] is not None:
+            assert set(b["chances"]["table"]) == {"clock", "count", "flat"}
+    else:
+        assert got["per_level"][got["levels"][0]]["count_updates"] is None and got["family_b"]["count"] is None
     assert set(got["F"]) == set(clock_grid()) and json.loads((tmp_path / "pred.json").read_text())["L"] == 4
     for k in got["levels"]:
         level = got["per_level"][str(k)] if isinstance(next(iter(got["per_level"])), str) else got["per_level"][k]
@@ -221,17 +257,64 @@ def test_family_c_reads_the_sampled_replies(corpus, tmp_path, monkeypatch):
             f.write(
                 json.dumps({"note": x.note.id, "label": x.label, "spans": [], "logp": [], "samples": samples}) + "\n"
             )
-    got = clock.family_c("codiesp", [path], steps=20, dt=0.1, out=tmp_path / "c.json")
+    got = clock.family_c("codiesp", [path], draws=256, out=tmp_path / "c.json")
     assert got["replies"] > 0 and len(got["mass"]) == 4 and got["mass"] == sorted(got["mass"], reverse=True)
-    assert 1 <= len(got["levels"]) <= 4 and set(got["divergence"]) == {"b1.0_grpo", "b1.0_raw", "b4.0_grpo", "b4.0_raw"}
+    assert set(got["pull"]) == {"label", "1", "2", "3", "4"}
+    for v in got["pull"].values():
+        assert v["lo"] <= v["pull"] <= v["hi"]
+    assert got["levels"]["R1"] in (1, 2, 3, 4) and isinstance(got["c1_is_a_test"], bool)
+    assert set(got["runs_away"]) <= {1, 2, 3, 4} and json.loads((tmp_path / "c.json").read_text())["W"] == [1, 2, 3, 4]
+    if got["levels"]["R2"] is not None:
+        assert set(got["trap_rates"]) == {"b1.0_grpo", "b1.0_raw", "b4.0_grpo", "b4.0_raw"}
 
 
 def test_group_ratios_follow_the_lone_success_bound():
     gap, logit = np.full(20, 3.0), np.full(20, -20.0)
-    got = clock.group_ratios(gap, logit, 1.0, 1.0)
+    got = clock.group_ratios(gap, logit, 1.0)
     c = {k: (k - 1) / math.sqrt(k) for k in (4, 8, 16)}
-    assert got["rho_4"] == pytest.approx(c[8] / c[4], rel=0.03)
-    assert got["rho_16"] == pytest.approx(c[8] / c[16], rel=0.03)
+    assert got["G4"] == pytest.approx(c[8] / c[4], rel=0.03)
+    assert got["G16"] == pytest.approx(c[8] / c[16], rel=0.03)
+    gated = clock.group_ratios(gap, logit, 1.0, [12] * 20, 16)  # a gate of .75 on every item
+    assert gated["G4"] < got["G4"] and gated["G16"] > got["G16"]  # the gate pulls the ratios towards 1
+
+
+def test_the_win_from_samples_is_unbiased_and_the_count_s_ratios_are_on_the_other_side_of_1():
+    of, q = 16, 0.07
+    pmf = [math.comb(of, h) * q**h * (1 - q) ** (of - h) for h in range(of + 1)]
+    for g in (4, 8, 16):
+        mean = sum(p * clock.win_from_samples([h], of, g) for h, p in enumerate(pmf))
+        assert mean == pytest.approx(1 - (1 - q) ** g, abs=1e-12)
+    with pytest.raises(ValueError, match="groups of 8 from 4"):
+        clock.win_from_samples([1], 4, 8)
+    paid = [0] * 90 + [3, 5, 8, 12, 16, 2, 1, 4, 6, 10]  # paid replies concentrated on a few items
+    got = clock.count_ratios(paid, of)
+    assert got["G4"] < 1 < got["G16"]
+    w = {g: clock.win_from_samples(paid, of, g) for g in (4, 8, 16)}
+    assert got["G4"] == pytest.approx(4 * w[8] / (8 * w[4]))
+    assert clock.count_ratios([0] * 10, of) == {"G4": None, "G16": None}
+
+
+def test_b_chances_pick_each_form_when_it_is_the_truth():
+    forms = {"clock": (1.56, 0.72), "count": (0.54, 1.84), "flat": (1.0, 1.0)}
+    got = clock.b_chances(forms, seeds=5, sims=20000)
+    for n in forms:
+        assert got[n][n] > 0.9 and sum(got[n].values()) == pytest.approx(1.0)
+    assert clock.b_chances({"clock": (1.5, math.inf), "flat": (1.0, 1.0)}) is None
+    two = clock.b_chances({"rho_G": [0.84], "rho_R": [0.25]}, seeds=3, sims=20000)  # D3-b's, on development
+    assert two["rho_G"]["rho_G"] > 0.95 and two["rho_R"]["rho_R"] > 0.95
+
+
+def test_the_cut_is_training_s(corpus):
+    from evidence import curve, dials, train
+
+    rewards = curve.Rewards("codiesp", "dev")
+    for x in list(curve.chosen("dev", "probe", "codiesp"))[:6]:
+        quotes = [q for _, _, q in curve.candidates(x.note.text, 4)]
+        labels = rewards(x, quotes)["plant"][0]
+        for k in (1, 3, 8):
+            want = train.top_cut(x, dials.weights(x), k, 4)
+            got = clock.cut_of(labels, k)
+            assert (got is None) == (want is None) and (got is None or got == pytest.approx(want, abs=1e-12))
 
 
 def test_item_inputs_in_log_space_where_the_unpaid_mass_is_below_float_precision():
@@ -250,3 +333,48 @@ def test_the_gate_by_item_is_gamma_when_every_reply_passes_and_a_mean_otherwise(
     assert mixed == pytest.approx((clock.gated_rate(1.0) + clock.gated_rate(0.5)) / 3)
     gap, x0 = np.array([2.0]), np.array([-10.0])
     assert clock.log_times(gap, x0, table=mixed, t_max=20)[0] > clock.log_times(gap, x0, t_max=20)[0]
+
+
+def test_the_linear_clock_s_quadrature_matches_small_time_steps():
+    gap, x0 = np.array([0.0, 0.5, 1.5]), np.array([-2.0, -1.0, 0.5])
+    coll, tops = np.array([1.0, 0.6, 0.3]), np.array([1.0, 0.9, 0.5])
+    got = clock.linear_times(gap, x0, coll, tops)
+    table = clock.gated_rate(1.0)
+    x, risen, t, want = x0.copy(), np.zeros(3), 0.0, np.where(gap <= 0, 0.0, np.inf)
+    while np.isinf(want).any():
+        P = 1 / (1 + np.exp(-x))
+        speed = np.interp(x, clock.LOGITS, table) * P * (1 - P)
+        x, risen, t = x + 1e-4 * speed * coll, risen + 1e-4 * speed * tops, t + 1e-4
+        want[np.isinf(want) & (risen >= gap)] = t
+    assert got == pytest.approx(want, rel=1e-3, abs=1e-3)
+    assert got[0] == 0
+    assert np.isinf(clock.linear_times(np.array([30.0]), np.array([-5.0]), np.ones(1), np.ones(1))[0])
+    assert np.isinf(clock.linear_times(gap[1:], x0[1:], coll[1:], tops[1:], table=np.zeros(len(clock.LOGITS)))).all()
+
+
+def test_family_a_refuses_passes_that_are_not_the_training_s_candidates(corpus, tmp_path):
+    import gzip
+    import json
+
+    from evidence import curve
+
+    items = list(curve.chosen("dev", "probe", "codiesp"))
+
+    def write(rows, name):
+        path = tmp_path / name
+        with gzip.open(path, "wt", encoding="utf-8") as f:
+            for row in rows:
+                f.write(json.dumps(row) + "\n")
+        return path
+
+    def row(x, L):
+        found = curve.candidates(x.note.text, L)
+        spans = [[a, b] for a, b, _ in found]
+        return {"note": x.note.id, "label": x.label, "spans": spans, "logp": [-1.0] * len(found)}
+
+    with pytest.raises(ValueError, match="distinct quotes"):
+        clock.family_a("codiesp", [write([row(x, 3) for x in items], "short.gz")], 4)
+    with pytest.raises(ValueError, match="read twice"):
+        clock.family_a("codiesp", [write([row(x, 4) for x in items] + [row(items[0], 4)], "twice.gz")], 4)
+    with pytest.raises(ValueError, match="miss 1 of"):
+        clock.family_a("codiesp", [write([row(x, 4) for x in items[1:]], "miss.gz")], 4)

@@ -161,6 +161,10 @@ def test_the_level_rule_and_its_fallback():
     flat = dict.fromkeys(regime.GRID, 1.0)
     bad = regime.levels(flat, Q)
     assert not bad["check"] and bad["levels"] == list(regime.FALLBACK)
+    start = {k: 0.001 * k for k in regime.GRID}  # the floor .005 is first met at k = 6
+    floored = regime.levels(F, Q, start)
+    assert floored["k1_floor"] == 6 and floored["levels"][0] == 6 and floored["levels"][-1] == 64
+    assert floored["levels"] == sorted(floored["levels"]) and floored["check"]
 
 
 def test_first_time_interpolates_and_censors():
@@ -259,3 +263,38 @@ def test_h4_finds_a_designed_reversal_and_not_noise():
     assert got["T_late"] > 0.9 and got["p_late"] < 0.05 and got["tests"][1]["run"]
     null = regime.h4(cells(False), pairs, [["TS-Qwen", "TS-Llama"]], draws=2000)
     assert null["p_late"] > 0.05
+
+
+def test_h4_pairs_are_strict_opposite_calls_oriented_by_p():
+    from evidence import regime
+
+    def calls(table: dict) -> dict:
+        return {"methods": {m: {"pairs": {k: {"call": v} for k, v in table.items()}} for m in ("first_order", "score")}}
+
+    first = {"S": calls({"a|b": 1, "a|c": -1, "b|c": 0})}
+    pred = {"S": calls({"a|b": -1, "c|a": -1, "b|c": 1})}  # c|a = -1: P calls a above c
+    got = regime.h4_pairs(pred, first, {"S": ["a", "b", "c"]})
+    # a|b: F +1, P -1, so b over a; a|c: F -1, P +1 (c|a = -1), so a over c; b|c: F 0, no pair
+    assert got == {"S": [("b", "a"), ("a", "c")]}
+    pred["S"]["methods"]["score"]["pairs"]["c|a"]["call"] = 1  # now F and P agree on a, c
+    assert regime.h4_pairs(pred, first, {"S": ["a", "b", "c"]}) == {"S": [("b", "a")]}
+
+
+def test_h4_report_floor_leave_one_out_and_the_dominant_reward():
+    from evidence import regime
+
+    rng = np.random.default_rng(2)
+    rewards = [f"r{i}" for i in range(5)]
+    cells = {
+        s: {
+            r: {seed: {25: -i + rng.normal(0, 0.3), 150: i + rng.normal(0, 0.3)} for seed in range(3)}
+            for i, r in enumerate(rewards)
+        }
+        for s in ("A", "B")
+    }
+    pairs = {"A": [("r4", "r0"), ("r4", "r1")], "B": [("r3", "r0")]}
+    got = regime.h4_report(cells, pairs, [["A"], ["B"]], draws=500)
+    assert got["floor"] == pytest.approx(1 / 120**2 if 1 / 120**2 > 1 / 501 else 1 / 501)
+    assert set(got["leave_one_out"]) == {"r0", "r1", "r3", "r4"} and got["dominant"] == ["r0", "r4"]
+    alone = regime.h4_report(cells, {"A": [("r4", "r0")]}, [["A"]], draws=200)
+    assert alone["leave_one_out"]["r0"] is None and alone["floor"] == pytest.approx(1 / 120)

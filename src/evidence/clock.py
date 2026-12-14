@@ -277,23 +277,43 @@ def log_times(
     return out
 
 
+HORIZON = 1e4  # a form whose take-off is not within this many units predicts none (draft 4)
+POINTS = 4097  # Simpson's rule's points per item
+
+
 def linear_times(
-    gap: np.ndarray, logit0: np.ndarray, collisions: np.ndarray, t_max: float = 1e4, step: float = 0.05, k: int = K
+    gap: np.ndarray,
+    logit0: np.ndarray,
+    collisions: np.ndarray,
+    tops: np.ndarray,
+    table: np.ndarray | None = None,
+    horizon: float = HORIZON,
+    k: int = K,
 ) -> np.ndarray:
-    """The same under the plain gradient's clock, d logit/dt = Gamma_k(P)·P(1-P)·(h_A + h_B), with the collision
-    probabilities h_A + h_B held at pi_0's (collisions, per item)."""
-    gap, x = np.asarray(gap, dtype=float), np.asarray(logit0, dtype=float).copy()
+    """Each item's predicted time to be paid under the plain gradient's clock (T, round 3, section 3): the paid set's
+    log-odds x move at r(x)·P(1-P)·(h_A + h_B) and the gap closes at r(x)·P(1-P)·(w_p + w_u), r the log clock's rate
+    (table, the gate by item; Gamma_k without one), h_A + h_B the collision probabilities (collisions) and w_p + w_u
+    the top candidates' shares inside and outside the paid set (tops), both held at pi_0's. The gap closes when x has
+    risen by gap·collisions/tops, so the time is the integral of dx over that rise of 1/(r·P(1-P)·collisions), here by
+    Simpson's rule, with no time step; 0 for an item paid at the start and inf for one not paid within horizon."""
+    gap, x0 = np.asarray(gap, dtype=float), np.asarray(logit0, dtype=float)
+    coll, tops = np.asarray(collisions, dtype=float), np.asarray(tops, dtype=float)
+    rate = gated_rate(1.0, k) if table is None else table
     out = np.where(gap <= 0, 0.0, np.inf)
-    risen = np.zeros(len(gap))
-    table = gated_rate(1.0, k)
-    t = 0.0
-    while t < t_max and np.isinf(out).any():
-        P = 1 / (1 + np.exp(-x))
-        rate = np.interp(x, LOGITS, table) * P * (1 - P) * collisions
-        x += step * rate
-        risen += step * rate
-        t += step
-        out[np.isinf(out) & (risen >= gap)] = t
+    todo = np.flatnonzero(gap > 0)
+    if not len(todo):
+        return out
+    rise = gap[todo] * coll[todo] / tops[todo]
+    u = np.linspace(0.0, 1.0, POINTS)
+    x = x0[todo, None] + rise[:, None] * u[None, :]
+    P = 1 / (1 + np.exp(-x))
+    speed = np.interp(x, LOGITS, rate) * P * (1 - P) * coll[todo, None]
+    with np.errstate(divide="ignore"):
+        f = np.where(speed > 0, 1 / np.where(speed > 0, speed, 1.0), np.inf)
+    w = np.ones(POINTS)
+    w[1:-1:2], w[2:-1:2] = 4.0, 2.0
+    t = rise / (3 * (POINTS - 1)) * (f @ w)
+    out[todo] = np.where(t <= horizon, t, np.inf)
     return out
 
 
@@ -331,48 +351,107 @@ def length_pull(rewards: np.ndarray, lengths: np.ndarray, rng: np.random.Generat
 
 
 def threshold(ws: Sequence[int], pulls: Sequence[float], masses: Sequence[float]) -> float | None:
-    """m*: the trap mass at which the length pull changes sign, from W's in increasing order with their pulls and
-    masses, by linear interpolation of the mass between the two W's around the first sign change; None if none."""
-    for i in range(1, len(ws)):
+    """m*: the trap mass at the last change of the length pull from above 0 to at or below 0 as W grows (W's in
+    increasing order with their pulls and masses), by linear interpolation of the mass between the two W's; None if
+    there is none. The last, as the pull is near 0 at both ends (a bonus most replies earn is no trap; T, round 3)."""
+    for i in range(len(ws) - 1, 0, -1):
         a, b = pulls[i - 1], pulls[i]
-        if (a > 0) != (b > 0):
+        if a > 0 >= b:
             return float(masses[i - 1] + (0 - a) / (b - a) * (masses[i] - masses[i - 1]))
     return None
 
 
+def trap_rate(
+    rewards: Sequence[np.ndarray],
+    trap: Sequence[np.ndarray],
+    passed: Sequence[np.ndarray],
+    seed: str,
+    raw: bool,
+    draws: int = 4096,
+) -> float:
+    """D3-b's rate: the trap class's log-odds rate at the start, over the items whose sampled replies hold a trap reply
+    and a passing reply that is not one, the mean of the trap replies' mean a_K less the other passing replies'
+    (raw: of the rewards themselves). The ratio of divergence times, b = 4 to b = 1, is the inverse ratio of these
+    rates at b = 1 and b = 4 while the class is rare (T, round 3, section 5)."""
+    out = []
+    for i, (v, t, ok) in enumerate(zip(rewards, trap, passed, strict=True)):
+        o = ok & ~t
+        if t.any() and o.any():
+            v = np.asarray(v, dtype=float)
+            a = v if raw else advantage(v, np.full(len(v), 1 / len(v)), rng_of(seed, i), K, EPS, draws)
+            out.append(float(a[t].mean() - a[o].mean()))
+    return float(np.mean(out)) if out else math.nan
+
+
+HORIZON_UPDATES = 450  # the runs' length: a take-off later than this is censored
+ANCHORS = (
+    13.0,
+    20.0,
+)  # updates per unit for the chance rates' clock nulls: D2b's constant, and the one reported beside
+
+
 def chance_rates(
-    ratios: Sequence[float], seeds: int = 5, factor: float = 1.5, sims: int = 20_000, seed: int = 20261214
-) -> dict[str, float]:
-    """Section 5: the chance that D2a is met (Page's trend at .05 and every ratio of seed-median take-offs to the
-    densest level's within the factor of the predicted ratios) under three nulls: no dependence on the dial (times
-    log-normal, median 30, log-SD .35); the right order with seed-median sizes log-uniform over 15 to 120 updates and
-    per-run log-SD .3; and the predictor itself (the densest level at 30 updates) with per-run log-SD .3. ratios: the
-    predicted take-off of each level over the densest one's, levels from sparse to dense (the last is 1)."""
+    taus: Sequence[float],
+    forms: dict[str, Sequence[float | None]] | None = None,
+    seeds: int = 5,
+    factor: float = 1.5,
+    sims: int = 20_000,
+    seed: int = 20261214,
+    horizon: float = HORIZON_UPDATES,
+    anchors: Sequence[float] = ANCHORS,
+) -> dict[str, dict]:
+    """Section 5: under each null, the chance that D2a is met (Page's trend at .05 on the take-offs and every ratio of
+    seed-median take-offs to the densest level's within the factor of the log clock's), the share of experiments with a
+    censored run, and D2c's chance of choosing each form (forms: each form's predicted ratios, levels from sparse to
+    dense, the last 1; a form with a ratio that is not finite is not scored). The nulls: no dependence on the dial
+    (times log-normal, median 30, log-SD .35); the right order with seed-median sizes log-uniform over 15 to 120
+    updates and per-run log-SD .3; and the predictor itself at anchor·tau_k updates for each anchor, per-run log-SD
+    .3, censored at the horizon. taus: the log clock's take-off at each level, sparse to dense."""
     from evidence.regime import page_critical
 
-    L, _ = page_critical(len(ratios), seeds)
+    L, _ = page_critical(len(taus), seeds)
     rng = np.random.default_rng(seed)
-    target = np.log(np.asarray(ratios, dtype=float))
-    n = len(ratios)
-
-    def met(times: np.ndarray) -> bool:  # times: seeds x levels
-        ranks = np.argsort(np.argsort(-times, axis=1), axis=1) + 1  # rank 1 for the latest: falls as k rises
-        if (ranks * np.arange(1, n + 1)).sum() < L:
-            return False
-        med = np.median(times, axis=0)
-        return bool(np.all(np.abs(np.log(med / med[-1]) - target) <= math.log(factor)))
-
-    out = {}
+    taus = np.asarray(taus, dtype=float)
+    target = np.log(taus / taus[-1])
+    n = len(taus)
+    scored = {}
+    for name, pred in (forms or {}).items():
+        if pred is not None and all(v is not None and math.isfinite(v) and v > 0 for v in pred):
+            scored[name] = np.log(np.asarray(pred, dtype=float))
     nulls = {
         "no_dependence": lambda: np.exp(rng.normal(math.log(30), 0.35, (seeds, n))),
         "order_only": lambda: (
             np.sort(np.exp(rng.uniform(math.log(15), math.log(120), n)))[::-1][None, :]
             * np.exp(rng.normal(0, 0.3, (seeds, n)))
         ),
-        "the_clock": lambda: 30 * np.exp(target)[None, :] * np.exp(rng.normal(0, 0.3, (seeds, n))),
+        **{
+            f"the_clock_at_{a:g}": (lambda a=a: a * taus[None, :] * np.exp(rng.normal(0, 0.3, (seeds, n))))
+            for a in anchors
+        },
     }
+    out = {}
     for name, draw in nulls.items():
-        out[name] = float(np.mean([met(draw()) for _ in range(sims)]))
+        met = censored = 0
+        picks = dict.fromkeys(scored, 0)
+        for _ in range(sims):
+            t = draw()
+            t = np.where(t > horizon, np.inf, t)
+            u = -t  # the latest run ranks first: a trend that falls as k rises
+            ranks = (u[:, None, :] < u[:, :, None]).sum(2) + ((u[:, None, :] == u[:, :, None]).sum(2) + 1) / 2
+            med = np.median(t, axis=0)
+            finite = bool(np.isfinite(med).all())
+            censored += bool(np.isinf(t).any())
+            obs = np.log(med / med[-1]) if finite else None
+            if (ranks * np.arange(1, n + 1)).sum() >= L and finite:
+                met += bool(np.all(np.abs(obs - target) <= math.log(factor)))
+            if finite and scored:
+                err = {f: float(((obs[:-1] - v[:-1]) ** 2).sum()) for f, v in scored.items()}
+                picks[min(err, key=err.get)] += 1
+        out[name] = {
+            "d2a": met / sims,
+            "censored": censored / sims,
+            "d2c": {f: c / sims for f, c in picks.items()},  # the rest of the draws: no choice (a censored median)
+        }
     return out
 
 
@@ -401,6 +480,13 @@ def item_inputs(lp: np.ndarray, paid: np.ndarray) -> dict[str, float] | None:
     }
 
 
+def cut_of(labels: np.ndarray, k: int) -> float | None:
+    """train.top_cut from the label reward of every candidate of the item: the k-th best value, ties kept; None if
+    the label reward pays no candidate."""
+    order = np.sort(labels)[::-1]
+    return None if not len(order) or order[0] <= 0 else float(order[min(k, len(order)) - 1])
+
+
 def paid_sets(labels: np.ndarray, ks: Sequence[int]) -> dict[int, np.ndarray]:
     """The topk arm's paid candidates for each k, from the label reward of every candidate of the item (curve's plant,
     over the same candidates as train.top_cut's): those at or above the k-th best value, ties kept; none if the label
@@ -416,6 +502,36 @@ def paid_sets(labels: np.ndarray, ks: Sequence[int]) -> dict[int, np.ndarray]:
     return out
 
 
+def quarter_ratio(gap: np.ndarray, times: np.ndarray) -> float | None:
+    """A4b's ratio: among the items with a positive gap, ordered by gap, the median time of the second quarter over
+    the first quarter's; None with fewer than 8 such items, inf if the second quarter's median is censored."""
+    gap, times = np.asarray(gap, dtype=float), np.asarray(times, dtype=float)
+    keep = gap > 0
+    order = np.argsort(gap[keep], kind="stable")
+    t = times[keep][order]
+    q = len(t) // 4
+    if q < 2:
+        return None
+    first, second = float(np.median(t[:q])), float(np.median(t[q : 2 * q]))
+    if not math.isfinite(first):
+        return None
+    return math.inf if not math.isfinite(second) else (second / first if first > 0 else None)
+
+
+def check_candidates(d: dict, text: str, L: int, where: object = "") -> None:
+    """Draft 4's input check: a pass's quotes for an item are exactly curve.candidates(text, L)'s, every run of 1 to L
+    words (so the pass was run at the training's --top-words), each quote at least once."""
+    from evidence import curve
+
+    got = {" ".join(text[a:b].split()) for a, b in d["spans"]}
+    want = {q for _, _, q in curve.candidates(text, L)}
+    if got != want:
+        raise ValueError(
+            f"{where}: note {d['note']} has {len(got)} distinct quotes, {len(got - want)} of them not a run of 1 to"
+            f" {L} words, where curve.candidates gives {len(want)}"
+        )
+
+
 def family_a(task: str, files: Sequence, L: int, out=None) -> dict:
     """Family A's levels and predictions from the setting's passes: each grid k's mean first-order term and score
     (regime.levels' inputs, the topk arm scored by dials as training pays it), the levels, and per level the log clock's
@@ -425,20 +541,29 @@ def family_a(task: str, files: Sequence, L: int, out=None) -> dict:
     import gzip
     import json
 
-    from evidence import curve, regime, score
+    from evidence import curve, dials, regime, score
     from evidence.prompt import STARTED, parse
 
     xs = {(x.note.id, x.label): x for x in curve.chosen("dev", "probe", task)}
     cand = curve.Rewards(task, "dev")
-    per_k: dict[int, dict[str, list]] = {k: {"F": [], "Q": [], "inputs": []} for k in regime.GRID}
+    replies: list[tuple] = []  # per item read: (item, its sampled replies, its label reward per candidate)
+    per_k: dict[int, dict[str, list]] = {k: {"F": [], "Q": [], "inputs": [], "start": []} for k in regime.GRID}
     n_items = 0
     passes: list[int] = []  # per item read, how many of its sampled replies pass the gate
     sampled = set()
+    read: set[tuple[str, str]] = set()
     for f in files:
         with gzip.open(f, "rt", encoding="utf-8") as fh:
             for line in fh:
                 d = json.loads(line)
-                x = xs[d["note"], d.get("label", d.get("code"))]
+                item = (d["note"], d.get("label", d.get("code")))
+                if item not in xs:
+                    raise ValueError(f"{f}: an item the probe does not hold")
+                if item in read:
+                    raise ValueError(f"{f}: an item read twice")
+                read.add(item)
+                x = xs[item]
+                check_candidates(d, x.note.text, L, f)
                 got = regime.read_candidates(d, x, cand)
                 if got is None:
                     continue
@@ -447,6 +572,7 @@ def family_a(task: str, files: Sequence, L: int, out=None) -> dict:
                 sampled.add(len(samples))
                 passes.append(sum(score.gate(parse(STARTED + t), x) for t in samples))
                 lp, scored = got
+                replies.append((x, samples, scored["plant"][0]))
                 s = scored["human"][0]
                 sets = paid_sets(scored["plant"][0], regime.GRID)
                 for k in regime.GRID:
@@ -461,17 +587,29 @@ def family_a(task: str, files: Sequence, L: int, out=None) -> dict:
                         per_k[k]["Q"].append(float(w @ s))
                     key = f"{d['note']}\t{d.get('label', d.get('code'))}"
                     per_k[k]["inputs"].append((key, item_inputs(lp, paid) if paid.any() else "uncut"))
+                    share = math.exp(logsumexp(lp[paid]) - logsumexp(lp)) if paid.any() else 0.0
+                    per_k[k]["start"].append(share)  # pi_0's paid share among the candidates
+    if read != set(xs):
+        raise ValueError(f"the passes miss {len(set(xs) - read)} of the probe's {len(xs)} items")
     F = {k: float(np.mean(v["F"])) for k, v in per_k.items()}
     Q = {k: float(np.mean(v["Q"])) for k, v in per_k.items()}
-    chosen = regime.levels(F, Q)
+    start = {k: float(np.mean(v["start"])) for k, v in per_k.items()}
+    chosen = regime.levels(F, Q, start)
     if len(sampled) != 1:
         raise ValueError(f"the passes give {sorted(sampled)} sampled replies per item: one number is needed")
     of = sampled.pop()
     table = item_gate_rate(passes, of) if of else None  # no samples: no gate (a test's passes)
     g0 = float(np.mean(passes)) / of if of else 1.0
     result: dict = {"task": task, "L": L, "gate_by_item": bool(of), "g0": g0, "items": n_items, "F": F, "Q": Q}
+    result["start_share"] = start
     result |= {**chosen, "per_level": {}}
+    weights = [dials.weights(x) for x, _, _ in replies]
     for k in chosen["levels"]:
+        topk = {"top_k": k, "top_words": L}
+        h = [  # per item read, how many of its sampled replies training's topk reward pays (2: gate passed, cut met)
+            sum(score.reward("topk", x, STARTED + t, w, setting=topk, cut=cut_of(labels, k)) == 2.0 for t in texts)
+            for (x, texts, labels), w in zip(replies, weights, strict=True)
+        ]
         rows = [r for _, r in per_k[k]["inputs"]]
         keyed = [(key, r) for key, r in per_k[k]["inputs"] if r != "uncut"]
         cut = [r for _, r in keyed]
@@ -482,28 +620,60 @@ def family_a(task: str, files: Sequence, L: int, out=None) -> dict:
         gap = np.array([r["gap"] for r in ins] + [0.0] * paid0)
         logit = np.array([r["logit"] for r in ins] + [10.0] * paid0)
         coll = np.array([r["collisions"] for r in ins] + [1.0] * paid0)
+        tops = np.array([r["tops"] for r in ins] + [1.0] * paid0)
         t_log = log_times(gap, logit, table=table)
         t_nogate = log_times(gap, logit)
         t_g0 = log_times(gap, logit, gate=lambda t: g0)
-        t_lin = linear_times(gap, logit, coll)
+        t_lin = linear_times(gap, logit, coll, tops, table=table)
         result["per_level"][k] = {
             "s_max": s_max,
             "tau_log": share_take_off(t_log, s_max),
             "tau_log_no_gate": share_take_off(t_nogate, s_max),  # D2b's: the convention 13 was fitted under
             "tau_log_g0": share_take_off(t_g0, s_max),
             "tau_linear": share_take_off(t_lin, s_max),
-            "count_updates": count_take_off(np.array([r["win"] for r in ins] or [0.0]), YES_GROUPS, COUNT),
+            # the count over every yes item read (one with no cut never wins), from the sampled replies training
+            # pays; beside it, from pi_0's own mass on the paid candidates' strings
+            "count_updates": count_take_off(np.array([win_from_samples(h, of)]), YES_GROUPS, COUNT) if of else None,
+            "count_updates_own_mass": count_take_off(
+                np.array([r["win"] for r in ins] + [0.0] * (len(rows) - len(ins))), YES_GROUPS, COUNT
+            ),
             "item_times_log": dict(zip(keys, t_log.tolist(), strict=True)),
+            "item_times_linear": dict(zip(keys, t_lin.tolist(), strict=True)),
+            "item_gaps": dict(zip(keys, gap.tolist(), strict=True)),
+            # A4b's predictions: the median time of the second quarter of the items by gap over the first's, among
+            # the items not paid at the start (the runs' test items are read from V's runs; the tally recomputes it on
+            # them from these per-item times); the count's is 1
+            "a4b": {"log": quarter_ratio(gap, t_log), "linear": quarter_ratio(gap, t_lin), "count": 1.0},
         }
         if k == chosen["levels"][2]:  # family B's level, k_3
-            result["family_b"] = {"level": k, **group_ratios(gap, logit, s_max, g0)}
+            forms = {
+                "clock": group_ratios(gap, logit, s_max, passes, of),
+                "count": count_ratios(h, of) if of else None,
+                "flat": {f"G{g}": 1.0 for g in SIZES},
+            }
+            listed = {n: [f[f"G{g}"] for g in SIZES] for n, f in forms.items() if f is not None}
+            ok = len(listed) == len(forms) and all(v is not None for r in listed.values() for v in r)
+            result["family_b"] = {
+                "level": k,
+                "G": [K, *SIZES],
+                **forms,
+                "chances": {"seeds": 5, "sd": B_SD, "table": b_chances(listed) if ok else None},
+            }
     dense = result["per_level"][chosen["levels"][-1]]
-    for form in ("tau_log", "tau_linear", "count_updates"):
+    for form in ("tau_log", "tau_linear", "count_updates", "count_updates_own_mass"):
         base = dense[form]
-        ok = 0 < base < math.inf
+        ok = base is not None and 0 < base < math.inf
         result[f"ratios_{form}"] = [result["per_level"][k][form] / base if ok else None for k in chosen["levels"]]
-    finite = all(r is not None and math.isfinite(r) for r in result["ratios_tau_log"])
-    result["chance_rates"] = chance_rates(result["ratios_tau_log"]) if finite else None
+    taus = [result["per_level"][k]["tau_log"] for k in chosen["levels"]]
+    finite = all(0 < t < math.inf for t in taus)
+    forms = {
+        "log": result["ratios_tau_log"],
+        "linear": result["ratios_tau_linear"],
+        "count": result["ratios_count_updates"],
+        "flat": [1.0] * len(taus),
+    }
+    result["d2c_forms"] = forms
+    result["chance_rates"] = chance_rates(taus, forms) if finite else None
     if out is not None:
         from pathlib import Path
 
@@ -514,38 +684,21 @@ def family_a(task: str, files: Sequence, L: int, out=None) -> dict:
 # -- the predictions commit: family C from a setting's passes ----------------------------------------------------------
 
 WS = tuple(range(4, 65, 2))  # the trap lengths read
-GAP = 0.5  # divergence: the trap share above the control's by this share of the trap share that can be reached
+PULL_DRAWS, PULL_BOOTS = 4096, 2000  # a_K's groups per item; the item resamples of the pull's interval
+SUPPRESSED_MASS = 0.002  # a level is predicted suppressed only above this mass (the count's 35 wins within 140 updates)
+TRAP_REPLIES = 8  # S2's fewest trap replies
 
 
-def _divergence(
-    rewards: list[np.ndarray],
-    control: list[np.ndarray],
-    long: list[np.ndarray],
-    raw: bool,
-    steps: int,
-    dt: float,
-    seed: str,
-) -> float:
-    """The first time at which the mean over items of the trap set's mass, on paths over each item's sampled replies
-    (each of weight 1/n at the start), under the trap reward exceeds that under the control reward by GAP times the
-    share of items whose samples hold a trap reply (on the samples, no other item can reach the trap)."""
-    shares = []
-    for which in (rewards, control):
-        total = np.zeros(steps + 1)
-        for i, (v, m) in enumerate(zip(which, long, strict=True)):
-            pi0 = np.full(len(v), 1 / len(v))
-            got = path(v, pi0, np.zeros(len(v)), {"long": m}, steps, rng_of(seed, i), dt=dt, draws=256, raw=raw)
-            total += got["long"]
-        shares.append(total / len(which))
-    reachable = float(np.mean([m.any() for m in long]))
-    t = reaches(np.arange(steps + 1) * dt, shares[0] - shares[1], GAP * reachable) if reachable else None
-    return math.inf if t is None else t
-
-
-def family_c(task: str, files: Sequence, bonus: float = 1.0, steps: int = 200, dt: float = 0.05, out=None) -> dict:
-    """Family C's levels and predictions from the setting's passes, on their sampled replies begun as yes: m(W), the
-    trap reward's length pull at each W, m*, the four levels, and at the level just above m* the divergence times
-    under b = bonus and b = 4 bonus, with group-standardized advantages and with raw rewards (rho_G, rho_R)."""
+def family_c(task: str, files: Sequence, bonus: float = 1.0, draws: int = PULL_DRAWS, out=None) -> dict:
+    """Family C from the setting's passes, on their sampled replies begun as yes (draft 4: descriptive). For the label
+    reward alone and for the trap reward at each W: the length pull, the mean over items of Cov(a_K, words quoted), a_K
+    with the same draws for every W (the generator seeded by the item), with its 95% percentile interval over item
+    resamples (seed "v3/pull"); the trap mass m(W), the share of replies that pass the gate with at least W words
+    quoted; m*; the levels R1 (the largest pull), R2 (the largest W predicted to run away: its interval above 0), S1
+    (the smallest W predicted suppressed: its interval below 0, at mass >= SUPPRESSED_MASS) and S2 (a W predicted
+    suppressed at the mass nearest, on the log scale, a third of S1's, with at least TRAP_REPLIES trap replies);
+    whether C1 is a test (S1 and S2 exist); at R2, D3-b's start-rate ratios rho_G and rho_R, b to 4b; and each level's
+    F^G beside the label reward's."""
     import gzip
     import json
 
@@ -554,7 +707,7 @@ def family_c(task: str, files: Sequence, bonus: float = 1.0, steps: int = 200, d
     from evidence.prompt import STARTED, parse
 
     xs = {(x.note.id, x.label): x for x in curve.chosen("dev", "probe", task)}
-    replies = []  # per item: (item, texts, lengths, passed)
+    replies = []  # per item: (item, texts, lengths, passed, human score)
     for f in files:
         with gzip.open(f, "rt", encoding="utf-8") as fh:
             for line in fh:
@@ -566,79 +719,100 @@ def family_c(task: str, files: Sequence, bonus: float = 1.0, steps: int = 200, d
                 parsed = [parse(t) for t in texts]
                 n = np.array([sum(len(words(q)) for q in r.quotes) for r in parsed], dtype=float)
                 ok = np.array([score.gate(r, x) for r in parsed])
-                replies.append((x, texts, n, ok))
-    total = sum(len(t) for _, t, _, _ in replies)
-    rng = rng_of("family_c", task)
-    masses, pulls = [], []
-    for w in WS:
-        masses.append(sum(int(((n >= w) & ok).sum()) for _, _, n, ok in replies) / total)
-        setting = {"trap_words": w, "trap_bonus": bonus}
-        r = [
-            np.array([score.reward("trap", x, t, dials.weights(x), setting=setting) for t in ts])
-            for x, ts, _, _ in replies
+                s = np.array([score.char_f1(r.quotes, x) for r in parsed])
+                replies.append((x, texts, n, ok, s))
+    if not replies:
+        raise ValueError("no sampled replies in the passes")
+    total = sum(len(t) for _, t, _, _, _ in replies)
+    weights = [dials.weights(x) for x, *_ in replies]
+
+    def rewards_of(arm: str, setting: dict | None = None) -> list[np.ndarray]:
+        return [
+            np.array([score.reward(arm, x, t, w, setting=setting) for t in ts])
+            for (x, ts, *_), w in zip(replies, weights, strict=True)
         ]
-        pulls.append(
-            float(
-                np.mean(
-                    [length_pull(v[None, :], n[None, :], rng, 256) for v, (_, _, n, _) in zip(r, replies, strict=True)]
-                )
-            )
-        )
+
+    def per_item_pull(rewards: list[np.ndarray]) -> np.ndarray:
+        out = np.empty(len(replies))
+        for i, (v, (x, _, n, _, _)) in enumerate(zip(rewards, replies, strict=True)):
+            out[i] = length_pull(v[None, :], n[None, :], rng_of("v3/pull", x.note.id, x.label), draws)
+        return out
+
+    label = rewards_of("plant")
+    cols = {"label": per_item_pull(label)}
+    masses, trap_counts = [], []
+    for w in WS:
+        trap_counts.append(sum(int(((n >= w) & ok).sum()) for _, _, n, ok, _ in replies))
+        masses.append(trap_counts[-1] / total)
+        cols[w] = per_item_pull(rewards_of("trap", {"trap_words": w, "trap_bonus": bonus}))
+    names = list(cols)
+    M = np.stack([cols[c] for c in names], axis=1)  # items x (label, W...)
+    boot = rng_of("v3/pull", "items").integers(0, len(replies), size=(PULL_BOOTS, len(replies)))
+    means = M[boot].mean(1)  # resamples x columns
+    lo, hi = np.percentile(means, 2.5, axis=0), np.percentile(means, 97.5, axis=0)
+    diff = means[:, 1:] - means[:, :1]
+    pull = {
+        str(c): {"pull": float(M[:, j].mean()), "lo": float(lo[j]), "hi": float(hi[j])} for j, c in enumerate(names)
+    }
+    for j, c in enumerate(names[1:]):
+        pull[str(c)]["minus_label"] = [float(np.percentile(diff[:, j], q)) for q in (2.5, 97.5)]
+    pulls = [pull[str(w)]["pull"] for w in WS]
     m_star = threshold(WS, pulls, masses)
-
-    def nearest(goal: float) -> int:
-        return min(WS, key=lambda w: abs(math.log(max(masses[WS.index(w)], 1e-9)) - math.log(goal)))
-
-    if m_star is not None and m_star > 0:
-        chosen = []
-        for f in (10, 3, 1 / 3, 1 / 10):  # from the most mass to the least, each a longer W than the one before
-            w = nearest(m_star * f)
-            if chosen and w <= chosen[-1]:
-                w = next((v for v in WS if v > chosen[-1]), None)
-            if w is None:
-                break
-            chosen.append(w)
-        fallback = len(chosen) < 4
-    if m_star is None or m_star <= 0 or fallback:
-        chosen = [next((w for w in WS if masses[WS.index(w)] <= g), WS[-1]) for g in (0.10, 0.03, 0.01, 0.001)]
-        fallback = True
-        if len(set(chosen)) < 4:
-            chosen = sorted(set(chosen))
-    result = {
+    runs_away = [w for w in WS if pull[str(w)]["lo"] > 0]
+    suppressed = [w for w, m in zip(WS, masses, strict=True) if pull[str(w)]["hi"] < 0 and m >= SUPPRESSED_MASS]
+    r1 = max(WS, key=lambda w: pull[str(w)]["pull"])
+    r2 = max(runs_away, default=None)
+    s1 = min(suppressed, default=None)
+    s2 = None
+    if s1 is not None:
+        goal = masses[WS.index(s1)] / 3
+        ok2 = [w for w in suppressed if w != s1 and trap_counts[WS.index(w)] >= TRAP_REPLIES]
+        s2 = min(ok2, key=lambda w: abs(math.log(masses[WS.index(w)]) - math.log(goal)), default=None)
+    test = s1 is not None and s2 is not None
+    levels = {"R1": r1, "R2": r2, **({"S1": s1, "S2": s2} if test else {})}
+    result: dict = {
         "task": task,
         "bonus": bonus,
+        "items": len(replies),
         "replies": total,
         "W": list(WS),
         "mass": masses,
-        "pull": pulls,
+        "trap_replies": trap_counts,
+        "pull": pull,
         "m_star": m_star,
-        "levels": chosen,
-        "fallback": fallback,
+        "runs_away": runs_away,
+        "suppressed": suppressed,
+        "c1_is_a_test": test,
+        "levels": levels,
+        "b4_level": r2,
     }
-    # the level just above m*: the longest W whose mass is still at least m* (chosen is in increasing W)
-    above = max((w for w in chosen if m_star is not None and masses[WS.index(w)] >= m_star), default=chosen[0])
-    long = [(n >= above) & ok for _, _, n, ok in replies]
-    control = [np.array([score.reward("plant", x, t, dials.weights(x)) for t in ts]) for x, ts, _, _ in replies]
-    times = {}
-    for b in (bonus, 4 * bonus):
-        setting = {"trap_words": above, "trap_bonus": b}
-        trap_r = [
-            np.array([score.reward("trap", x, t, dials.weights(x), setting=setting) for t in ts])
-            for x, ts, _, _ in replies
-        ]
-        for raw in (False, True):
-            times[b, raw] = _divergence(trap_r, control, long, raw, steps, dt, f"c/{b}/{raw}")
-
-    def ratio(raw: bool) -> float | None:
-        a, b = times[4 * bonus, raw], times[bonus, raw]
-        return a / b if 0 < b < math.inf and a < math.inf else None
-
-    result |= {
-        "rho_level": above,
-        "divergence": {f"b{b}_{'raw' if raw else 'grpo'}": v for (b, raw), v in times.items()},
-        "rho_G": ratio(False),
-        "rho_R": ratio(True),
-    }
+    rng = rng_of("v3/start", task)
+    f_label = [start_rate(v, np.full(len(v), 1 / len(v)), s, rng) for v, (*_, s) in zip(label, replies, strict=True)]
+    result["F_label"] = float(np.mean(f_label))
+    result["F"] = {}
+    for name, w in levels.items():
+        if w is None:
+            continue
+        r = rewards_of("trap", {"trap_words": w, "trap_bonus": bonus})
+        fs = [start_rate(v, np.full(len(v), 1 / len(v)), s, rng) for v, (*_, s) in zip(r, replies, strict=True)]
+        result["F"][name] = float(np.mean(fs))
+    if r2 is not None:
+        trap = [(n >= r2) & ok for _, _, n, ok, _ in replies]
+        passed = [ok for _, _, _, ok, _ in replies]
+        rates = {}
+        for b in (bonus, 4 * bonus):
+            r = rewards_of("trap", {"trap_words": r2, "trap_bonus": b})
+            for raw in (False, True):
+                rates[b, raw] = trap_rate(r, trap, passed, "v3/trap", raw)
+        result["trap_rates"] = {f"b{b}_{'raw' if raw else 'grpo'}": v for (b, raw), v in rates.items()}
+        for raw, key in ((False, "rho_G"), (True, "rho_R")):
+            small, large = rates[bonus, raw], rates[4 * bonus, raw]
+            result[key] = small / large if large and math.isfinite(small) and math.isfinite(large) else None
+        two = {k: [result[k]] for k in ("rho_G", "rho_R")}
+        ok = all(v[0] is not None and v[0] > 0 for v in two.values())
+        result["d3b_chances"] = {"seeds": 3, "sd": B_SD, "table": b_chances(two, seeds=3) if ok else None}
+    else:
+        result |= {"trap_rates": None, "rho_G": None, "rho_R": None, "d3b_chances": None}
     if out is not None:
         from pathlib import Path
 
@@ -646,13 +820,65 @@ def family_c(task: str, files: Sequence, bonus: float = 1.0, steps: int = 200, d
     return result
 
 
-def group_ratios(gap: np.ndarray, logit: np.ndarray, s_max: float, gate: float, sizes=(4, 16)) -> dict[str, float]:
-    """Family B: the log clock's take-off with groups of each size against groups of K, at one level, with no constant
-    (equal replies per update leave the per-item clock's time unit alone)."""
-    base = share_take_off(log_times(gap, logit, gate=lambda t: gate, k=K), s_max)
-    if not 0 < base < math.inf:  # the level is paid at the start, or never: no ratio
-        return {f"rho_{k}": None for k in sizes}
-    return {f"rho_{k}": share_take_off(log_times(gap, logit, gate=lambda t: gate, k=k), s_max) / base for k in sizes}
+SIZES = (4, 16)  # family B's group sizes G, against groups of K
+B_SD, B_SIMS = 0.3, 200_000  # the chance table's per-run log-SD and draws
+
+
+def group_ratios(
+    gap: np.ndarray, logit: np.ndarray, s_max: float, passes: Sequence[int] = (), of: int = 0, sizes=SIZES
+) -> dict[str, float | None]:
+    """Family B's clock form: the log clock's take-off with groups of G against groups of K, at one level, the gate by
+    item (passes of `of` sampled replies; none: no gate), with no constant. It is Prop. B under a plain gradient step:
+    the loss is a mean over the batch's reply tokens, so the time unit does not depend on the items per update (T,
+    round 3, section 4). None when the level is paid at the start or never."""
+
+    def tau(g: int) -> float:
+        table = item_gate_rate(passes, of, g) if of else gated_rate(1.0, g)
+        return share_take_off(log_times(gap, logit, table=table), s_max)
+
+    base = tau(K)
+    if not 0 < base < math.inf:
+        return {f"G{g}": None for g in sizes}
+    return {f"G{g}": tau(g) / base for g in sizes}
+
+
+def win_from_samples(paid: Sequence[int], of: int, g: int = K) -> float:
+    """The chance that a group of g holds a paid reply, from each item's count of paid replies among its `of` sampled
+    ones: the share of the g-subsets of the samples that hold one (unbiased for 1 - (1 - q)^g), over the items."""
+    if g > of:
+        raise ValueError(f"groups of {g} from {of} sampled replies")
+    return float(np.mean([1 - math.comb(of - int(h), g) / math.comb(of, g) for h in paid]))
+
+
+def count_ratios(paid: Sequence[int], of: int, sizes=SIZES) -> dict[str, float | None]:
+    """Family B's count form (arXiv 2611.26084's count made into a time): with K·YES_GROUPS replies per update on yes
+    items, groups of G give K·YES_GROUPS/G yes groups an update, each holding a paid reply with chance w_G, so
+    T(G)/T(K) = G·w_K/(K·w_G). None when no group can win."""
+    w = {g: win_from_samples(paid, of, g) for g in (K, *sizes)}
+    return {f"G{g}": g * w[K] / (K * w[g]) if w[g] > 0 and w[K] > 0 else None for g in sizes}
+
+
+def b_chances(
+    forms: dict[str, Sequence[float]], seeds: int = 5, sd: float = B_SD, sims: int = B_SIMS, seed: int = 20261214
+) -> dict[str, dict[str, float]] | None:
+    """A choice among forms' chance table (B1's; D3-b's with one ratio): for each form taken as the truth (its ratios
+    to a base arm, every run's time log-normal with SD sd about it), the share of simulated experiments of `seeds`
+    seeds per arm in which each form is chosen, the form whose ratios are nearest, by the sum of squared log errors,
+    to the ratios of the seed medians to the base's. None when a form's ratios are not all finite and positive."""
+    names = list(forms)
+    vals = np.array([list(forms[n]) for n in names], dtype=float)
+    if vals.ndim != 2 or not (np.isfinite(vals).all() and (vals > 0).all()):
+        return None
+    pred = np.log(vals)
+    rng = np.random.default_rng(seed)
+    out = {}
+    for n, row in zip(names, vals, strict=True):
+        t = np.concatenate([[1.0], row])[None, None, :] * np.exp(rng.normal(0, sd, (sims, seeds, len(row) + 1)))
+        med = np.median(t, axis=1)
+        obs = np.log(med[:, 1:] / med[:, :1])
+        pick = ((obs[:, None, :] - pred[None, :, :]) ** 2).sum(2).argmin(1)
+        out[n] = {m: float((pick == j).mean()) for j, m in enumerate(names)}
+    return out
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -678,7 +904,7 @@ def main(argv: list[str] | None = None) -> None:
         print(f"levels {got['levels']} (check {got['check']}); log ratios {got['ratios_tau_log']}")
     else:
         got = family_c(a.task, files, out=a.out)
-        print(f"m* {got['m_star']}; levels {got['levels']} (fallback {got['fallback']}); rho_G {got['rho_G']}")
+        print(f"m* {got['m_star']}; levels {got['levels']} (C1 a test: {got['c1_is_a_test']}); rho_G {got['rho_G']}")
 
 
 if __name__ == "__main__":

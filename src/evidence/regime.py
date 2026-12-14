@@ -222,21 +222,27 @@ FALLBACK = (1, 4, 16, 64)  # the levels when the rule's check fails
 NEAR = 0.95  # k_4: the smallest k whose mean first-order term is at least this share of its maximum over GRID
 
 
-def levels(first_order: dict[int, float], score: dict[int, float]) -> dict:
-    """Family A's four levels from each grid k's mean first-order term F and score Q(inf): k_1 = 1; k_4 the smallest k
-    with F >= NEAR x max F; k_2 and k_3 the grid values nearest, on the log scale, to the geometric points between.
-    The check: F rises and the score falls across the four (strictly); if not, FALLBACK, and A3 is a description."""
+FLOOR = 0.005  # k_1's least pooled paid share at the start (draft 4: the log clock fails below about 1e-3 with a gate)
+
+
+def levels(first_order: dict[int, float], score: dict[int, float], start: dict[int, float] | None = None) -> dict:
+    """Family A's four levels from each grid k's mean first-order term F and score Q(inf): k_1 the smallest k whose
+    pooled paid share at the start (start: the mean over the probe's items of pi_0's paid share, 0 without a cut) is at
+    least FLOOR (1 without start); k_4 the smallest k with F >= NEAR x max F; k_2 and k_3 the grid values nearest, on
+    the log scale, to the geometric points between. The check: F rises and the score falls across the four
+    (strictly); if not, FALLBACK, and A3 is a description."""
     top = max(first_order[k] for k in GRID)
     k4 = next(k for k in GRID if first_order[k] >= NEAR * top)
-    chosen = [1]
+    k1 = 1 if start is None else next((k for k in GRID if start[k] >= FLOOR), GRID[-1])
+    chosen = [k1]
     for j in (1, 2):
-        goal = math.log(k4) * j / 3
-        chosen.append(min((k for k in GRID if 1 < k < k4), key=lambda k: abs(math.log(k) - goal), default=k4))
+        goal = math.log(k1) + (math.log(k4) - math.log(k1)) * j / 3
+        chosen.append(min((k for k in GRID if k1 < k < k4), key=lambda k: abs(math.log(k) - goal), default=k4))
     chosen.append(k4)
     ok = len(set(chosen)) == 4 and all(
         first_order[a] < first_order[b] and score[a] > score[b] for a, b in itertools.pairwise(chosen)
     )
-    return {"levels": chosen if ok else list(FALLBACK), "rule": chosen, "check": ok}
+    return {"levels": chosen if ok else list(FALLBACK), "rule": chosen, "check": ok, "k1_floor": k1}
 
 
 def shares(texts: dict[tuple[str, str], str], xs: Sequence, arm: str, setting: dict, cut_of, weights_of) -> dict:
@@ -423,6 +429,52 @@ def h4(
         "p_early": p_early,
         "tests": in_order([("H4 late", p_late), ("H4 early", p_early)]),
     }
+
+
+def h4_pairs(predictions: dict, first: dict, counted: dict) -> dict[str, list[tuple[str, str]]]:
+    """The regime pairs per setting: the pairs of the setting's counted rewards on which F (the setting's first-order
+    file's first_order calls) and P (v2's locked predictions' score calls) make strict, opposite calls, each oriented
+    (a, b) with a the reward that P calls better."""
+    out = {}
+    for s, rewards in counted.items():
+        f_pairs = first[s]["methods"]["first_order"]["pairs"]
+        p_pairs = predictions[s]["methods"]["score"]["pairs"]
+        got = []
+        for a, b in itertools.combinations(rewards, 2):
+            c, d = predict.pair_call(f_pairs, a, b), predict.pair_call(p_pairs, a, b)
+            if c and d and c == -d:
+                got.append((a, b) if d > 0 else (b, a))
+        out[s] = got
+    return out
+
+
+def h4_floor(cells: dict, blocks: Sequence[Sequence[str]], draws: int = H4_DRAWS) -> float:
+    """H4's smallest achievable p: the permutation null has at most prod over blocks of n_b! distinct relabellings
+    (n_b the rewards every setting of the block has), the observed one among them, and the Monte Carlo p is at least
+    1/(draws + 1)."""
+    distinct = 1
+    for bl in blocks:
+        distinct *= math.factorial(len(set.intersection(*(set(cells[s]) for s in bl))))
+    return max(1 / distinct, 1 / (draws + 1))
+
+
+def h4_report(cells: dict, pairs: dict, blocks: Sequence[Sequence[str]], draws: int = H4_DRAWS) -> dict:
+    """H4 with its wording rules: the test; its smallest achievable p; leave-one-reward-out (the test again without
+    the pairs that involve each reward, so the abstract names any reward without which a part fails); and the reward
+    in half or more of the regime pairs, if any."""
+    out = {"all": h4(cells, pairs, blocks, draws=draws), "floor": h4_floor(cells, blocks, draws)}
+    every = [r for ps in pairs.values() for pair in ps for r in pair]
+    n = sum(len(ps) for ps in pairs.values())
+    out["pairs"] = {s: [list(p) for p in ps] for s, ps in pairs.items()}
+    out["dominant"] = sorted(r for r in set(every) if 2 * sum(r in p for ps in pairs.values() for p in ps) >= n)
+    out["leave_one_out"] = {}
+    for r in sorted(set(every)):
+        kept = {s: [p for p in ps if r not in p] for s, ps in pairs.items()}
+        if sum(len(ps) for ps in kept.values()):
+            out["leave_one_out"][r] = h4(cells, {s: ps for s, ps in kept.items() if ps}, blocks, draws=draws)
+        else:
+            out["leave_one_out"][r] = None
+    return out
 
 
 # -- the runs ----------------------------------------------------------------------------------------------------------
