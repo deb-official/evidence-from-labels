@@ -991,21 +991,21 @@ EXPLORE_RUNS = [  # every development run's dev quote F1 after 150 updates, by s
     ["shuffled-label reward", "11–15", ".180, .301, .610, .456, .493", ".408", ".075"],
 ]
 EXPLORE_PAIRS = [  # Table 2's 15 pairs by difference: 12 separated by two standard errors, 5 by Welch's t
-    ["exact-match reward", "brevity", ".494", ".100", "yes", "yes"],
-    ["label reward", "brevity", ".481", ".100", "yes", "yes"],
-    ["half-corrupted marks", "brevity", ".474", ".100", "yes", "yes"],
-    ["description overlap", "brevity", ".411", ".106", "yes", "yes"],
-    ["verdict-only reward", "brevity", ".287", ".126", "yes", "yes"],
-    ["exact-match reward", "verdict-only reward", ".206", ".076", "yes", "no"],
-    ["label reward", "verdict-only reward", ".194", ".076", "yes", "no"],
-    ["half-corrupted marks", "verdict-only reward", ".187", ".076", "yes", "no"],
-    ["description overlap", "verdict-only reward", ".124", ".083", "no", "no"],
-    ["exact-match reward", "description overlap", ".083", ".034", "yes", "no"],
-    ["label reward", "description overlap", ".070", ".034", "yes", "no"],
-    ["half-corrupted marks", "description overlap", ".063", ".034", "no", "no"],
-    ["exact-match reward", "half-corrupted marks", ".020", ".007", "yes", "no"],
-    ["exact-match reward", "label reward", ".013", ".006", "yes", "no"],
-    ["label reward", "half-corrupted marks", ".007", ".007", "no", "no"],
+    ["exact-match reward over brevity", ".494", ".100", "yes", "yes"],
+    ["label reward over brevity", ".481", ".100", "yes", "yes"],
+    ["half-corrupted marks over brevity", ".474", ".100", "yes", "yes"],
+    ["description overlap over brevity", ".411", ".106", "yes", "yes"],
+    ["verdict-only reward over brevity", ".287", ".126", "yes", "yes"],
+    ["exact-match reward over verdict-only reward", ".206", ".076", "yes", "no"],
+    ["label reward over verdict-only reward", ".194", ".076", "yes", "no"],
+    ["half-corrupted marks over verdict-only reward", ".187", ".076", "yes", "no"],
+    ["description overlap over verdict-only reward", ".124", ".083", "no", "no"],
+    ["exact-match reward over description overlap", ".083", ".034", "yes", "no"],
+    ["label reward over description overlap", ".070", ".034", "yes", "no"],
+    ["half-corrupted marks over description overlap", ".063", ".034", "no", "no"],
+    ["exact-match reward over half-corrupted marks", ".020", ".007", "yes", "no"],
+    ["exact-match reward over label reward", ".013", ".006", "yes", "no"],
+    ["label reward over half-corrupted marks", ".007", ".007", "no", "no"],
 ]
 
 
@@ -1020,9 +1020,9 @@ def test_the_exploratory_study_s_outcome_tables_from_the_committed_files(tmp_pat
         "bands": [[0, "the rewards of Table 2"], [6, "the frozen-copy reward and the comparison rewards"]],
     }
     assert tables["explore_pairs"] == {
-        "head": ["higher", "lower", "difference", "standard error", "two standard errors", "Welch's t"],
+        "head": ["pair", "difference", "standard error", "two standard errors", "Welch's t"],
         "rows": EXPLORE_PAIRS,
-        "left": 2,
+        "left": 1,
     }
     root = explore_tree(tmp_path)
     rel = "protocol/v2/development.tsv"

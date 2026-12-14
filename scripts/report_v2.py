@@ -1036,9 +1036,10 @@ def seeds_text(seeds: list[int]) -> str:
 def exploratory_tables(root: Path = ROOT) -> dict[str, dict]:
     """The appendix's tables of the exploratory study's outcomes, from development.tsv (checked against lock.json):
     explore_runs, each reward's runs by seed, with the mean and the standard error over its seeds, Table 2's rewards
-    and then the others (OTHERS), each group by mean, highest first; and explore_pairs, each pair of Table 2's rewards,
-    the higher mean first, by difference, largest first: the difference of the means, its standard error, and whether
-    two standard errors (the protocol's rule) and Welch's t separate it (predict.outcome)."""
+    and then the others (OTHERS), each group by mean, highest first; and explore_pairs, each pair of Table 2's rewards
+    in one cell, the higher mean first ("exact-match reward over brevity", so that no first cell repeats), by
+    difference, largest first: the difference of the means, its standard error, and whether two standard errors (the
+    protocol's rule) and Welch's t separate it (predict.outcome)."""
     lock = json.loads((root / "protocol" / "v2" / "lock.json").read_text())
     cells = development(root, lock)[0]
     if sorted(cells) != sorted([*TABLE2, *OTHERS]):
@@ -1073,12 +1074,12 @@ def exploratory_tables(root: Path = ROOT) -> dict[str, dict]:
     pairs.sort(key=lambda p: -p[0])
     yes = {True: "yes", False: "no"}
     table = {
-        "head": ["higher", "lower", "difference", "standard error", "two standard errors", "Welch's t"],
+        "head": ["pair", "difference", "standard error", "two standard errors", "Welch's t"],
         "rows": [
-            [reward_name(hi), reward_name(lo), decimals(d, 3), decimals(e, 3), yes[sep[0]], yes[sep[1]]]
+            [f"{reward_name(hi)} over {reward_name(lo)}", decimals(d, 3), decimals(e, 3), yes[sep[0]], yes[sep[1]]]
             for d, hi, lo, e, sep in pairs
         ],
-        "left": 2,
+        "left": 1,
     }
     return {"explore_runs": runs, "explore_pairs": table}
 
@@ -1340,8 +1341,8 @@ def main(argv: list[str] | None = None) -> None:
             f"study's {numbers['lk_examples_codiesp']}"
         )
     tables.update(exploratory_tables())
-    separated = [row[4] for row in tables["explore_pairs"]["rows"]].count("yes")  # Section 3's pairs, as the appendix
-    if (separated, [row[5] for row in tables["explore_pairs"]["rows"]].count("yes")) != (
+    separated = [row[3] for row in tables["explore_pairs"]["rows"]].count("yes")  # Section 3's pairs, as the appendix
+    if (separated, [row[4] for row in tables["explore_pairs"]["rows"]].count("yes")) != (
         int(numbers["x_sep_pairs"]),
         int(numbers["x_sep_welch"]),
     ):
