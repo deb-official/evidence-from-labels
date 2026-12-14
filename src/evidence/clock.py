@@ -1,0 +1,147 @@
+"""Protocol v3's predictor of when a reward's training takes off (protocol/v3/PROTOCOL.md; the theory in its appendix).
+
+The model, on one item: a tabular softmax policy over the item's candidates, started at pi_0 (a pass's probabilities,
+renormalized over the candidates), moved by the natural-gradient form of GRPO's expected step with groups of K,
+    pi_{t+dt} ∝ pi_t · exp(dt · a_K(·; pi_t)),
+where a_K(c; pi) = E[A_1 | c_1 = c] is the expected advantage of a reply c in a group of K drawn from pi, with
+grpo.advantages' standardization (the sample standard deviation, plus EPS). Time is in units of the step size; C real
+updates per unit is the one constant, fitted on development data, and only D2b's and D3's absolute times use it.
+
+- A binary reward (the topk arm on an item): a_K takes two values, computed exactly from the binomial sum
+  (binary_advantages), and the path stays on the tilt of pi_0 toward the paid set; its log-odds rise by
+  dt · Gamma_K(P) per step (binary_path).
+- Any other reward (trap): a_K is estimated by Monte Carlo over the K - 1 other replies of a group, with common draws
+  for all the candidates of a step and a seed fixed by the item, exactly at each distinct value of the reward
+  (advantage, path).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import math
+from collections.abc import Sequence
+
+import numpy as np
+
+K = 8  # replies per group in training (train.py --k)
+EPS = 1e-4  # grpo.advantages' constant in the standardization
+C = 13.0  # real updates per unit of the model's time, fitted on the exploratory runs (development data)
+DT = 0.05  # the model's time step
+DRAWS = 1024  # Monte Carlo groups per step for a reward that is not binary
+SEED = "v3/clock"
+
+
+def binary_advantages(P: float, k: int = K, eps: float = EPS) -> tuple[float, float]:
+    """a_k of a paid reply and of an unpaid one, for a reward that pays 1 on a set of mass P and 0 elsewhere: the mean
+    over the other k - 1 replies (binomial in their number paid) of grpo's advantage, which is 0 in a group whose
+    rewards are all equal."""
+    j = np.arange(k, dtype=float)  # how many of the other k - 1 replies are paid
+    w = np.array([math.comb(k - 1, int(i)) for i in j]) * P**j * (1 - P) ** (k - 1 - j)
+    paid = j + 1  # in the group of a paid reply
+    sd = np.sqrt(paid * (k - paid) / (k * (k - 1)))
+    on = np.divide(1 - paid / k, sd + eps, out=np.zeros(k), where=paid < k)
+    sd = np.sqrt(j * (k - j) / (k * (k - 1)))  # in the group of an unpaid reply
+    off = np.divide(-j / k, sd + eps, out=np.zeros(k), where=j > 0)
+    return float(w @ on), float(w @ off)
+
+
+def gamma(P: float, k: int = K, eps: float = EPS) -> float:
+    """Gamma_k(P): how fast the paid set's log-odds rise, per unit of time, under the natural-gradient step."""
+    on, off = binary_advantages(P, k, eps)
+    return on - off
+
+
+def binary_path(p: float, steps: int, dt: float = DT, k: int = K, eps: float = EPS) -> np.ndarray:
+    """The paid set's mass at times 0, dt, ..., steps·dt, from mass p at 0 (a set of mass 0 or 1 stays so)."""
+    out = np.empty(steps + 1)
+    out[0] = p
+    if p <= 0 or p >= 1:
+        out[:] = p
+        return out
+    x = math.log(p / (1 - p))
+    for i in range(1, steps + 1):
+        x += dt * gamma(out[i - 1], k, eps)
+        out[i] = 1 / (1 + math.exp(-x))
+    return out
+
+
+def rng_of(*parts: object) -> np.random.Generator:
+    """A generator seeded by the parts (the item and the reward), the same in every process."""
+    h = hashlib.sha256("/".join(map(str, (SEED, *parts))).encode()).digest()
+    return np.random.default_rng(int.from_bytes(h[:8], "little"))
+
+
+def advantage(
+    values: np.ndarray, pi: np.ndarray, rng: np.random.Generator, k: int = K, eps: float = EPS, draws: int = DRAWS
+) -> np.ndarray:
+    """a_k of every candidate, by Monte Carlo over the other k - 1 replies of a group drawn from pi: grpo's advantage of
+    a reply of value r joined to them is ((k-1)/k)·d / (sqrt(V/(k-1) + d²/k) + eps), with d = r - their mean and V
+    their sum of squared deviations from it. 0 for a reward constant on the candidates."""
+    u, inverse = np.unique(values, return_inverse=True)
+    if len(u) == 1:
+        return np.zeros(len(values))
+    x = values[rng.choice(len(values), size=(draws, k - 1), p=pi)]
+    mean = x.mean(1, keepdims=True)
+    v = ((x - mean) ** 2).sum(1, keepdims=True)
+    d = u[None, :] - mean
+    a = ((k - 1) / k) * d / (np.sqrt(v / (k - 1) + d**2 / k) + eps)
+    return a.mean(0)[inverse]
+
+
+def path(
+    values: np.ndarray,
+    pi0: np.ndarray,
+    s: np.ndarray,
+    sets: dict[str, np.ndarray],
+    steps: int,
+    rng: np.random.Generator,
+    dt: float = DT,
+    k: int = K,
+    draws: int = DRAWS,
+) -> dict[str, np.ndarray]:
+    """The natural-gradient path for any reward: the quality E_pi_t[s] and the mass of each named set of candidates at
+    times 0, dt, ..., steps·dt."""
+    logpi = np.log(pi0)
+    out = {"quality": np.empty(steps + 1), **{n: np.empty(steps + 1) for n in sets}}
+    for i in range(steps + 1):
+        pi = np.exp(logpi - logpi.max())
+        pi /= pi.sum()
+        out["quality"][i] = pi @ s
+        for n, m in sets.items():
+            out[n][i] = pi[m].sum()
+        if i < steps:
+            logpi = logpi + dt * advantage(values, pi, rng, k, EPS, draws)
+    return out
+
+
+def start_rate(
+    values: np.ndarray, pi0: np.ndarray, s: np.ndarray, rng: np.random.Generator, draws: int = DRAWS
+) -> float:
+    """F^G: Cov_pi_0(a_K, s), the rate at which quality leaves its start under the natural-gradient GRPO step."""
+    a = advantage(values, pi0, rng, K, EPS, draws)
+    return float(pi0 @ (a * (s - pi0 @ s)))
+
+
+def take_off(times: Sequence[float], curve: Sequence[float], share: float = 0.5) -> float | None:
+    """The first time, interpolated, at which the curve has covered the share of its rise from its first value to its
+    last; None for a curve that does not rise."""
+    t, q = np.asarray(times, dtype=float), np.asarray(curve, dtype=float)
+    rise = q[-1] - q[0]
+    if rise <= 0:
+        return None
+    goal = q[0] + share * rise
+    i = int(np.argmax(q >= goal))
+    if i == 0:
+        return float(t[0])
+    return float(t[i - 1] + (goal - q[i - 1]) / (q[i] - q[i - 1]) * (t[i] - t[i - 1]))
+
+
+def reaches(times: Sequence[float], curve: Sequence[float], level: float) -> float | None:
+    """The first time, interpolated, at which a rising curve reaches the level; None if it never does."""
+    t, q = np.asarray(times, dtype=float), np.asarray(curve, dtype=float)
+    if not (q >= level).any():
+        return None
+    i = int(np.argmax(q >= level))
+    if i == 0:
+        return float(t[0])
+    return float(t[i - 1] + (level - q[i - 1]) / (q[i] - q[i - 1]) * (t[i] - t[i - 1]))

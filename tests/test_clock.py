@@ -1,0 +1,85 @@
+import itertools
+import math
+
+import numpy as np
+import pytest
+import torch
+
+from evidence import clock, grpo
+
+
+def enumerated(values: np.ndarray, pi: np.ndarray, k: int) -> np.ndarray:
+    """a_k of each candidate by enumerating every group of k, with grpo's own advantages."""
+    total, weight = np.zeros(len(values)), np.zeros(len(values))
+    for g in itertools.product(range(len(values)), repeat=k):
+        w = float(np.prod(pi[list(g)]))
+        a = grpo.advantages(torch.from_numpy(values[list(g)][None, :]))[0]
+        total[g[0]] += w * float(a[0])
+        weight[g[0]] += w
+    return total / weight
+
+
+def test_the_binary_advantages_are_grpo_s_by_enumeration_and_have_mean_zero():
+    for P in (0.03, 0.3, 0.8):
+        on, off = clock.binary_advantages(P, 4)
+        want = enumerated(np.array([1.0, 0.0]), np.array([P, 1 - P]), 4)
+        assert (on, off) == pytest.approx(tuple(want), abs=1e-12)
+        for k in (2, 8, 16):
+            on, off = clock.binary_advantages(P, k)
+            assert P * on + (1 - P) * off == pytest.approx(0, abs=1e-12)
+
+
+def test_gamma_lies_within_the_theory_s_bounds_and_a_lone_success_gets_its_bound():
+    for k in (2, 3, 4, 8, 16):
+        lo, hi = 2 * (1 - 1 / k) ** 1.5, (k - 1) / math.sqrt(k)
+        g = [clock.gamma(P, k, eps=0.0) for P in np.linspace(1e-4, 1 - 1e-4, 401)]
+        assert lo - 1e-9 <= min(g) and max(g) <= hi + 1e-9
+    assert clock.binary_advantages(1e-9, 8, eps=0.0)[0] == pytest.approx(7 / math.sqrt(8), rel=1e-6)
+
+
+def test_the_binary_path_rises_by_gamma_and_keeps_masses_of_0_and_1():
+    got = clock.binary_path(0.01, 40, dt=0.1)
+    assert np.all(np.diff(got) > 0) and got[-1] < 1
+    x = math.log(0.01 / 0.99) + 0.1 * clock.gamma(0.01)
+    assert got[1] == pytest.approx(1 / (1 + math.exp(-x)))
+    assert np.all(clock.binary_path(0.0, 5) == 0) and np.all(clock.binary_path(1.0, 5) == 1)
+
+
+def test_the_monte_carlo_advantage_matches_enumeration_and_the_binary_form():
+    values, pi = np.array([0.0, 0.4, 1.0, 1.0]), np.array([0.5, 0.3, 0.15, 0.05])
+    got = clock.advantage(values, pi, clock.rng_of("test"), 4, draws=200_000)
+    assert got == pytest.approx(enumerated(values, pi, 4), abs=0.01)
+    assert got[2] == got[3]  # equal rewards, equal advantages: the tilt keeps pi_0's weights among them
+    binary = clock.advantage(np.array([1.0, 0.0, 0.0]), np.array([0.1, 0.6, 0.3]), clock.rng_of("b"), draws=200_000)
+    on, off = clock.binary_advantages(0.1)
+    assert binary == pytest.approx([on, off, off], abs=0.02)
+    assert np.all(clock.advantage(np.ones(3), np.ones(3) / 3, clock.rng_of("c")) == 0)
+
+
+def test_the_general_path_follows_the_binary_one_for_a_binary_reward():
+    values, pi0 = np.array([1.0, 0.0, 0.0, 1.0]), np.array([0.02, 0.6, 0.35, 0.03])
+    s = np.array([0.9, 0.1, 0.2, 0.7])
+    got = clock.path(values, pi0, s, {"paid": values == 1}, 40, clock.rng_of("p"), dt=0.1, draws=20_000)
+    want = clock.binary_path(0.05, 40, dt=0.1)
+    assert got["paid"] == pytest.approx(want, abs=0.01)
+    inside = (0.02 * 0.9 + 0.03 * 0.7) / 0.05
+    outside = (0.6 * 0.1 + 0.35 * 0.2) / 0.95
+    assert got["quality"] == pytest.approx(want * inside + (1 - want) * outside, abs=0.01)
+
+
+def test_the_start_rate_tends_to_the_first_order_term_for_large_groups():
+    values, pi0, s = np.array([0.0, 0.5, 1.0]), np.array([0.6, 0.3, 0.1]), np.array([0.1, 0.5, 0.8])
+    z = (values - pi0 @ values) / math.sqrt(pi0 @ (values - pi0 @ values) ** 2)
+    first_order = float(pi0 @ (z * (s - pi0 @ s)))
+    rng = clock.rng_of("s")
+    big = clock.advantage(values, pi0, rng, k=256, draws=4000)
+    assert float(pi0 @ (big * (s - pi0 @ s))) == pytest.approx(first_order, rel=0.02)
+    assert 0 < clock.start_rate(values, pi0, s, rng, draws=20_000) < first_order
+
+
+def test_take_off_and_reaches_interpolate_and_refuse_a_flat_curve():
+    t = [0, 1, 2, 3]
+    assert clock.take_off(t, [0.2, 0.2, 0.6, 0.6]) == pytest.approx(1.5)
+    assert clock.take_off(t, [0.5, 0.4, 0.3, 0.3]) is None
+    assert clock.reaches(t, [0.0, 0.1, 0.3, 0.5], 0.2) == pytest.approx(1.5)
+    assert clock.reaches(t, [0.0, 0.1, 0.1, 0.1], 0.2) is None
