@@ -62,21 +62,45 @@ def ratio_intervals(times: Mapping, order: Sequence, base, seed: str, draws: int
     return out
 
 
-def nearest(observed: Sequence[float | None], forms: Mapping[str, Sequence[float | None]]) -> dict:
-    """Each form's sum of squared log errors against the observed ratios, and the form with the smallest. A form whose
-    prediction has a ratio that is not finite and positive is not scored (it predicted no take-off there), and the
-    paper says what it predicted; if an observed ratio is censored, no form is chosen."""
+HORIZON = 450  # the runs' last update: a censored median is at least this
+
+
+def bounded(times: Mapping, order: Sequence, base, horizon: float = HORIZON) -> list[tuple[float, bool]] | None:
+    """ratios() with censoring kept as information: each key's (ratio, lower) to base's seed median, where a censored
+    median gives the lower bound horizon/base's median (lower True); None if base's median is censored or 0."""
+    b = median(times[base].values())
+    if not math.isfinite(b) or b <= 0:
+        return None
+    out = []
+    for k in order:
+        m = median(times[k].values())
+        out.append((m / b, False) if math.isfinite(m) else (horizon / b, True))
+    return out
+
+
+def nearest(observed: Sequence, forms: Mapping[str, Sequence[float | None]]) -> dict:
+    """Each form's sum of squared log errors against the observed ratios, and the form with the smallest. An observed
+    ratio is a number or (value, lower): a lower bound (a censored median) adds (log bound - log predicted)^2 only where
+    the prediction is below the bound. A form whose prediction has a ratio that is not finite and positive is not
+    scored (it predicted no take-off there), and the paper says what it predicted. No choice if an observed ratio is
+    missing (None: the base's median is censored) or if the smallest error is tied."""
+    obs = [o if isinstance(o, tuple) or o is None else (o, False) for o in observed]
+    missing = any(o is None or not math.isfinite(o[0]) or o[0] <= 0 for o in obs)
     errors: dict[str, float | None] = {}
-    censored = any(o is None or not math.isfinite(o) or o <= 0 for o in observed)
     for name, pred in forms.items():
         ok = pred is not None and all(p is not None and math.isfinite(p) and p > 0 for p in pred)
-        errors[name] = (
-            float(sum((math.log(o) - math.log(p)) ** 2 for o, p in zip(observed, pred, strict=True)))
-            if ok and not censored
-            else None
-        )
+        if not ok or missing:
+            errors[name] = None
+            continue
+        total = 0.0
+        for (v, lower), p in zip(obs, pred, strict=True):
+            gap = math.log(v) - math.log(p)
+            total += max(gap, 0.0) ** 2 if lower else gap**2
+        errors[name] = float(total)
     scored = {n: e for n, e in errors.items() if e is not None}
-    return {"errors": errors, "chosen": min(scored, key=scored.get) if scored and not censored else None}
+    best = min(scored.values()) if scored else None
+    winners = [n for n, e in scored.items() if best is not None and e <= best + 1e-12]
+    return {"errors": errors, "chosen": winners[0] if len(winners) == 1 else None}
 
 
 def d2a(take_off: Mapping[int, Mapping[int, float]], predicted: Sequence[float], page_p: float) -> dict:
@@ -123,7 +147,8 @@ def c_dial(take_off: Mapping[int, Mapping[int, float]], tau: Mapping[int, float]
 def d2c(take_off: Mapping[int, Mapping[int, float]], forms: Mapping[str, Sequence[float | None]]) -> dict:
     """D2c: which form's ratios to the densest level (log, linear, count, flat) are nearest the observed ones'."""
     ks = sorted(take_off)
-    obs = ratios(take_off, ks, ks[-1])[:-1]
+    got = bounded(take_off, ks[:-1], ks[-1])
+    obs = got if got is not None else [None] * (len(ks) - 1)
     return {
         "observed": obs,
         "intervals": ratio_intervals(take_off, ks[:-1], ks[-1], "v3/d2c"),
@@ -170,7 +195,8 @@ def b1(
     each {"G4": ..., "G16": ...} from the commit) with the smallest sum of squared log errors. A censored median makes
     no choice."""
     sizes = sorted(g for g in take_off if g != base)
-    obs = ratios(take_off, sizes, base)
+    got = bounded(take_off, sizes, base)
+    obs = got if got is not None else [None] * len(sizes)
     preds = {n: (None if f is None else [f[f"G{g}"] for g in sizes]) for n, f in forms.items()}
     return {
         "G": sizes,

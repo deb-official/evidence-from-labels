@@ -277,7 +277,7 @@ def log_times(
     return out
 
 
-HORIZON = 1e4  # a form whose take-off is not within this many units predicts none (draft 4)
+HORIZON = math.inf  # no horizon: only the forms' ratios are compared, so an absolute cut would drop a form for nothing
 POINTS = 4097  # Simpson's rule's points per item
 
 
@@ -295,7 +295,7 @@ def linear_times(
     (table, the gate by item; Gamma_k without one), h_A + h_B the collision probabilities (collisions) and w_p + w_u
     the top candidates' shares inside and outside the paid set (tops), both held at pi_0's. The gap closes when x has
     risen by gap·collisions/tops, so the time is the integral of dx over that rise of 1/(r·P(1-P)·collisions), here by
-    Simpson's rule, with no time step; 0 for an item paid at the start and inf for one not paid within horizon."""
+    Simpson's rule, with no time step; 0 for an item paid at the start, inf where the rate is 0 or past horizon."""
     gap, x0 = np.asarray(gap, dtype=float), np.asarray(logit0, dtype=float)
     coll, tops = np.asarray(collisions, dtype=float), np.asarray(tops, dtype=float)
     rate = gated_rate(1.0, k) if table is None else table

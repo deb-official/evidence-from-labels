@@ -351,7 +351,8 @@ def test_the_linear_clock_s_quadrature_matches_small_time_steps():
         want[np.isinf(want) & (risen >= gap)] = t
     assert got == pytest.approx(want, rel=1e-3, abs=1e-3)
     assert got[0] == 0
-    assert np.isinf(clock.linear_times(np.array([30.0]), np.array([-5.0]), np.ones(1), np.ones(1))[0])
+    assert clock.linear_times(np.array([30.0]), np.array([-5.0]), np.ones(1), np.ones(1))[0] > 1e6  # no horizon
+    assert np.isinf(clock.linear_times(np.array([30.0]), np.array([-5.0]), np.ones(1), np.ones(1), horizon=1e4)[0])
     assert np.isinf(clock.linear_times(gap[1:], x0[1:], coll[1:], tops[1:], table=np.zeros(len(clock.LOGITS)))).all()
 
 

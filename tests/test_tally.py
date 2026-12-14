@@ -33,7 +33,10 @@ def test_d2c_picks_the_nearest_form_and_skips_a_form_with_no_take_off():
     }
     got = tally.d2c(t, forms)
     assert got["chosen"] == "count" and got["errors"]["linear"] is None
-    assert tally.d2c(runs({1: INF, 4: 500, 16: 210, 64: 100}), forms)["chosen"] is None
+    # a censored sparse level is a lower bound (450/100): it counts against log (2.75 < 4.5), not against count
+    late = tally.d2c(runs({1: INF, 4: 480, 16: 200, 64: 100}), forms)
+    assert late["observed"][0] == (4.5, True) and late["errors"]["count"] < late["errors"]["log"]
+    assert tally.d2c(runs({1: 900, 4: 500, 16: 210, 64: INF}), forms)["chosen"] is None  # the base censored
 
 
 def test_c_dial_is_the_geometric_mean_of_updates_per_unit():
@@ -63,7 +66,9 @@ def test_b1_chooses_among_three_forms():
     assert tally.b1(runs({4: 105, 8: 100, 16: 98}), forms)["chosen"] == "flat"
     assert tally.b1(runs({4: 55, 8: 100, 16: 190}), forms)["chosen"] == "count"
     assert tally.b1(runs({4: 150, 8: 100, 16: 70}), forms)["chosen"] == "clock"
-    assert tally.b1(runs({4: 150, 8: 100, 16: INF}), forms)["chosen"] is None
+    assert tally.b1(runs({4: 150, 8: INF, 16: 70}), forms)["chosen"] is None  # the base censored
+    bound = tally.b1(runs({4: 55, 8: 100, 16: INF}), forms)  # G16 at least 4.5: the count's 1.84 is the nearest
+    assert bound["observed"][1] == (4.5, True) and bound["chosen"] == "count"
     assert tally.b1(runs({4: 150, 8: 100, 16: 70}), {**forms, "count": None})["errors"]["count"] is None
 
 
