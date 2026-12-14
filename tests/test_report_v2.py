@@ -201,6 +201,9 @@ def test_the_order_test_s_table(made):
     t = tables["order"]
     assert [len(r) for r in t["rows"]] == [len(t["head"])] * 5
     assert sum(span for _, span in t["groups"]) == len(t["head"])
+    assert t["title"] == "45 pairs of the order test, of which training separated 44"
+    # B2: agreement on the starting model's samples is no test, so it is reported, with best of 16 and the trial
+    assert t["bands"] == [[1, "Decides the claim"], [2, "Reported"]]
     assert t["rows"] == [
         ["the score", "45", "36 of 44", *[""] * 8],
         [
@@ -235,8 +238,18 @@ def test_the_order_test_s_table(made):
     ]
 
 
+def test_agreement_on_samples_decides_when_its_comparison_is_a_test(made):
+    """B1 (a count of 12 pairs or more): its row moves under "Decides the claim"."""
+    preds, tally, _, _, _ = made
+    b1 = json.loads(json.dumps(tally))
+    b1["methods"]["agreement"]["against_score"]["test"] = True
+    lists = report_v2.order_lists(b1)
+    assert report_v2.table3(b1, preds, lists)["bands"] == [[1, "Decides the claim"], [3, "Reported"]]
+
+
 def test_the_pass_fail_table(made):
     _, _, _, tables, _ = made
+    assert tables["passfail"]["rule_before"] == [4]  # the row over the four settings
     assert tables["passfail"]["rows"] == [
         [
             "ToxicSpans, Qwen3-4B",
@@ -272,7 +285,7 @@ def test_the_pass_fail_table(made):
             "1",
         ],
         ["hotel reviews, Qwen3-4B", "3", "3", "3", "holds", "—", "1 of 3", "3 of 3", "0"],
-        ["over the four", "18", "17", "15 (.88 [.63, .99])", "", "", "3 of 17", "11 of 17", "1"],
+        ["over the four", "18", "17", "15", ".88 [.63, .99]", "", "3 of 17", "11 of 17", "1"],
     ]
 
 
@@ -288,8 +301,11 @@ def test_a_setting_that_left_the_test():
     assert (n["h_pf_r"], n["h_pf_of"], n["h_pf_undecided"], n["h_pf_interval"]) == ("10", "12", "6", "[.51, .98]")
     rows = tables["passfail"]["rows"]
     assert rows[1] == ["ToxicSpans, Llama-3.1-8B-Instruct", "5", "—", "—", "dropped out", "—", "—", "—", "5"]
-    assert rows[-1] == ["over the four", "18", "12", "10 (.83 [.51, .98])", "", "", "3 of 12", "9 of 12", "6"]
+    assert rows[-1] == ["over the four", "18", "12", "10", ".83 [.51, .98]", "", "3 of 12", "9 of 12", "6"]
     assert tables["order"]["rows"][-1][6:] == ["5", "0", "5", "−5 [−5, −5], 1.000", "behind"]  # TQ's 2, HX's 3
+    assert tables["order"]["title"] == (
+        "45 pairs of the order test, 30 of them in the settings that did not drop out, of which training separated 29"
+    )
 
 
 def test_too_few_seeds_besides_the_trial_s_and_a_measure_better_in_a_setting():

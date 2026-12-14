@@ -333,7 +333,10 @@ def heldout(tally: dict, preds: dict[str, dict]) -> tuple[dict[str, str], dict[s
 def table3(tally: dict, preds: dict[str, dict], lists: dict[str, list[str]]) -> dict:
     """The order test's table. "Separated pairs ordered right" is over all the separated pairs, a pair that a measure
     cannot order counting as not right. The trial run's is not given: those outcomes include its own seed, so it is
-    judged only on the other seeds' means (its contested pairs)."""
+    judged only on the other seeds' means (its contested pairs). Its title line gives the order test's pairs and those
+    training separated, and also, if a setting dropped out, the pairs of the settings that did not; its bands put the
+    measures that decide the claim (agreement over all candidates, and agreement on the starting model's samples if
+    its comparison is a test) before those reported, the score's row first."""
     head = [
         "method",
         "pairs it can order",
@@ -381,11 +384,30 @@ def table3(tally: dict, preds: dict[str, dict], lists: dict[str, list[str]]) -> 
                 v["standing"],
             ]
         )
-    return {"head": head, "left": 1, "groups": [["", 3], ["contested with the score", 3], ["", 5]], "rows": rows}
+    every = sum(comb(len(r), 2) for r in lists.values())
+    separated = tally["pairs"] - tally["dropped"]
+    if tally["pairs"] == every:
+        title = f"{every} pairs of the order test, of which training separated {separated}"
+    else:
+        title = (
+            f"{every} pairs of the order test, {tally['pairs']} of them in the settings that did not drop out, "
+            f"of which training separated {separated}"
+        )
+    agreement = tally["methods"].get("agreement", {}).get("against_score", {})
+    decides = 1 + bool(agreement.get("test"))  # rows after the score's: TABLE3 has correlation, then agreement
+    return {
+        "head": head,
+        "left": 1,
+        "groups": [["", 3], ["contested with the score", 3], ["", 5]],
+        "title": title,
+        "bands": [[1, "Decides the claim"], [1 + decides, "Reported"]],
+        "rows": rows,
+    }
 
 
 def table4(record: dict, mids: dict[str, dict | None], left: list[str]) -> dict:
-    """The pass/fail table. A setting that left the test has only its rewards, all of them not separated."""
+    """The pass/fail table. A setting that left the test has only its rewards, all of them not separated. The last row's
+    result is the share right over the settings, with its exact binomial interval."""
     head = [
         "setting",
         "rewards with a pass/fail call",
@@ -438,24 +460,23 @@ def table4(record: dict, mids: dict[str, dict | None], left: list[str]) -> dict:
                 str(v["undecided"]),
             ]
         )
-    share = (
-        ""
-        if record["interval"] is None
-        else f" ({decimals(record['right'] / record['of'])} {shares(record['interval'])})"
-    )
+    # over the settings, the result is the share right with its exact interval
+    share = ""
+    if record["interval"] is not None:
+        share = f"{decimals(record['right'] / record['of'])} {shares(record['interval'])}"
     rows.append(
         [
             f"over the {WORDS.get(len(order), len(order))}",
             str(calls),
             str(record["of"]),
-            f"{record['right']}{share}",
-            "",
+            str(record["right"]),
+            share,
             "",
             *(f"{r} of {k}" for r, k in theirs.values()),
             str(record["undecided"]),
         ]
     )
-    return {"head": head, "left": 1, "rows": rows}
+    return {"head": head, "left": 1, "rule_before": [len(rows) - 1], "rows": rows}
 
 
 def sha256(path: Path) -> str:
