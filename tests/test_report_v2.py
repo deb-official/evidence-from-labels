@@ -83,15 +83,39 @@ def hotel(rng):
     return predict.with_pass_fail(predict.add(pred, "bar", items, {"bar": column(BAR, rng)}))
 
 
-def build(seeds=5, correlation_hx=CORRELATION, short=None):
-    """The settings' files, the tally and the count. short: a (setting, reward) whose runs gave seeds 1 and 2 only."""
-    rng = random.Random(1)
-    preds = [order_setting(s, rng, correlation_hx if s == HX else CORRELATION) for s in (TQ, TL, HX)] + [hotel(rng)]
+def runs_of(seeds=5, short=None):
+    """The outcomes and the planned seeds that build's tally reads. short: a (setting, reward) whose runs gave seeds 1
+    and 2 only."""
     truth = {**TRUTH, HO: {r: v[1] for r, v in HOTEL.items()}}
     outcomes = {(s, r): {k + 1: m + OFFSETS[k] for k in range(seeds)} for s, t in truth.items() for r, m in t.items()}
     planned = {key: list(range(1, seeds + 1)) for key in outcomes}
     if short:
         outcomes[short] = {k: v for k, v in outcomes[short].items() if k <= 2}
+    return outcomes, planned
+
+
+def write_runs(outcomes, planned, folder):
+    """The outcomes file and the run list, as predict outcomes and scripts/v2_runs.py write them."""
+    rows = ["setting\treward\tseed\tvalue"]
+    rows += [f"{s}\t{r}\t{k}\t{v!r}" for (s, r), cell in sorted(outcomes.items()) for k, v in sorted(cell.items())]
+    (folder / "outcomes.tsv").write_text("\n".join(rows) + "\n")
+    lines = []
+    for (s, r), seeds in sorted(planned.items()):
+        task = TASKS[s]
+        for k in seeds:
+            lines.append(
+                f"{s}_{r}_s{k}\ttrain --model {s.removeprefix(task + '-')} --task {task} --arm {r} --seed {k} "
+                "--steps 150 --final test"
+            )
+    (folder / "runs.tsv").write_text("\n".join(lines) + "\n")
+    return folder / "outcomes.tsv", folder / "runs.tsv"
+
+
+def build(seeds=5, correlation_hx=CORRELATION, short=None):
+    """The settings' files, the tally and the count. short: a (setting, reward) whose runs gave seeds 1 and 2 only."""
+    rng = random.Random(1)
+    preds = [order_setting(s, rng, correlation_hx if s == HX else CORRELATION) for s in (TQ, TL, HX)] + [hotel(rng)]
+    outcomes, planned = runs_of(seeds, short)
     counted = {TQ: REWARDS, TL: REWARDS, HX: REWARDS, HO: list(HOTEL)}
     count = predict.disagreement_count(preds, counted, [HO])  # as predict count records it before the runs
     tally = predict.tally(preds, outcomes, counted, planned, pass_fail_only=[HO], count=count)
@@ -357,12 +381,16 @@ def test_the_files_the_check_and_the_day_of_the_count(made, tmp_path, monkeypatc
         files.append(folder / f"{s}.json")
         files[-1].write_text(json.dumps(p))
     count_file = folder / "count.json"
+    outcomes, planned = runs_of()
+    outcomes_file, planned_file = write_runs(outcomes, planned, tmp_path)
 
     def record(provenance, **over):
         count_file.write_text(json.dumps({**count, **over, "provenance": provenance}))
         inputs = {
             "predictions": {f"protocol/v2/addenda/{f.name}": sha(f) for f in files},
             "count": {"protocol/v2/addenda/count.json": sha(count_file)},
+            "outcomes": {"results/v2/outcomes.tsv": sha(outcomes_file)},
+            "planned": {"protocol/v2/runs.tsv": sha(planned_file)},
         }
         (tmp_path / "tally.json").write_text(json.dumps({**tally, "inputs": inputs}))  # as predict tally records them
 
@@ -374,7 +402,8 @@ def test_the_files_the_check_and_the_day_of_the_count(made, tmp_path, monkeypatc
         subprocess.run([*git, "commit", "-q", "-m", "count"], check=True, env={**os.environ, **dates})
 
     args = ["--tally", str(tmp_path / "tally.json"), "--predictions", *map(str, files)]
-    args += ["--count", str(count_file), "--out", str(tmp_path / "out")]
+    args += ["--count", str(count_file), "--outcomes", str(outcomes_file), "--planned", str(planned_file)]
+    args += ["--out", str(tmp_path / "out")]
     record({"run": 1})
     with pytest.raises(SystemExit, match="not committed"):
         report_v2.main(args)
@@ -387,6 +416,8 @@ def test_the_files_the_check_and_the_day_of_the_count(made, tmp_path, monkeypatc
     exploratory = {**report_v2.exploratory(), **report_v2.share_numbers()}
     assert written == {**numbers, "h_date_addenda": "13 December 2026", **lock, **exploratory}
     assert json.loads((tmp_path / "out" / "tables.json").read_text()) == tables
+    figures = json.loads((tmp_path / "out" / "figures.json").read_text())
+    assert figures == {"order": json.loads(json.dumps(report_v2.figure_order(tally, preds, outcomes, planned)))}
     report_v2.main([*args, "--check"])
     (tmp_path / "out" / "tables.json").write_text("{}\n")
     with pytest.raises(SystemExit, match="not what the inputs give"):
@@ -405,6 +436,48 @@ def test_the_files_the_check_and_the_day_of_the_count(made, tmp_path, monkeypatc
         report_v2.main(args)
     with pytest.raises(SystemExit):  # --count is required
         report_v2.main(args[: args.index("--count")])
+    record({"run": 2})
+    outcomes_file.write_text(outcomes_file.read_text() + "\n")  # not the outcomes file that the tally read
+    with pytest.raises(SystemExit, match="not the outcomes that the tally read"):
+        report_v2.main(args)
+
+
+def test_figure_1_s_right_half(made):
+    """Per setting: the starting level, the verdict-only outcome, each reward's point, and the separated pairs that
+    the score and agreement over all candidates order differently: 30 over the three settings (agreement's calls are
+    the score's reversed), the score right on 26, as Table 3 says."""
+    preds, tally, _, tables, _ = made
+    outcomes, planned = runs_of()
+    got = report_v2.figure_order(tally, preds, outcomes, planned)
+    assert set(got) == {TQ, TL, HX}
+    tq = got[TQ]
+    assert tq["name"] == report_v2.name_of(TQ) and tq["start"] == preds[TQ]["methods"]["bar"]["numbers"]["bar"]
+    assert tq["codes"] == pytest.approx(TRUTH[TQ]["codes"], abs=1e-12)
+    points = {p["reward"]: p for p in tq["points"]}
+    assert list(points) == REWARDS
+    assert points["exact"]["outcome"] == pytest.approx(0.70, abs=1e-12)
+    assert points["exact"]["score"] == preds[TQ]["methods"]["score"]["numbers"]["exact"]
+    assert (points["codes"]["call"], points["codes"]["separated_from_codes"]) == ("none", None)
+    assert points["plant"]["call"] in ("pass", "fail", "tie") and points["exact"]["separated_from_codes"] is True
+    segments = [g for v in got.values() for g in v["segments"]]
+    assert len(segments) == 30 and sum(g["right"] == "score" for g in segments) == 26
+    assert sum(g["right"] == "agreement" for g in segments) == 4
+    row = next(r for r in tables["order"]["rows"] if r[0] == report_v2.NAMES["correlation"])
+    assert row[6:9] == ["30", "26", "4"]  # Table 3's separated contested pairs, the score right, the measure right
+    # agreement has no number for the verdict-only reward, so no segment has it; on plant|recall the score is wrong and
+    # agreement, which orders recall higher, right
+    assert all("codes" not in (g["a"], g["b"]) for g in segments)
+    (one,) = [g for g in tq["segments"] if {g["a"], g["b"]} == {"plant", "recall"}]
+    assert (one["right"], one["higher"]) == ("agreement", "recall")
+
+
+def test_figure_1_without_a_setting_that_dropped_out_and_with_seeds_the_tally_did_not_use():
+    preds, tally, _ = build(short=(TL, "plant"))
+    outcomes, planned = runs_of(short=(TL, "plant"))
+    got = report_v2.figure_order(tally, preds, outcomes, planned)
+    assert set(got) == {TQ, HX}  # TL dropped out: no panel
+    with pytest.raises(SystemExit, match="do not give the seeds that the tally used"):
+        report_v2.figure_order(tally, preds, *runs_of())  # all five seeds of TL's label reward: not the tally's
 
 
 def test_the_forms_of_numbers():

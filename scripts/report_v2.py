@@ -3,23 +3,27 @@
 tables take, read from what the locked commands wrote (protocol/v2/PROTOCOL.md, sections 7 and 11).
 
     python scripts/report_v2.py --tally results/v2/tally.json --predictions protocol/v2/addenda/<setting>.json ... \
-        --count protocol/v2/addenda/count.json [--out results/v2]
+        --count protocol/v2/addenda/count.json --outcomes <the outcomes file> --planned protocol/v2/runs.tsv \
+        [--out results/v2]
     python scripts/report_v2.py ... --check     fail if a written file is not what the inputs give
 
 Writes, into --out:
 - numbers.json: each held-out number or word by the key that the paper gives it (its \\Slot{k}{key}), as text, and
   the lock's numbers (lk_, lock_numbers: from the locked files, each checked against lock.json, and the data);
 - tables.json: the rows of the order test's table ("order") and of the pass/fail table ("passfail"), in the form of
-  report.py's tables (head, left, rows, and groups over the columns).
+  report.py's tables (head, left, rows, and groups over the columns);
+- figures.json: what the figures draw: "order", Figure 1's right half (figure_order).
 
 The inputs must be those the tally read: the tally by the outcome rule that the paper reports (se), and every setting's
-file and the count, each with the SHA-256 that the tally recorded. Nothing that the tally computed is computed again:
-the order test's records, standings, intervals and p-values, and the pass/fail record are the tally's (predict tally).
-Read from the settings' files is only what the tally does not write, all of it known before any outcome: each
-measure's predicted orders on the order test's pairs (the contested columns, checked against the tally's count of
-them); whether the order seen in the exploratory study makes the score's call on every pair it orders; and the rewards
-between the two points, those whose pass/fail call and whose score's call against the verdict-only reward are strict
-and opposite (the rewards scored between the two points with a predicted tie in either call are counted apart). The
+file, the count, the outcomes file and the run list, each with the SHA-256 that the tally recorded. Nothing that the
+tally computed is computed again: the order test's records, standings, intervals and p-values, and the pass/fail record
+are the tally's (predict tally). Read from the settings' files is only what the tally does not write, all of it known
+before any outcome: each measure's predicted orders on the order test's pairs (the contested columns, checked against
+the tally's count of them); whether the order seen in the exploratory study makes the score's call on every pair it
+orders; and the rewards between the two points, those whose pass/fail call and whose score's call against the
+verdict-only reward are strict and opposite (the rewards scored between the two points with a predicted tie in either
+call are counted apart). Read from the outcomes file and the run list are only the means that Figure 1 draws, over the
+values the tally used (predict.seeds_used, checked against the tally's seeds). The
 day the addenda were complete is the author date, US Eastern, of the commit that first added the count's file, whose
 content (its provenance aside) must be the file's now. An input that lacks something a key needs stops the script, so
 no key is left empty; "—" marks a value that does not apply, as for a setting that left the test. Intervals are
@@ -527,19 +531,95 @@ def table4(record: dict, mids: dict[str, dict | None], left: list[str]) -> dict:
     return {"head": head, "left": 1, "rule_before": [len(rows) - 1], "rows": rows}
 
 
+CALLS = {1: "pass", -1: "fail", 0: "tie"}  # a pass/fail call in words
+FIGURE_MEASURE = (
+    "correlation"  # Figure 1's segments: the pairs that the score and agreement over all candidates contest
+)
+
+
+def figure_order(tally: dict, preds: dict[str, dict], cells: predict.Cells, planned: predict.Planned) -> dict:
+    """Figure 1's right half: per setting of the order test that stayed in the tally, the starting level (its bar's
+    mean), the verdict-only reward's outcome, one point per reward of its count (its score; its outcome, the mean of
+    the values that the tally used, predict.seeds_used; its pass/fail call as the tally recorded it, none for the
+    verdict-only reward; whether training separated it from the verdict-only reward), and the segments: the separated
+    pairs that the score and agreement over all candidates order differently (a predicted tie is an order), each with
+    the measure that was right and the reward that agreement orders higher (none for its predicted tie). Checked
+    against the tally: the seeds it used, and its record of agreement against the score (Table 3's contested
+    columns)."""
+    lists = order_lists(tally)
+    try:
+        used, seeds = predict.seeds_used(cells, lists, planned)
+    except ValueError as e:
+        raise SystemExit(f"the outcomes and the run list: {e}") from None
+    if any(seeds[s] != tally["seeds"].get(s) for s in lists):
+        raise SystemExit("the outcomes and the run list do not give the seeds that the tally used")
+    record = tally["pass_fail"]["settings"]
+    out: dict[str, dict] = {}
+    right = {"score": 0, "agreement": 0, "neither": 0}
+    for s, rewards in lists.items():
+        if not seeds[s]["in_tally"]:
+            continue  # a setting that dropped out has no panel
+        methods = preds[s]["methods"]
+        if "bar" not in methods or len(bars := list(methods["bar"]["numbers"].values())) != 1:
+            raise SystemExit(f"{s}: no starting level (its bar) in its predictions")
+        points = []
+        for r in rewards:
+            versus = record.get(s, {}).get("rewards", {}).get(r)
+            if r != predict.BASELINE and versus is None:
+                raise SystemExit(f"{s}: the tally records no pass/fail call for {r}")
+            points.append(
+                {
+                    "reward": r,
+                    "name": reward_name(r),
+                    "score": methods["score"]["numbers"][r],
+                    "outcome": sum(used[s, r].values()) / len(used[s, r]),
+                    "call": "none" if versus is None else CALLS[versus["predicted"]],
+                    "separated_from_codes": None if versus is None else versus["outcome"] != 0,
+                }
+            )
+        segments = []
+        for pair in tally["pair_record"]:
+            by_score, by_measure = pair["calls"]["score"], pair["calls"][FIGURE_MEASURE]
+            if pair["setting"] != s or pair["outcome"] == 0 or None in (by_score, by_measure) or by_score == by_measure:
+                continue
+            a, b = pair["pair"].split("|")
+            who = (
+                "score" if by_score == pair["outcome"] else "agreement" if by_measure == pair["outcome"] else "neither"
+            )
+            right[who] += 1
+            segments.append({"a": a, "b": b, "right": who, "higher": {1: a, -1: b, 0: None}[by_measure]})
+        base = used[s, predict.BASELINE]
+        out[s] = {
+            "name": name_of(s),
+            "start": bars[0],
+            "codes": sum(base.values()) / len(base),
+            "points": points,
+            "segments": segments,
+        }
+    v = (tally["methods"].get(FIGURE_MEASURE) or {}).get("against_score")
+    if v is not None and (sum(right.values()), right["score"], right["agreement"]) != (
+        v["pairs"],
+        v["score_right"],
+        v["method_right"],
+    ):
+        raise SystemExit("the figure's contested pairs are not those of the tally's record of agreement")
+    return out
+
+
 def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def check_inputs(tally: dict, predictions: list[Path], count: Path) -> None:
+def check_inputs(tally: dict, predictions: list[Path], count: Path, outcomes: Path, planned: Path) -> None:
     """Stops unless the files given are those the tally read, by the SHA-256 that predict tally recorded."""
     inputs = tally.get("inputs")
     if not inputs:
         raise SystemExit("the tally records no inputs: give the file that predict tally wrote")
     if sorted(sha256(p) for p in predictions) != sorted(inputs["predictions"].values()):
         raise SystemExit("the settings' files are not those the tally read (their SHA-256 are not its record's)")
-    if sha256(count) not in inputs["count"].values():
-        raise SystemExit(f"{count}: not the count that the tally read")
+    for path, kind in ((count, "count"), (outcomes, "outcomes"), (planned, "planned")):
+        if sha256(path) not in inputs.get(kind, {}).values():
+            raise SystemExit(f"{path}: not the {'run list' if kind == 'planned' else kind} that the tally read")
 
 
 def committed(path: Path) -> str:
@@ -949,11 +1029,15 @@ def main(argv: list[str] | None = None) -> None:
         "--predictions", type=Path, nargs="+", required=True, help="every setting's file, as the tally read"
     )
     ap.add_argument("--count", type=Path, required=True, help="the count's file, as the tally read")
+    ap.add_argument("--outcomes", type=Path, required=True, help="the outcomes file, as the tally read")
+    ap.add_argument(
+        "--planned", type=Path, required=True, help="the run list, as the tally read (protocol/v2/runs.tsv)"
+    )
     ap.add_argument("--out", type=Path, default=ROOT / "results" / "v2")
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args(argv)
     tally = json.loads(a.tally.read_text())
-    check_inputs(tally, a.predictions, a.count)
+    check_inputs(tally, a.predictions, a.count, a.outcomes, a.planned)
     preds = {p["setting"]: p for p in (json.loads(f.read_text()) for f in a.predictions)}
     numbers, tables = heldout(tally, preds)
     numbers["h_date_addenda"] = committed(a.count)
@@ -961,7 +1045,12 @@ def main(argv: list[str] | None = None) -> None:
         if twice := sorted(numbers.keys() & more.keys()):
             raise SystemExit(f"keys given twice: {', '.join(twice)}")
         numbers.update(more)
-    files = {a.out / "numbers.json": dump(dict(sorted(numbers.items()))), a.out / "tables.json": dump(tables)}
+    figures = {"order": figure_order(tally, preds, predict.read_outcomes(a.outcomes), predict.planned_runs(a.planned))}
+    files = {
+        a.out / "numbers.json": dump(dict(sorted(numbers.items()))),
+        a.out / "tables.json": dump(tables),
+        a.out / "figures.json": dump(figures),
+    }
     if a.check:
         stale = [str(f) for f, text in files.items() if not f.exists() or f.read_text() != text]
         if stale:
