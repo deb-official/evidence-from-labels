@@ -990,6 +990,10 @@ def exploratory(root: Path = ROOT) -> dict[str, str]:
             "Section 5: training did not separate half-corrupted marks from its two neighbours in score": (
                 len(neighbours) == 2 and all(outcome("corrupt50", r) == 0 for r in neighbours)
             ),
+            "Section 5: its separated pairs are all with rewards far from it in score, farther than both neighbours": (
+                min(abs(score[r] - score["corrupt50"]) for r in TABLE2 if r != "corrupt50" and outcome("corrupt50", r))
+                > max(abs(score[r] - score["corrupt50"]) for r in neighbours)
+            ),
             "Section 1: the score ranks the exact-match reward first": ranked[0] == "exact",
             "Section 1: brevity ends below the verdict-only reward on average, its pass/fail call is a fail, and it is "
             "last by agreement over all candidates and by training": brevity,
