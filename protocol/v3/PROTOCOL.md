@@ -104,8 +104,10 @@ items, so more of V's runs leave fewer test items). Without V, A4 has no p and t
 **Chances on development** (clock.call_chances; the predictions commit holds the setting's own). The dial: under the
 clock at 13·τ "the clock" is called .82 of the time, under either N·p law 0, under the root law .57, under the
 order-only null .30 (.04 with D2b met as well): the dial alone does not single out the clock among monotone delays;
-D2b and D2d do, and the paper says so. N: under the clock (AdamW flat or root, SGD flat) "supported" about .99 × .89;
-under an N·p truth on either optimizer, at most .11.
+D2b and D2d do, and the paper says so. N: under the clock, "supported" .89 (AdamW flat, SGD flat) and .88 (AdamW
+root, SGD flat); under an N·p truth on either optimizer, at most .007; under SGD feeling N through a root, which no
+account predicts, .11. G: "the optimizer cancels G" .99 under its truth, at most .007 under any other. The matched
+pair (k_m = 2; exposure .83, SGD's clock 1.64) chooses right .89 of the time at 3 seeds; the rate cross .99.
 
 ## 2. Common to every run
 
