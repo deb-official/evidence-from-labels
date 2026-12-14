@@ -113,6 +113,10 @@ and each rival as the truth) crossed with a family B truth on G and one on N (cl
 D2a met with D2c choosing log or root, times B1's chance of choosing flat, times BN's chance of choosing flat or root;
 the product treats the families as independent, though B's AdamW G = 8, N = 256 arm is A's k_3 cell). B1-SGD's and
 BN-SGD's chances are their own tables. The paper prints them beside the call, and the same with D2b met for "on time".
+On development, with G flat and N flat or root as the truth, a supported call comes .82 of the time under the clock at
+13·τ, 0 under either N·p law, .57 under the root law, and .30 under the order-only null (any monotone delay; .04 with
+D2b met as well). So the dial's half alone does not single out the clock among monotone delays: D2b and D2d do, and the
+paper says so.
 
 ## 2. Common to every run
 
