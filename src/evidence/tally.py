@@ -650,8 +650,11 @@ JOINT = {  # section 1's decision table: (D2a met, D2c's form, B1's form, B1-SGD
 }
 
 
-def joint(d2a_met: bool | None, d2c: str | None, b1_form: str | None, b1_sgd: str | None) -> dict:
-    """The joint call (section 1's table) from D2a, D2c, B1 and B1-SGD."""
+def joint(
+    d2a_met: bool | None, d2c: str | None, b1_form: str | None, b1_sgd: str | None, d2b_met: bool | None = None
+) -> dict:
+    """The joint call (section 1's table) from D2a, D2c, B1 and B1-SGD; a supported call is "on time" too if D2b is
+    met (the absolute take-off within a factor of 2 of 13 tau_k)."""
     if d2c is None:
         row = "no_call"
     elif d2c != "log":
@@ -666,7 +669,8 @@ def joint(d2a_met: bool | None, d2c: str | None, b1_form: str | None, b1_sgd: st
         row = f"log_{'scale' if b1_form == 'clock' else 'count'}"
     else:
         row = "log_no_b"
-    return {"row": row, "called": JOINT[row], "inputs": [d2a_met, d2c, b1_form, b1_sgd]}
+    on_time = bool(d2b_met) if row.startswith("supported") else None
+    return {"row": row, "called": JOINT[row], "on_time": on_time, "inputs": [d2a_met, d2c, b1_form, b1_sgd, d2b_met]}
 
 
 def per_level(pred: Mapping, k: int) -> Mapping:
@@ -786,6 +790,7 @@ def v3(planned: object, runs: object, allowed: Sequence[str], fa: Mapping, fc: M
         (a_out.get("D2c") or {}).get("chosen"),
         (b_out.get("B1") or {}).get("chosen"),
         (b_out.get("B1_sgd") or {}).get("chosen"),
+        (a_out.get("D2b") or {}).get("met"),
     )
 
     # family C

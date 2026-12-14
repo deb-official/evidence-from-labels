@@ -71,7 +71,9 @@ The predictions commit holds the chance that a "supported" row is called under e
 9: the nulls and each rival as the truth) and a family B truth (clock.joint_chances: family A's chance of D2a met with
 D2c choosing log, times B1's chance of choosing flat; the product treats the families as independent, though B's
 AdamW G = 8 arm is A's k_3 cell; the SGD arm's runs are its own). B1-SGD's chances are its own table. The paper prints
-them beside the call.
+them beside the call. A supported call is also called **on time** if D2b is met; its chance (family A's of D2a met, D2c
+choosing log and D2b met together) is recorded the same way. On development, under the order-only null D2a is met with
+D2c choosing log .30 of the time, and together with D2b at most .07; under the clock at 13·τ, .82 and at most .82.
 
 ## 2. Common to every run
 

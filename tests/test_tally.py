@@ -329,6 +329,8 @@ def test_the_joint_call_follows_section_1_s_table():
     assert tally.joint(False, "log", "flat", "clock")["row"] == "log_ratios_off"
     assert tally.joint(True, "count", "flat", "clock")["row"] == "count"
     assert tally.joint(None, None, None, None)["row"] == "no_call"
+    assert tally.joint(True, "log", "flat", "clock", True)["on_time"] is True
+    assert tally.joint(True, "log", "clock", "clock", True)["on_time"] is None  # only a supported call is on time
 
 
 def test_a_choice_needs_two_forms_scored():

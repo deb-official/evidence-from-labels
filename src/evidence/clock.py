@@ -445,7 +445,7 @@ def chance_rates(
     want = None if absolute is None else np.log(np.asarray(absolute, dtype=float))
     out = {}
     for name, draw in nulls.items():
-        met = censored = joint = absolute_met = 0
+        met = censored = joint = absolute_met = joint_absolute = 0
         picks = dict.fromkeys(scored, 0)
         for _ in range(sims):
             t = draw()
@@ -455,8 +455,10 @@ def chance_rates(
             med = np.median(t, axis=0)
             finite = bool(np.isfinite(med).all())
             censored += bool(np.isinf(t).any())
+            on_time = False
             if want is not None and finite:
-                absolute_met += bool(np.all(np.abs(np.log(med) - want) <= math.log(D2B_FACTOR)))
+                on_time = bool(np.all(np.abs(np.log(med) - want) <= math.log(D2B_FACTOR)))
+                absolute_met += on_time
             obs = np.log(med / med[-1]) if finite else None
             here = False
             if (ranks * np.arange(1, n + 1)).sum() >= L and finite:
@@ -476,12 +478,12 @@ def chance_rates(
                 if len(winners) == 1:
                     picks[winners[0]] += 1
                     joint += here and winners[0] == "log"
+                    joint_absolute += here and winners[0] == "log" and on_time
         out[name] = {
             "d2a": met / sims,
-            "d2a_and_log": joint / sims,
-            "d2b": absolute_met / sims
-            if want is not None
-            else None,  # family A's half of "supported": D2a met and D2c choosing log
+            "d2a_and_log": joint / sims,  # family A's half of "supported": D2a met and D2c choosing log
+            "d2b": absolute_met / sims if want is not None else None,
+            "d2a_log_and_d2b": joint_absolute / sims if want is not None else None,
             "censored": censored / sims,
             "d2c": {f: c / sims for f, c in picks.items()},  # the rest: no choice (the densest censored, or a tie)
         }
@@ -497,7 +499,13 @@ def joint_chances(rates: dict | None, family_b: dict | None) -> dict | None:
     if rates is None or table is None:
         return None
     return {
-        a: {f"B_truth_{b}": r["d2a_and_log"] * row.get("flat", 0.0) for b, row in table.items()}
+        a: {
+            **{f"B_truth_{b}": r["d2a_and_log"] * row.get("flat", 0.0) for b, row in table.items()},
+            **{
+                f"B_truth_{b}_on_time": (r.get("d2a_log_and_d2b") or 0.0) * row.get("flat", 0.0)
+                for b, row in table.items()
+            },
+        }
         for a, r in rates.items()
     }
 

@@ -184,6 +184,11 @@ def test_chance_rates_are_low_without_the_dial_and_high_for_the_clock():
     assert {"count_true", "flat_true"} <= set(got) and "linear_true" not in got and "log_true" not in got
     assert got["count_true"]["d2c"]["count"] > 0.8 and got["count_true"]["d2a_and_log"] < 0.05
     assert at13["d2b"] > 0.9 and at20["d2b"] < at13["d2b"] and got["no_dependence"]["d2b"] < 0.05
+    assert got["order_only"]["d2a_log_and_d2b"] <= min(got["order_only"]["d2a_and_log"], got["order_only"]["d2b"])
+    assert (
+        clock.joint_chances(got, {"chances": {"table": {"flat": {"flat": 1.0}}}})["order_only"]["B_truth_flat_on_time"]
+        == got["order_only"]["d2a_log_and_d2b"]
+    )
     assert got["no_dependence"]["d2a"] < 0.01 and got["order_only"]["d2a"] < at13["d2a"]
     assert at13["d2a"] == pytest.approx(0.82, abs=0.04) and at13["censored"] == pytest.approx(0.10, abs=0.03)
     assert at20["d2a"] < at13["d2a"] and at20["censored"] > 0.7
