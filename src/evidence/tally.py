@@ -128,11 +128,19 @@ def d2a(take_off: Mapping[int, Mapping[int, float]], predicted: Sequence[float],
 
 
 def d2b(take_off: Mapping[int, Mapping[int, float]], tau: Mapping[int, float]) -> dict:
-    """D2b, a description: 13·tau_k (the log clock with no gate, the convention 13 was fitted under) beside each level's
-    seed-median take-off, in updates."""
-    return {
+    """D2b, the absolute time: 13·tau_k (the log clock with no gate, the convention 13 was fitted under) beside each
+    level's seed-median take-off, in updates; met if every level's median is within D2B_FACTOR of it (a censored median
+    is not met)."""
+    from evidence.clock import D2B_FACTOR
+
+    levels = {
         k: {"predicted": UPDATES_PER_UNIT * tau[k], "observed": median(take_off[k].values())} for k in sorted(take_off)
     }
+    met = all(
+        math.isfinite(v["observed"]) and abs(math.log(v["observed"] / v["predicted"])) <= math.log(D2B_FACTOR)
+        for v in levels.values()
+    )
+    return {"levels": levels, "met": met}
 
 
 def c_dial(take_off: Mapping[int, Mapping[int, float]], tau: Mapping[int, float]) -> float | None:
@@ -173,6 +181,61 @@ def quarter_ratio(gaps: Mapping[str, float], times: Mapping[str, float]) -> floa
     if not math.isfinite(first) or first <= 0:
         return None
     return second / first if math.isfinite(second) else math.inf
+
+
+BINS = 5  # A4c's bins of the test items by gap (quintiles)
+
+
+def bin_medians(gaps: Mapping[str, float], times: Mapping[str, float], bins: int = BINS) -> list[float] | None:
+    """The median time in each of `bins` equal bins of the items ordered by gap (ties by name); None with fewer than
+    two items per bin."""
+    keys = sorted((k for k in times if k in gaps), key=lambda k: (gaps[k], k))
+    if len(keys) < 2 * bins:
+        return None
+    return [median([times[k] for k in part]) for part in np.array_split(np.array(keys, dtype=object), bins)]
+
+
+def a4c(
+    u: Mapping[int, Mapping[int, Mapping[str, float]]],
+    gaps: Mapping[int, Mapping[str, float]],
+    item_times: Mapping[int, Mapping[str, Mapping[str, float]]],
+    horizon: float = HORIZON,
+) -> dict:
+    """A4c, the per-item shape: per level, the test items in BINS bins by gap; in each bin the seed median of the runs'
+    median U; the ratios of bins 2 to BINS to bin 1 (a censored bin a lower bound, horizon over bin 1; no choice if
+    bin 1 is censored or 0) against each form's same ratios from the commit's per-item times on the same items (log,
+    linear; the count's are 1, the items flipping together), the nearest form chosen (nearest), with its chance table
+    (clock.b_chances at the level's seeds). The log clock's times grow about linearly in the gap, the 1/p forms'
+    about exponentially."""
+    from evidence.clock import b_chances
+
+    out = {}
+    for k in sorted(u):
+        test = {i for s in u[k] for i in u[k][s]}
+        per_seed = [bin_medians(gaps[k], u[k][s]) for s in sorted(u[k])]
+        if any(m is None for m in per_seed) or not per_seed:
+            out[k] = {"observed": None, "chosen": None}
+            continue
+        bins = [median([m[b] for m in per_seed]) for b in range(BINS)]
+        first = bins[0]
+        if not math.isfinite(first) or first <= 0:
+            obs = [None] * (BINS - 1)
+        else:
+            obs = [(b / first, False) if math.isfinite(b) else (horizon / first, True) for b in bins[1:]]
+        pred = {}
+        for f, t in item_times[k].items():
+            m = bin_medians({i: gaps[k][i] for i in test}, {i: t[i] for i in test})
+            pred[f] = None if m is None or not (math.isfinite(m[0]) and m[0] > 0) else [v / m[0] for v in m[1:]]
+        pred["count"] = [1.0] * (BINS - 1)
+        scored = {f: v for f, v in pred.items() if v is not None and all(math.isfinite(x) and x > 0 for x in v)}
+        out[k] = {
+            "bins": bins,
+            "observed": obs,
+            "predicted": pred,
+            **nearest(obs, pred),
+            "chances": b_chances(scored, seeds=len(per_seed)) if len(scored) > 1 else None,
+        }
+    return out
 
 
 def a4b(
@@ -679,6 +742,7 @@ def v3(planned: object, runs: object, allowed: Sequence[str], fa: Mapping, fc: M
             }
             a_out["A4_v_runs"] = len(cells["v"])  # more V runs, fewer test items
             a_out["A4b"] = a4b({k: a4[k]["u"] for k in levels}, {k: a4[k]["gaps"] for k in levels}, times)
+            a_out["A4c"] = a4c({k: a4[k]["u"] for k in levels}, {k: a4[k]["gaps"] for k in levels}, times)
     out["family_a"] = a_out
 
     # family B

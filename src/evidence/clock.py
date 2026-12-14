@@ -383,6 +383,8 @@ def trap_rate(
     return float(np.mean(out)) if out else math.nan
 
 
+D2B_FACTOR = 2.0  # D2b: each level's seed-median take-off within this factor of 13 tau_k (no gate)
+UPDATES_PER_UNIT = 13.0  # D2b's constant, fitted on four overtakings of one reward in the exploratory study
 HORIZON_UPDATES = 450  # the runs' length: a take-off later than this is censored
 ANCHORS = (
     13.0,
@@ -399,6 +401,7 @@ def chance_rates(
     seed: int = 20261214,
     horizon: float = HORIZON_UPDATES,
     anchors: Sequence[float] = ANCHORS,
+    absolute: Sequence[float] | None = None,
 ) -> dict[str, dict]:
     """Section 5: under each null, the chance that D2a is met (Page's trend at .05 on the take-offs and every ratio of
     seed-median take-offs to the densest level's within the factor of the log clock's), the share of experiments with a
@@ -406,7 +409,10 @@ def chance_rates(
     dense, the last 1; a form with a ratio that is not finite is not scored). The nulls: no dependence on the dial
     (times log-normal, median 30, log-SD .35); the right order with seed-median sizes log-uniform over 15 to 120
     updates and per-run log-SD .3; and the predictor itself at anchor·tau_k updates for each anchor, per-run log-SD
-    .3, censored at the horizon. taus: the log clock's take-off at each level, sparse to dense."""
+    .3, censored at the horizon; and each scored rival form as the truth (form_true: its ratios times the clock's
+    densest time at the first anchor, per-run log-SD .3). taus: the log clock's take-off at each level, sparse to dense.
+    absolute: D2b's predicted take-offs in updates (13 tau_k, no gate), whose chance of being met (every level's seed
+    median within D2B_FACTOR, none censored) is given too."""
     from evidence.regime import page_critical
 
     L, _ = page_critical(len(taus), seeds)
@@ -428,10 +434,18 @@ def chance_rates(
             f"the_clock_at_{a:g}": (lambda a=a: a * taus[None, :] * np.exp(rng.normal(0, 0.3, (seeds, n))))
             for a in anchors
         },
+        **{
+            f"{f}_true": (
+                lambda v=v: anchors[0] * taus[-1] * np.exp(v)[None, :] * np.exp(rng.normal(0, 0.3, (seeds, n)))
+            )
+            for f, v in scored.items()
+            if f != "log"
+        },
     }
+    want = None if absolute is None else np.log(np.asarray(absolute, dtype=float))
     out = {}
     for name, draw in nulls.items():
-        met = censored = joint = 0
+        met = censored = joint = absolute_met = 0
         picks = dict.fromkeys(scored, 0)
         for _ in range(sims):
             t = draw()
@@ -441,6 +455,8 @@ def chance_rates(
             med = np.median(t, axis=0)
             finite = bool(np.isfinite(med).all())
             censored += bool(np.isinf(t).any())
+            if want is not None and finite:
+                absolute_met += bool(np.all(np.abs(np.log(med) - want) <= math.log(D2B_FACTOR)))
             obs = np.log(med / med[-1]) if finite else None
             here = False
             if (ranks * np.arange(1, n + 1)).sum() >= L and finite:
@@ -462,7 +478,10 @@ def chance_rates(
                     joint += here and winners[0] == "log"
         out[name] = {
             "d2a": met / sims,
-            "d2a_and_log": joint / sims,  # family A's half of "supported": D2a met and D2c choosing log
+            "d2a_and_log": joint / sims,
+            "d2b": absolute_met / sims
+            if want is not None
+            else None,  # family A's half of "supported": D2a met and D2c choosing log
             "censored": censored / sims,
             "d2c": {f: c / sims for f, c in picks.items()},  # the rest: no choice (the densest censored, or a tie)
         }
@@ -739,7 +758,10 @@ def family_a(task: str, files: Sequence, L: int, out=None) -> dict:
         "flat": [1.0] * len(taus),
     }
     result["d2c_forms"] = forms
-    result["chance_rates"] = chance_rates(taus, forms) if finite else None
+    absolute = [UPDATES_PER_UNIT * result["per_level"][k]["tau_log_no_gate"] for k in chosen["levels"]]
+    result["d2b_predicted"] = absolute
+    ok = finite and all(0 < t < math.inf for t in absolute)
+    result["chance_rates"] = chance_rates(taus, forms, absolute=absolute if ok else None) if finite else None
     result["joint"] = joint_chances(result["chance_rates"], result.get("family_b"))
     if out is not None:
         from pathlib import Path

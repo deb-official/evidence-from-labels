@@ -45,9 +45,12 @@ def test_c_dial_is_the_geometric_mean_of_updates_per_unit():
     assert tally.c_dial(runs({1: INF, 64: 90}), {1: 20.0, 64: 10.0}) is None
 
 
-def test_d2b_is_thirteen_tau_beside_the_median():
+def test_d2b_is_thirteen_tau_beside_the_median_and_met_within_a_factor_of_two():
     got = tally.d2b(runs({1: 260, 64: 90}), {1: 20.0, 64: 7.0})
-    assert got[1] == {"predicted": 260.0, "observed": pytest.approx(260)} and got[64]["predicted"] == 91.0
+    assert got["levels"][1] == {"predicted": 260.0, "observed": pytest.approx(260)}
+    assert got["levels"][64]["predicted"] == 91.0 and got["met"]
+    assert not tally.d2b(runs({1: 600, 64: 90}), {1: 20.0, 64: 7.0})["met"]  # 600 is more than twice 260
+    assert not tally.d2b(runs({1: INF, 64: 90}), {1: 20.0, 64: 7.0})["met"]
 
 
 def test_a4b_ratio_of_quarters_and_its_form():
@@ -331,3 +334,19 @@ def test_the_joint_call_follows_section_1_s_table():
 def test_a_choice_needs_two_forms_scored():
     assert tally.nearest([2.0], {"log": [None], "count": [1.0]})["chosen"] is None
     assert tally.nearest([2.0], {"log": [2.1], "count": [1.0]})["chosen"] == "log"
+
+
+def test_a4c_reads_the_shape_of_u_over_the_gap():
+    keys = [f"i{n:02d}" for n in range(40)]
+    gaps = {k: 0.1 * (n + 1) for n, k in enumerate(keys)}
+    times = {"log": {k: 10 * g for k, g in gaps.items()}, "linear": {k: 10 * math.exp(2 * g) for k, g in gaps.items()}}
+    seeds = (1, 2, 3)
+    linear_in_gap = {s: {k: 13 * 10 * g * (1 + 0.01 * s) for k, g in gaps.items()} for s in seeds}
+    got = tally.a4c({1: linear_in_gap}, {1: gaps}, {1: times})[1]
+    assert got["chosen"] == "log" and len(got["observed"]) == tally.BINS - 1
+    assert set(got["chances"]) == {"log", "linear", "count"}
+    together = {s: dict.fromkeys(keys, 50.0) for s in seeds}
+    assert tally.a4c({1: together}, {1: gaps}, {1: times})[1]["chosen"] == "count"
+    late = {s: {k: (13 * 10 * g if n < 8 else INF) for n, (k, g) in enumerate(gaps.items())} for s in seeds}
+    got = tally.a4c({1: late}, {1: gaps}, {1: times})[1]
+    assert got["observed"][1] == (tally.HORIZON / got["bins"][0], True)  # censored bins are bounds

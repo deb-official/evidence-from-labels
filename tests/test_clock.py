@@ -179,8 +179,11 @@ def test_chance_rates_are_low_without_the_dial_and_high_for_the_clock():
         "count": [9.3, 5.1, 2.1, 1.0],
         "flat": [1.0] * 4,
     }
-    got = clock.chance_rates(taus, forms, sims=2000)
+    got = clock.chance_rates(taus, forms, sims=2000, absolute=[13 * t for t in taus])
     at13, at20 = got["the_clock_at_13"], got["the_clock_at_20"]
+    assert {"count_true", "flat_true"} <= set(got) and "linear_true" not in got and "log_true" not in got
+    assert got["count_true"]["d2c"]["count"] > 0.8 and got["count_true"]["d2a_and_log"] < 0.05
+    assert at13["d2b"] > 0.9 and at20["d2b"] < at13["d2b"] and got["no_dependence"]["d2b"] < 0.05
     assert got["no_dependence"]["d2a"] < 0.01 and got["order_only"]["d2a"] < at13["d2a"]
     assert at13["d2a"] == pytest.approx(0.82, abs=0.04) and at13["censored"] == pytest.approx(0.10, abs=0.03)
     assert at20["d2a"] < at13["d2a"] and at20["censored"] > 0.7
