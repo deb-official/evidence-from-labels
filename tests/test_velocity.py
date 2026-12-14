@@ -1,0 +1,189 @@
+import math
+
+import numpy as np
+import pytest
+import torch
+
+from evidence import curve, velocity
+from evidence.lm import Policy
+
+
+def test_kept_candidates_hold_the_mass_up_to_the_cap():
+    lp = np.log(np.array([0.5, 0.3, 0.1, 0.05, 0.05]))
+    paid = np.array([True, False, False, False, False])
+    kp, ku = velocity.kept_candidates(lp, paid, keep=0.1)
+    assert kp.tolist() == [0]  # a class of one
+    assert ku.tolist() == [1, 2, 3]  # .6, .8, .9 of the class's mass: .9 needs a third
+    kp, ku = velocity.kept_candidates(lp, paid, keep=0.3)
+    assert ku.tolist() == [1, 2]  # .8 >= .7
+    _, ku = velocity.kept_candidates(lp, paid, keep=1e-6, cap=3)
+    assert ku.tolist() == [1, 2, 3]  # capped; ties (3, 4) by index
+    with pytest.raises(ValueError, match="no candidate"):
+        velocity.kept_candidates(lp, np.ones(5, dtype=bool))
+
+
+def quadratic(q: list[torch.Tensor], curv: float):
+    """A read function with known change: q·B − curv/2·|B|^2 (the curvature drags as the noise grows)."""
+
+    def read(shadow):
+        return float(sum((a * b).sum() for a, b in zip(q, shadow, strict=True))) - curv / 2 * float(
+            sum((b * b).sum() for b in shadow)
+        )
+
+    return read
+
+
+def saved(tmp_path, grads: list[list[torch.Tensor]]):
+    (tmp_path / "grads").mkdir()
+    for t, g in enumerate(grads):
+        torch.save(g, tmp_path / "grads" / f"{t:04d}.pt")
+    return velocity.load_grads(tmp_path)
+
+
+def test_the_sgd_replay_is_the_first_order_velocity_at_a_small_rate_and_drags_with_the_noise(tmp_path):
+    torch.manual_seed(0)
+    d, T = 400, 64
+    m = -torch.ones(d) / d  # the loss's mean gradient: the rewarded log-odds rise along -m
+    q = [torch.ones(d)]
+    noise = 0.5
+    grads = [[m + noise * torch.randn(d)] for _ in range(T)]
+    files = saved(tmp_path, grads)
+    lr = 1e-3
+    got = velocity.rollout(quadratic(q, 0.0), [torch.zeros(d)], files, "sgd", lr, 0.0, q, velocity.marks_of(T))
+    mean = sum(g[0] for g in grads) / T
+    assert got["change"][-1] / T == pytest.approx(-lr * float(q[0] @ mean), rel=1e-4)  # linear read: exact
+    assert got["change"] == pytest.approx(got["linear"], rel=1e-5) and got["steps_taken"] == T
+    curved = velocity.rollout(quadratic(q, 50.0), [torch.zeros(d)], files, "sgd", 0.05, 0.0, q)
+    assert curved["change"][-1] < curved["linear"][-1]  # the noise's |B|^2 drags it down
+    assert velocity.drag(curved["change"][-1], curved["linear"][-1]) > 0
+    v1 = velocity.first_order_velocity(q, summed(grads, 8), "sgd", lr)
+    assert v1 == pytest.approx(got["change"][-1] / T, rel=1e-4)
+
+
+def summed(grads: list[list[torch.Tensor]], blocks: int) -> dict:
+    per = len(grads) // blocks
+    return {
+        "keep": [0],
+        "updates": len(grads),
+        "block_sum": [[sum(g[0] for g in grads[j * per : (j + 1) * per])] for j in range(blocks)],
+        "block_sum_sq": [[sum(g[0] ** 2 for g in grads[j * per : (j + 1) * per])] for j in range(blocks)],
+    }
+
+
+def test_the_adamw_replay_steps_by_the_sign_first_and_skips_an_update_with_no_gradient(tmp_path):
+    torch.manual_seed(1)
+    d = 50
+    g0 = torch.randn(d)
+    grads = [[g0], [torch.zeros(d)]] + [[torch.randn(d)] for _ in range(6)]
+    files = saved(tmp_path, grads)
+    q = [torch.randn(d)]
+    lr = 1e-3
+    got = velocity.rollout(quadratic(q, 0.0), [torch.zeros(d)], files, "adamw", lr, 0.0, q, [1, 2, 8])
+    first = float(q[0] @ (-lr * torch.sign(g0)))
+    assert got["linear"][0] == pytest.approx(first, rel=1e-3)  # Adam's first step: -lr·sign(g)
+    assert got["linear"][1] == pytest.approx(first, rel=1e-6)  # update 1 had no mixed group: no step
+    assert got["steps_taken"] == 7
+    clipped = velocity.rollout(quadratic(q, 0.0), [torch.zeros(d)], files, "sgd", 1.0, 1.0, q, [1])
+    assert clipped["linear"][0] == pytest.approx(-float(q[0] @ (g0 / g0.norm())), rel=1e-5)  # norm clipped to 1
+
+
+def test_v1_under_adamw_divides_by_the_root_of_the_mean_square():
+    q = [torch.tensor([1.0, 2.0])]
+    grads = [[torch.tensor([1.0, -2.0])], [torch.tensor([3.0, -2.0])]]
+    sums = summed(grads, 2)
+    m, v = torch.tensor([2.0, -2.0]), torch.tensor([5.0, 4.0])
+    want = -1e-3 * float((q[0] * m / (v.sqrt() + 1e-8)).sum())
+    assert velocity.first_order_velocity(q, sums, "adamw", 1e-3) == pytest.approx(want)
+    assert velocity.first_order_velocity(q, sums, "adamw", 1e-3, drop=0) == pytest.approx(
+        -1e-3 * float((q[0] * grads[1][0] / grads[1][0].abs()).sum())
+    )
+
+
+def test_r0_passes_a_flat_sgd_and_the_noise_curve_and_flags_a_drag():
+    from evidence import clock
+
+    b = 512.0
+    curve_ = clock.noise_curve(b)
+    adamw = {256: {"v": 1.0, "se_log": 0.05}, 64: {"v": 1 / curve_["N64"], "se_log": 0.05}}
+    adamw[1024] = {"v": 1 / curve_["N1024"], "se_log": 0.05}
+    sgd = {n: {"v": 0.5, "se_log": 0.05, "all_positive": True} for n in (64, 256, 1024)}
+    got = velocity.scope_check({"sgd": sgd, "adamw": adamw}, b)
+    assert got["passed"] and got["branch"] == "second-order check passed"
+    assert got["sgd"]["ratios"]["N64"]["ratio"] == pytest.approx(1.0)
+    dragged = {**sgd, 64: {"v": 0.5 / 1.8, "se_log": 0.05, "all_positive": True}}
+    got = velocity.scope_check({"sgd": dragged, "adamw": adamw}, b)
+    assert not got["passed"] and got["branch"] == "replay form" and not got["sgd"]["ratios"]["N64"]["within"]
+    stalled = {**sgd, 64: {"v": -0.1, "se_log": None, "all_positive": False}}
+    got = velocity.scope_check({"sgd": stalled, "adamw": adamw}, b)
+    assert got["sgd"]["lower_rate"] and got["sgd"]["ratios"]["N64"]["ratio"] is None
+
+
+def test_the_jackknife_needs_every_replicate_positive():
+    assert velocity.jackknife([1.0, -0.1, 1.0], 1.0)["all_positive"] is False
+    got = velocity.jackknife([1.0, 1.1, 0.9, 1.0], 1.0)
+    assert got["all_positive"] and got["interval"][0] < 1 < got["interval"][1]
+
+
+@pytest.fixture
+def adapted(tokenizer_dir):
+    torch.manual_seed(0)
+    p = Policy.load(tokenizer_dir, tiny=True, dtype=torch.float32, device=torch.device("cpu"))
+    params = [x.requires_grad_(True) for x in p.add_lora(seed=0)]
+    return p, params
+
+
+def test_the_probe_matches_the_passes_scoring_and_its_gradient_a_finite_difference(adapted):
+    policy, params = adapted
+    b_params = [x for x in params if not x.detach().any()]
+    a_params = [x for x in params if x.detach().any()]
+    assert len(b_params) == len(a_params) > 0
+    prompt = "Nota: fiebre y tos.\nRespuesta:"
+    item = velocity.ProbeItem("n\tc", prompt, ["fiebre", "fiebre y"], ["tos", "Nota", "y tos"], 0.0)
+    with torch.no_grad():
+        lp = curve.logprobs(policy, prompt, item.paid + item.unpaid, 1e9)
+    want = math.log(sum(math.exp(v) for v in lp[:2])) - math.log(sum(math.exp(v) for v in lp[2:]))
+    assert velocity.class_logodds(policy, item, rows=2) == pytest.approx(want, abs=1e-4)
+    items = [item, velocity.ProbeItem("m\tc", prompt, ["tos"], ["fiebre"], 0.0)]
+    value, q = velocity.probe_grad(policy, params, items, rows=2)
+    assert value == pytest.approx(velocity.probe_scalar(policy, items, rows=3), abs=1e-5)  # any batch size
+    assert all(float(g.abs().sum()) == 0 for g, x in zip(q, params, strict=True) if x.detach().any())  # A: 0
+    _, q_b = velocity.probe_grad(policy, b_params, items, rows=2)
+    torch.manual_seed(3)
+    u = [torch.randn_like(x) for x in b_params]
+    eps = 1e-3
+    read = velocity.model_reader(policy, b_params, items, rows=4)
+    diff = read([eps * x for x in u]) - read([-eps * x for x in u])
+    assert diff == pytest.approx(2 * eps * float(sum((a * b).sum() for a, b in zip(q_b, u, strict=True))), rel=0.01)
+    assert all(float(x.detach().abs().sum()) == 0 for x in b_params)  # B is put back to 0
+
+
+def test_probe_items_are_the_clocks_items_with_a_positive_gap(corpus, tmp_path):
+    import gzip
+    import json
+
+    from evidence import clock, regime
+
+    path = tmp_path / "pass.jsonl.gz"
+    with gzip.open(path, "wt", encoding="utf-8") as f:
+        for x in curve.chosen("dev", "probe", "codiesp"):
+            found = curve.candidates(x.note.text, 4)
+            logp = [-1.0 - 0.5 * (len(found) - i) for i in range(len(found))]  # later spans likelier
+            f.write(
+                json.dumps({"note": x.note.id, "label": x.label, "spans": [[a, b] for a, b, _ in found], "logp": logp})
+            )
+            f.write("\n")
+    got = velocity.probe_items("codiesp", [path], [1, 2], lambda x: f"P {x.note.id}")
+    cand = curve.Rewards("codiesp", "dev")
+    want = {1: 0, 2: 0}
+    with gzip.open(path, "rt") as f:
+        rows = [json.loads(line) for line in f]
+    for d in rows:
+        x = next(x for x in curve.chosen("dev", "probe", "codiesp") if (x.note.id, x.label) == (d["note"], d["label"]))
+        r = regime.read_candidates(d, x, cand)
+        if r is None:
+            continue
+        for k, paid in clock.paid_sets(r[1]["plant"][0], (1, 2)).items():
+            ins = clock.item_inputs(r[0], paid)
+            want[k] += ins is not None and ins["gap"] > 0
+    assert {k: len(v) for k, v in got.items()} == want and want[1] > 0
+    assert all(x.paid and x.unpaid and x.prompt.startswith("P ") for v in got.values() for x in v)
