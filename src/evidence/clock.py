@@ -453,6 +453,8 @@ def family_a(task: str, files: Sequence, L: int, gate: float, out=None) -> dict:
             "count_updates": count_take_off(np.array([r["win"] for r in ins] or [0.0]), YES_GROUPS, COUNT),
             "item_times_log": t_log.tolist(),
         }
+        if k == chosen["levels"][2]:  # family B's level, k_3
+            result["family_b"] = {"level": k, **group_ratios(gap, logit, s_max, gate)}
     dense = result["per_level"][chosen["levels"][-1]]
     for form in ("tau_log", "tau_linear", "count_updates"):
         base = dense[form]
@@ -599,3 +601,41 @@ def family_c(task: str, files: Sequence, bonus: float = 1.0, steps: int = 200, d
 
         Path(out).write_text(json.dumps(result, indent=1) + "\n")
     return result
+
+
+def group_ratios(gap: np.ndarray, logit: np.ndarray, s_max: float, gate: float, sizes=(4, 16)) -> dict[str, float]:
+    """Family B: the log clock's take-off with groups of each size against groups of K, at one level, with no constant
+    (equal replies per update leave the per-item clock's time unit alone)."""
+    base = share_take_off(log_times(gap, logit, gate=lambda t: gate, k=K), s_max)
+    return {f"rho_{k}": share_take_off(log_times(gap, logit, gate=lambda t: gate, k=k), s_max) / base for k in sizes}
+
+
+def main(argv: list[str] | None = None) -> None:
+    import argparse
+
+    from evidence import curve
+
+    ap = argparse.ArgumentParser(prog="python -m evidence.clock", description="protocol v3's predictions commit")
+    sub = ap.add_subparsers(dest="command", required=True)
+    for name in ("family-a", "family-c"):
+        f = sub.add_parser(name)
+        f.add_argument("--task", required=True)
+        f.add_argument("--files", required=True, help="the setting's pass files (a glob)")
+        f.add_argument("--out", required=True)
+        if name == "family-a":
+            f.add_argument("--L", type=int, required=True, help="the candidates' most words (the setting's L)")
+            f.add_argument("--gate", type=float, required=True, help="g_0: the passes' sampled replies' gate rate")
+    a = ap.parse_args(argv)
+    files = curve.matching(a.files)
+    if not files:
+        raise SystemExit(f"no file matches {a.files}")
+    if a.command == "family-a":
+        got = family_a(a.task, files, a.L, a.gate, a.out)
+        print(f"levels {got['levels']} (check {got['check']}); log ratios {got['ratios_tau_log']}")
+    else:
+        got = family_c(a.task, files, out=a.out)
+        print(f"m* {got['m_star']}; levels {got['levels']} (fallback {got['fallback']}); rho_G {got['rho_G']}")
+
+
+if __name__ == "__main__":
+    main()
