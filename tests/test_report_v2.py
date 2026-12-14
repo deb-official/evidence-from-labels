@@ -418,7 +418,7 @@ def test_the_files_the_check_and_the_day_of_the_count(made, tmp_path, monkeypatc
     exploratory = {**report_v2.exploratory(), **report_v2.share_numbers()}
     design = report_v2.design_numbers()
     assert written == {**numbers, "h_date_addenda": "13 December 2026", **lock, **exploratory, **design}
-    assert json.loads((tmp_path / "out" / "tables.json").read_text()) == tables
+    assert json.loads((tmp_path / "out" / "tables.json").read_text()) == {**tables, **report_v2.exploratory_tables()}
     figures = json.loads((tmp_path / "out" / "figures.json").read_text())
     assert figures == {"order": json.loads(json.dumps(report_v2.figure_order(tally, preds, outcomes, planned)))}
     report_v2.main([*args, "--check"])
@@ -976,6 +976,72 @@ def test_the_paper_s_sentences_on_the_exploratory_study_are_checked(tmp_path):
         report_v2.exploratory(root)
     with pytest.raises(SystemExit, match="not as the paper says: one; three"):
         report_v2.hold({"one": False, "two": True, "three": False})
+
+
+EXPLORE_RUNS = [  # every development run's dev quote F1 after 150 updates, by seed; the mean and standard error
+    ["exact-match reward", "1, 2", ".768, .775", ".771", ".004"],
+    ["label reward", "11–15", ".762, .747, .756, .772, .755", ".759", ".004"],
+    ["half-corrupted marks", "1, 2", ".746, .757", ".752", ".005"],
+    ["description overlap", "1, 2", ".655, .723", ".689", ".034"],
+    ["verdict-only reward", "11–15", ".679, .275, .687, .552, .631", ".565", ".076"],
+    ["brevity", "1–6", ".579, .126, .113, .610, .113, .125", ".278", ".100"],
+    ["human-marks reward", "11–15", ".789, .785, .793, .766, .783", ".783", ".005"],
+    ["marked-subset reward", "1, 2", ".709, .701", ".705", ".004"],
+    ["frozen-copy reward", "1, 2", ".310, .619", ".464", ".155"],
+    ["shuffled-label reward", "11–15", ".180, .301, .610, .456, .493", ".408", ".075"],
+]
+EXPLORE_PAIRS = [  # Table 2's 15 pairs by difference: 12 separated by two standard errors, 5 by Welch's t
+    ["exact-match reward", "brevity", ".494", ".100", "yes", "yes"],
+    ["label reward", "brevity", ".481", ".100", "yes", "yes"],
+    ["half-corrupted marks", "brevity", ".474", ".100", "yes", "yes"],
+    ["description overlap", "brevity", ".411", ".106", "yes", "yes"],
+    ["verdict-only reward", "brevity", ".287", ".126", "yes", "yes"],
+    ["exact-match reward", "verdict-only reward", ".206", ".076", "yes", "no"],
+    ["label reward", "verdict-only reward", ".194", ".076", "yes", "no"],
+    ["half-corrupted marks", "verdict-only reward", ".187", ".076", "yes", "no"],
+    ["description overlap", "verdict-only reward", ".124", ".083", "no", "no"],
+    ["exact-match reward", "description overlap", ".083", ".034", "yes", "no"],
+    ["label reward", "description overlap", ".070", ".034", "yes", "no"],
+    ["half-corrupted marks", "description overlap", ".063", ".034", "no", "no"],
+    ["exact-match reward", "half-corrupted marks", ".020", ".007", "yes", "no"],
+    ["exact-match reward", "label reward", ".013", ".006", "yes", "no"],
+    ["label reward", "half-corrupted marks", ".007", ".007", "no", "no"],
+]
+
+
+def test_the_exploratory_study_s_outcome_tables_from_the_committed_files(tmp_path):
+    """Every development run, and Table 2's pairs with both separation rules, as the appendix gives them; a reward
+    that neither Table 2 nor the others name stops them."""
+    tables = report_v2.exploratory_tables()
+    assert tables["explore_runs"] == {
+        "head": ["reward", "seeds", "quote quality of each run", "mean", "standard error"],
+        "rows": EXPLORE_RUNS,
+        "left": 3,
+        "bands": [[0, "the rewards of Table 2"], [6, "the frozen-copy reward and the comparison rewards"]],
+    }
+    assert tables["explore_pairs"] == {
+        "head": ["higher", "lower", "difference", "standard error", "two standard errors", "Welch's t"],
+        "rows": EXPLORE_PAIRS,
+        "left": 2,
+    }
+    root = explore_tree(tmp_path)
+    rel = "protocol/v2/development.tsv"
+    with (root / rel).open("a") as f:
+        f.write("lead\t1\t0.5\tlead_s1\t01712b4f6d04f884\n")
+    lock = json.loads((root / "protocol/v2/lock.json").read_text())
+    lock["files"][rel] = sha(root / rel)
+    (root / "protocol/v2/lock.json").write_text(json.dumps(lock))
+    with pytest.raises(SystemExit, match="rewards are not Table 2's and frozen, human, permuted, annotated50"):
+        report_v2.exploratory_tables(root)
+
+
+def test_the_forms_of_seeds():
+    assert [report_v2.seeds_text(s) for s in ([11, 12, 13, 14, 15], [2, 1], [1, 3, 4], [1, 2, 3])] == [
+        "11–15",
+        "1, 2",
+        "1, 3, 4",
+        "1–3",
+    ]
 
 
 def test_a_reward_s_name_in_the_paper_s_tables():

@@ -12,8 +12,9 @@ Writes, into --out:
   lock's numbers (lk_, lock_numbers: from the locked files, each checked against lock.json, and the data); the
   exploratory study's (x_, exploratory and share_numbers: from the committed files of results/explore/); and the
   design's constants (d_, design_numbers: from the locked run list and selection files, and the code the lock names);
-- tables.json: the rows of the order test's table ("order") and of the pass/fail table ("passfail"), in the form of
-  report.py's tables (head, left, rows, and groups over the columns);
+- tables.json: the rows of the order test's table ("order") and of the pass/fail table ("passfail"), and the
+  appendix's tables of the exploratory study's runs and pairs ("explore_runs", "explore_pairs": exploratory_tables),
+  in the form of report.py's tables (head, left, rows, and groups over the columns, bands before rows);
 - figures.json: what the figures draw: "order", Figure 1's right half (figure_order).
 
 The inputs must be those the tally read: the tally by the outcome rule that the paper reports (se), and every setting's
@@ -41,6 +42,7 @@ import inspect
 import itertools
 import json
 import math
+import statistics
 import subprocess
 import sys
 from datetime import datetime
@@ -82,7 +84,9 @@ REWARDS = {  # the rewards, by the names of the paper's tables (protocol v2's na
     "human": "human-marks reward",
     "permuted": "shuffled-label reward",
     "annotated": "marked-subset reward",
+    "annotated50": "marked-subset reward",  # the exploratory study's: 50 marked training notes (development.tsv)
 }
+OTHERS = ("frozen", "human", "permuted", "annotated50")  # the exploratory runs of rewards that Table 2 leaves out
 TABLE3 = ("score", "correlation", "agreement", "rerank16", "trial")  # the order test's table, in its order
 SETTINGS = {  # each setting: the suffix of its keys in the paper, and its name in the paper's tables
     "toxicspans-Qwen3-4B": ("tq", "ToxicSpans, Qwen3-4B"),
@@ -1023,6 +1027,62 @@ def exploratory(root: Path = ROOT) -> dict[str, str]:
     return n
 
 
+def seeds_text(seeds: list[int]) -> str:
+    """Seeds as a table gives them: three or more consecutive ones as a range (11–15), others listed (1, 2)."""
+    s = sorted(seeds)
+    return f"{s[0]}–{s[-1]}" if len(s) > 2 and s == list(range(s[0], s[-1] + 1)) else ", ".join(map(str, s))
+
+
+def exploratory_tables(root: Path = ROOT) -> dict[str, dict]:
+    """The appendix's tables of the exploratory study's outcomes, from development.tsv (checked against lock.json):
+    explore_runs, each reward's runs by seed, with the mean and the standard error over its seeds, Table 2's rewards
+    and then the others (OTHERS), each group by mean, highest first; and explore_pairs, each pair of Table 2's rewards,
+    the higher mean first, by difference, largest first: the difference of the means, its standard error, and whether
+    two standard errors (the protocol's rule) and Welch's t separate it (predict.outcome)."""
+    lock = json.loads((root / "protocol" / "v2" / "lock.json").read_text())
+    cells = development(root, lock)[0]
+    if sorted(cells) != sorted([*TABLE2, *OTHERS]):
+        raise SystemExit(f"{DEVELOPMENT}'s rewards are not Table 2's and {', '.join(OTHERS)}")
+    vals = {r: [cells[r][k] for k in sorted(cells[r])] for r in cells}
+    mean = {r: average(v) for r, v in vals.items()}
+    if min(len(v) for v in vals.values()) < 2:
+        raise SystemExit(f"{DEVELOPMENT}: a reward with one run has no standard error")
+    var = {r: statistics.variance(v) / len(v) for r, v in vals.items()}  # the squared standard error of the mean
+    rows = [
+        [
+            reward_name(r),
+            seeds_text(list(cells[r])),
+            ", ".join(decimals(v, 3) for v in vals[r]),
+            decimals(mean[r], 3),
+            decimals(math.sqrt(var[r]), 3),
+        ]
+        for group in (TABLE2, OTHERS)
+        for r in sorted(group, key=lambda r: -mean[r])
+    ]
+    runs = {
+        "head": ["reward", "seeds", "quote quality of each run", "mean", "standard error"],
+        "rows": rows,
+        "left": 3,
+        "bands": [[0, "the rewards of Table 2"], [len(TABLE2), "the frozen-copy reward and the comparison rewards"]],
+    }
+    pairs = []
+    for a, b in itertools.combinations(TABLE2, 2):
+        hi, lo = (a, b) if mean[a] >= mean[b] else (b, a)
+        sep = [predict.outcome(vals[hi], vals[lo], rule) != 0 for rule in ("se", "welch")]
+        pairs.append((mean[hi] - mean[lo], hi, lo, math.sqrt(var[hi] + var[lo]), sep))
+    pairs.sort(key=lambda p: -p[0])
+    yes = {True: "yes", False: "no"}
+    table = {
+        "head": ["higher", "lower", "difference", "standard error", "two standard errors", "Welch's t"],
+        "rows": [
+            [reward_name(hi), reward_name(lo), decimals(d, 3), decimals(e, 3), yes[sep[0]], yes[sep[1]]]
+            for d, hi, lo, e, sep in pairs
+        ],
+        "left": 2,
+    }
+    return {"explore_runs": runs, "explore_pairs": table}
+
+
 def share_numbers(root: Path = ROOT) -> dict[str, str]:
     """The share's numbers (x_share_, x_sharet_ and x_moved_ keys; exploratory, CodiEsp with Qwen3-4B), from
     evidence.share's output (SHARE): per reward, its runs, the share of examples where it has a preference, and the
@@ -1279,6 +1339,13 @@ def main(argv: list[str] | None = None) -> None:
             f"{SHARE}: the moved marks are of {numbers['x_moved_of']} examples, not the exploratory "
             f"study's {numbers['lk_examples_codiesp']}"
         )
+    tables.update(exploratory_tables())
+    separated = [row[4] for row in tables["explore_pairs"]["rows"]].count("yes")  # Section 3's pairs, as the appendix
+    if (separated, [row[5] for row in tables["explore_pairs"]["rows"]].count("yes")) != (
+        int(numbers["x_sep_pairs"]),
+        int(numbers["x_sep_welch"]),
+    ):
+        raise SystemExit("the appendix's pairs are not separated as Section 3 counts them")
     figures = {"order": figure_order(tally, preds, predict.read_outcomes(a.outcomes), predict.planned_runs(a.planned))}
     files = {
         a.out / "numbers.json": dump(dict(sorted(numbers.items()))),
