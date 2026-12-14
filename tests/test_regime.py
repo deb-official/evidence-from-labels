@@ -194,3 +194,28 @@ def test_shares_read_the_bonus_and_the_trap(corpus):
     assert got["share"] == pytest.approx(sum(c is not None for c in cut.values()) / len(xs))
     trap = regime.shares(texts, xs, "trap", {"trap_words": 10**6, "trap_bonus": 1.0}, None, None)
     assert trap["share"] == 0
+
+
+def test_tau_b_and_the_per_item_test():
+    from evidence import regime
+
+    def kendalltau(a, b):  # by its definition, over pairs
+        import itertools as it
+
+        sa = [(a[i] > a[j]) - (a[i] < a[j]) for i, j in it.combinations(range(len(a)), 2)]
+        sb = [(b[i] > b[j]) - (b[i] < b[j]) for i, j in it.combinations(range(len(b)), 2)]
+        num = sum(x * y for x, y in zip(sa, sb, strict=True))
+        return num / ((sum(x != 0 for x in sa) * sum(y != 0 for y in sb)) ** 0.5)
+
+    x, y = [1, 2, 2, 4, 5], [2, 1, 3, 3, 9]
+    assert regime.tau_b(x, y) == pytest.approx(kendalltau(x, y))
+    assert regime.tau_b([1, float("inf"), float("inf")], [1, 2, 3]) == pytest.approx(kendalltau([1, 2, 2], [1, 2, 3]))
+    rng = np.random.default_rng(0)
+    pred = {i: float(i) for i in range(40)}
+    good = {"a": (pred, [{i: i + rng.normal(0, 5) for i in range(40)} for _ in range(3)])}
+    bad = {"a": (pred, [{i: rng.normal() for i in range(40)} for _ in range(3)])}
+    old, regime.ITEM_DRAWS = regime.ITEM_DRAWS, 500
+    try:
+        assert regime.per_item(good)["p"] < 0.01 and regime.per_item(bad)["p"] > 0.01
+    finally:
+        regime.ITEM_DRAWS = old

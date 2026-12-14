@@ -272,6 +272,56 @@ def first_time(times: Sequence[float], values: Sequence[float], level: float) ->
     return math.inf
 
 
+# -- A4: the per-item test -------------------------------------------------------------------------------------------
+
+ITEM_DRAWS = 10_000
+ITEM_SEED = "v3/item"
+
+
+def _signs(values: Sequence[float]) -> np.ndarray:
+    r = np.asarray(midranks(values))
+    return np.sign(r[:, None] - r[None, :])
+
+
+def tau_b(x: Sequence[float], y: Sequence[float]) -> float:
+    """Kendall's tau-b, ties (and infinities, which tie with each other) allowed; 0 when either side is constant."""
+    sx, sy = _signs(x), _signs(y)
+    den = math.sqrt(float((sx != 0).sum()) * float((sy != 0).sum()))
+    return 0.0 if den == 0 else float((sx * sy).sum() / den)
+
+
+def per_item(levels: dict) -> dict:
+    """A4: levels maps each level to (predicted times by item, [observed first-paid updates by item, one per seed]),
+    over the level's test items. The statistic is the mean over all the levels' runs of tau-b between the predicted and
+    the observed times. The null permutes a level's predicted times over its items, the same permutation for every
+    seed of the level, independently across levels: ITEM_DRAWS draws seeded ITEM_SEED; one-sided,
+    p = P(T >= observed)."""
+    rng = np.random.default_rng(int.from_bytes(hashlib.sha256(ITEM_SEED.encode()).digest()[:8], "little"))
+    parts = []  # per level: the predicted times' sign matrix, its count of untied pairs, and the observed side
+    runs = 0
+    for pred, observed in levels.values():
+        keys = sorted(pred)
+        st = _signs([pred[k] for k in keys])
+        nt = float((st != 0).sum())
+        m = np.zeros_like(st)
+        for obs in observed:
+            so = _signs([obs[k] for k in keys])
+            den = math.sqrt(nt * float((so != 0).sum()))
+            if den:
+                m += so / den
+            runs += 1
+        parts.append((st, m))
+    observed_t = sum(float((st * m).sum()) for st, m in parts) / runs
+    count = 0
+    for _ in range(ITEM_DRAWS):
+        total = 0.0
+        for st, m in parts:
+            perm = rng.permutation(len(st))
+            total += float((st[np.ix_(perm, perm)] * m).sum())
+        count += total / runs >= observed_t - 1e-12
+    return {"tau": observed_t, "p": (count + 1) / (ITEM_DRAWS + 1), "runs": runs}
+
+
 # -- the runs ----------------------------------------------------------------------------------------------------------
 
 
