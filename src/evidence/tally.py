@@ -68,25 +68,33 @@ def ratio_intervals(times: Mapping, order: Sequence, base, seed: str, draws: int
 HORIZON = 450  # the runs' last update: a censored median is at least this
 
 
-def bounded(times: Mapping, order: Sequence, base, horizon: float = HORIZON) -> list[tuple[float, bool]] | None:
+def bounded(
+    times: Mapping, order: Sequence, base, horizon: float | Mapping = HORIZON
+) -> list[tuple[float, bool]] | None:
     """ratios() with censoring kept as information: each key's (ratio, lower) to base's seed median, where a censored
-    median gives the lower bound horizon/base's median (lower True); None if base's median is censored or 0."""
+    median gives the lower bound horizon/base's median (lower True; horizon a number, or per key, its runs' last
+    update); None if base's median is censored or 0."""
     b = median(times[base].values())
     if not math.isfinite(b) or b <= 0:
         return None
     out = []
     for k in order:
         m = median(times[k].values())
-        out.append((m / b, False) if math.isfinite(m) else (horizon / b, True))
+        h = horizon.get(k, HORIZON) if isinstance(horizon, Mapping) else horizon
+        out.append((m / b, False) if math.isfinite(m) else (h / b, True))
     return out
 
 
-def nearest(observed: Sequence, forms: Mapping[str, Sequence[float | None]]) -> dict:
+def nearest(
+    observed: Sequence, forms: Mapping[str, Sequence[float | None]], classes: Mapping[str, str] | None = None
+) -> dict:
     """Each form's sum of squared log errors against the observed ratios, and the form with the smallest. An observed
     ratio is a number or (value, lower): a lower bound (a censored median) adds (log bound - log predicted)^2 only where
     the prediction is below the bound. A form whose prediction has a ratio that is not finite and positive is not
     scored (it predicted no take-off there), and the paper says what it predicted. No choice if an observed ratio is
-    missing (None: the base's median is censored) or if the smallest error is tied."""
+    missing (None: the base's median is censored) or if the smallest error is tied. classes: forms chosen as one
+    (clock.CLASSES: the count and the exposure law); then "chosen" is the class and "form" the nearest form (None if
+    tied inside the class)."""
     obs = [o if isinstance(o, tuple) or o is None else (o, False) for o in observed]
     missing = any(o is None or not math.isfinite(o[0]) or o[0] <= 0 for o in obs)
     errors: dict[str, float | None] = {}
@@ -103,8 +111,11 @@ def nearest(observed: Sequence, forms: Mapping[str, Sequence[float | None]]) -> 
     scored = {n: e for n, e in errors.items() if e is not None}
     best = min(scored.values()) if scored else None
     winners = [n for n, e in scored.items() if best is not None and e <= best + 1e-12]
-    chosen = winners[0] if len(winners) == 1 and len(scored) >= 2 else None  # a choice needs two forms scored
-    return {"errors": errors, "chosen": chosen}
+    named = {(classes or {}).get(n, n) for n in winners}
+    two = len({(classes or {}).get(n, n) for n in scored}) >= 2  # a choice needs two forms (classes) scored
+    chosen = next(iter(named)) if len(named) == 1 and two else None
+    form = winners[0] if len(winners) == 1 and chosen is not None else None
+    return {"errors": errors, "chosen": chosen, "form": form}
 
 
 def d2a(take_off: Mapping[int, Mapping[int, float]], predicted: Sequence[float], page_p: float) -> dict:
@@ -157,14 +168,17 @@ def c_dial(take_off: Mapping[int, Mapping[int, float]], tau: Mapping[int, float]
 
 
 def d2c(take_off: Mapping[int, Mapping[int, float]], forms: Mapping[str, Sequence[float | None]]) -> dict:
-    """D2c: which form's ratios to the densest level (log, linear, count, flat) are nearest the observed ones'."""
+    """D2c: which form's ratios to the densest level (log, root, linear, flat, and the count and exposure law as one
+    class, "np") are nearest the observed ones'."""
+    from evidence.clock import CLASSES
+
     ks = sorted(take_off)
     got = bounded(take_off, ks[:-1], ks[-1])
     obs = got if got is not None else [None] * (len(ks) - 1)
     return {
         "observed": obs,
         "intervals": ratio_intervals(take_off, ks[:-1], ks[-1], "v3/d2c"),
-        **nearest(obs, {n: list(v)[:-1] if v is not None else None for n, v in forms.items()}),
+        **nearest(obs, {n: list(v)[:-1] if v is not None else None for n, v in forms.items()}, CLASSES),
     }
 
 
@@ -267,12 +281,13 @@ def b1(
     forms: Mapping[str, Mapping[str, float | None]],
     base: int = 8,
     key: str = "G",
+    horizon: float | Mapping = HORIZON,
 ) -> dict:
     """B1 (and BN, key "N"): the ratios of seed-median take-offs at each size (group size G, or replies per update N)
     to the base's, and the form (each {"G4": ..., "G16": ...} from the commit) with the smallest sum of squared log
     errors, over the sizes that have runs. A censored median makes no choice."""
     sizes = sorted(g for g in take_off if g != base)
-    got = bounded(take_off, sizes, base)
+    got = bounded(take_off, sizes, base, horizon)
     obs = got if got is not None else [None] * len(sizes)
     preds = {n: (None if f is None else [f[f"{key}{g}"] for g in sizes]) for n, f in forms.items()}
     return {
@@ -645,17 +660,84 @@ def onset(shares: Mapping[int, float], rise: float = ONSET_RISE, hold: int = ONS
     return next((float(steps[i]) for i in range(len(steps) - hold + 1) if all(up[i : i + hold])), math.inf)
 
 
-def item_fit(u: Mapping[int, Mapping[str, float]], gaps: Mapping[str, float]) -> dict:
-    """Per level, first-paid time U = t0 + slope x gap by least squares over the seeds' test items paid by the horizon
-    (the censored ones counted, not fitted). The clock: t0 near 0 and one slope across levels; a wait then a common
-    climb: t0 growing with sparsity; the count: slope 0."""
-    pts = [(gaps[i], t) for runs in u.values() for i, t in runs.items() if math.isfinite(t)]
-    censored = sum(not math.isfinite(t) for runs in u.values() for t in runs.values())
+SLOPE_FACTOR, SLOPE_SD, SLOPE_SIMS = 1.5, 0.3, 2000  # D2d's tolerance, and its chance table's log-SD and draws
+
+
+def bin_slope(gap_bins: Sequence[float], time_bins: Sequence[float]) -> float | None:
+    """The least-squares slope of the bins' median times on their median gaps, over the bins with a finite time (at
+    least 3); None otherwise. Through bin medians, an item censored in a bin whose median is finite does not bias it."""
+    pts = [(g, t) for g, t in zip(gap_bins, time_bins, strict=True) if math.isfinite(t)]
     if len(pts) < 3 or len({g for g, _ in pts}) < 2:
-        return {"t0": None, "slope": None, "items": len(pts), "censored": censored}
+        return None
     g, t = np.array(pts).T
-    slope, t0 = np.polyfit(g, t, 1)
-    return {"t0": float(t0), "slope": float(slope), "items": len(pts), "censored": censored}
+    return float(np.polyfit(g, t, 1)[0])
+
+
+def d2d(
+    u: Mapping[int, Mapping[int, Mapping[str, float]]],
+    gaps: Mapping[int, Mapping[str, float]],
+    times: Mapping[int, Mapping[str, float]],
+    c: float | None,
+    horizon: float = HORIZON,
+) -> dict:
+    """D2d, the per-item clock: per level, the test items in A4c's bins by gap; the observed slope of the bins' seed
+    median U on their median gaps (bin_slope), against the log clock's per-item slope from the commit's per-item times
+    on the same bins, in updates at c (c_dial: family A's own updates per unit, so D2d tests the per-item shape and
+    rate, not the constant). Met if every level's slope is within SLOPE_FACTOR of its prediction. Its chance under the
+    clock (per-run and per-item log-SD SLOPE_SD) and under items that flip together (each at the level's median
+    predicted time) is simulated on the same items."""
+    if c is None or not 0 < c < math.inf:
+        return {"met": None, "levels": {}, "c": c}
+    rng = np.random.default_rng(20261214)
+    levels: dict = {}
+    for k in sorted(u):
+        test = sorted({i for s in u[k] for i in u[k][s]}, key=lambda i: (gaps[k][i], i))
+        if len(test) < 2 * BINS:
+            levels[k] = {"observed": None, "predicted": None, "within": False}
+            continue
+        g_bins = bin_medians({i: gaps[k][i] for i in test}, {i: gaps[k][i] for i in test})
+        per_seed = [bin_medians(gaps[k], u[k][s]) for s in sorted(u[k])]
+        obs = (
+            None
+            if any(m is None for m in per_seed)
+            else bin_slope(g_bins, [median([m[b] for m in per_seed]) for b in range(BINS)])
+        )
+        t = np.array([c * times[k][i] for i in test])
+        pred = bin_slope(g_bins, bin_medians({i: gaps[k][i] for i in test}, dict(zip(test, t, strict=True))))
+        within = (
+            obs is not None
+            and pred is not None
+            and obs > 0
+            and pred > 0
+            and abs(math.log(obs / pred)) <= math.log(SLOPE_FACTOR)
+        )
+        levels[k] = {"observed": obs, "predicted": pred, "within": within, "_t": t, "_test": test, "_g": g_bins}
+    chances = {}
+    for truth in ("clock", "together"):
+        hits = 0
+        for _ in range(SLOPE_SIMS):
+            ok = True
+            for k, v in levels.items():
+                if v.get("predicted") is None:
+                    ok = False
+                    break
+                base = v["_t"] if truth == "clock" else np.full(len(v["_t"]), float(np.median(v["_t"])))
+                seeds = len(u[k])
+                draw = base[None, :] * np.exp(
+                    rng.normal(0, SLOPE_SD, (seeds, 1)) + rng.normal(0, SLOPE_SD, (seeds, len(base)))
+                )
+                draw = np.where(draw > horizon, np.inf, draw)
+                bins = np.median([[median(part) for part in np.array_split(row, BINS)] for row in draw], axis=0)
+                sl = bin_slope(v["_g"], list(bins))
+                if sl is None or sl <= 0 or abs(math.log(sl / v["predicted"])) > math.log(SLOPE_FACTOR):
+                    ok = False
+                    break
+            hits += ok
+        chances[truth] = hits / SLOPE_SIMS
+    for v in levels.values():
+        for key in ("_t", "_test", "_g"):
+            v.pop(key, None)
+    return {"met": all(v["within"] for v in levels.values()), "levels": levels, "c": c, "chances": chances}
 
 
 def clipped_share(folder: object, upto: float, clip: float = 1.0) -> float | None:
@@ -668,17 +750,17 @@ def clipped_share(folder: object, upto: float, clip: float = 1.0) -> float | Non
     return float(np.mean([n > clip for n in norms])) if norms else None
 
 
-JOINT = {  # section 1's decision table: (D2a met, D2c's form, B1's form, B1-SGD's form) -> the call
-    "supported_cause_optimizer": "(log, flat) supported, with the optimizer as the cause (B1-SGD chose the clock)",
-    "supported_cause_open": "(log, flat) supported; the cause is open (B1-SGD chose flat too)",
-    "supported_control_uninformative": "(log, flat) supported; the SGD control is uninformative (no choice or count)",
-    "log_scale": "(log, scale): the dial's form holds; the optimizer does not cancel G",
-    "log_count": "(log, count): the flat half is refuted",
-    "log_no_b": "the dial's form holds; family B makes no call",
-    "log_ratios_off": "not supported: log is the nearest form, but its ratios are not within 1.5",
-    "count": "the count's rival on the dial",
-    "exposure": "Lyu et al.'s exposure law on the dial (paid replies per update, about 1/p)",
-    "root": "a root law on the dial (an RMS-normalized step whose noise sets the time)",
+JOINT = {  # section 1's decision table: (D2a, D2c, B1, BN, B1-SGD) -> the call
+    "supported_cause_optimizer": "p, not N·p: supported, with the optimizer as the cause (B1-SGD chose the clock)",
+    "supported_cause_open": "p, not N·p: supported; the cause is open (B1-SGD chose flat too)",
+    "supported_control_uninformative": "p, not N·p: supported; the SGD control is uninformative (no choice or count)",
+    "n_count": "the N dial follows N·p: the claim's N half refuted",
+    "no_n": "sub-linear on the dial and flat on G under AdamW; the N dial makes no call",
+    "g_scale": "sub-linear on the dial; the optimizer does not cancel G",
+    "g_count": "sub-linear on the dial; G follows the count: the flat-in-G half refuted",
+    "no_b": "sub-linear on the dial; family B makes no call",
+    "ratios_off": "not supported: log or root is nearest, but the ratios are not within 1.5",
+    "np": "an N·p law on the dial (the count or Lyu et al.'s exposure, about 1/p)",
     "linear": "the linear form",
     "flat": "no dial: refuted",
     "no_call": "no call (D2c made no choice)",
@@ -686,26 +768,48 @@ JOINT = {  # section 1's decision table: (D2a met, D2c's form, B1's form, B1-SGD
 
 
 def joint(
-    d2a_met: bool | None, d2c: str | None, b1_form: str | None, b1_sgd: str | None, d2b_met: bool | None = None
+    d2a_met: bool | None,
+    d2c: str | None,
+    b1_form: str | None,
+    bn_form: str | None,
+    b1_sgd: str | None,
+    bn_sgd: str | None = None,
+    d2b_met: bool | None = None,
 ) -> dict:
-    """The joint call (section 1's table) from D2a, D2c, B1 and B1-SGD; a supported call is "on time" too if D2b is
-    met (the absolute take-off within a factor of 2 of 13 tau_k)."""
+    """The joint call (section 1's table) from D2a, D2c (by class: log, root, np, linear, flat), B1, BN and B1-SGD.
+    A supported call carries three readings: "on_time" if D2b is met; "sgd_n", whether BN-SGD chose flat (p) or
+    the count (N·p) under SGD, where the clock is flat on N at any noise; and "mechanism", the pair (D2c's form, BN's
+    form), which section 4's noise scale predicts (log or root with flat: the signal dominates; root with root: the
+    noise does)."""
+    from evidence.clock import SUBLINEAR
+
     if d2c is None:
         row = "no_call"
-    elif d2c != "log":
+    elif d2c not in SUBLINEAR:
         row = d2c
     elif not d2a_met:
-        row = "log_ratios_off"
-    elif b1_form == "flat":
+        row = "ratios_off"
+    elif b1_form in ("clock", "count"):
+        row = f"g_{'scale' if b1_form == 'clock' else 'count'}"
+    elif b1_form != "flat":
+        row = "no_b"
+    elif bn_form == "count":
+        row = "n_count"
+    elif bn_form not in ("flat", "root"):
+        row = "no_n"
+    else:
         row = {"clock": "supported_cause_optimizer", "flat": "supported_cause_open"}.get(
             b1_sgd, "supported_control_uninformative"
         )
-    elif b1_form in ("clock", "count"):
-        row = f"log_{'scale' if b1_form == 'clock' else 'count'}"
-    else:
-        row = "log_no_b"
-    on_time = bool(d2b_met) if row.startswith("supported") else None
-    return {"row": row, "called": JOINT[row], "on_time": on_time, "inputs": [d2a_met, d2c, b1_form, b1_sgd, d2b_met]}
+    supported = row.startswith("supported")
+    return {
+        "row": row,
+        "called": JOINT[row],
+        "on_time": bool(d2b_met) if supported else None,
+        "sgd_n": {"flat": "p", "count": "N·p"}.get(bn_sgd) if supported else None,
+        "mechanism": f"{d2c}/{bn_form}" if supported else None,
+        "inputs": [d2a_met, d2c, b1_form, bn_form, b1_sgd, bn_sgd, d2b_met],
+    }
 
 
 def per_level(pred: Mapping, k: int) -> Mapping:
@@ -720,6 +824,7 @@ def v3(
     fa: Mapping,
     fc: Mapping | None = None,
     fd: Mapping | None = None,
+    noise: Mapping | None = None,
 ) -> dict:
     """Every v3 tally from the finished runs, against the predictions commit (fa, fc, fd: clock.family_a, family_c,
     family_d). Family A: per level and seed the dev quote F1 and the paid share's take-off; A1 to A4 in their order
@@ -780,7 +885,7 @@ def v3(
             "c_dial": c_dial(take_c, tau),
             "D2c": d2c(take_c, fa["d2c_forms"]),
             "onset": {k: {s: onsets[k][s] for s in common} for k in levels},  # the second outcome (Lyu et al.'s)
-            "D2c_onset": d2c({k: {s: onsets[k][s] for s in common} for k in levels}, fa["d2c_forms"]),
+            "D2c_onset": d2c({k: {s: onsets[k][s] for s in common} for k in levels}, fa["d2c_onset_forms"]),
             "exposure_absolute": {  # their law with their constants, beside the median onset (lr 1e-6 there)
                 k: {
                     "predicted": per_level(fa, k).get("exposure_updates"),
@@ -800,7 +905,12 @@ def v3(
             a_out["A4_v_runs"] = len(cells["v"])  # more V runs, fewer test items
             a_out["A4b"] = a4b({k: a4[k]["u"] for k in levels}, {k: a4[k]["gaps"] for k in levels}, times)
             a_out["A4c"] = a4c({k: a4[k]["u"] for k in levels}, {k: a4[k]["gaps"] for k in levels}, times)
-            a_out["item_fit"] = {k: item_fit(a4[k]["u"], a4[k]["gaps"]) for k in levels}
+            a_out["D2d"] = d2d(
+                {k: a4[k]["u"] for k in levels},
+                {k: a4[k]["gaps"] for k in levels},
+                {k: per_level(fa, k)["item_times_log"] for k in levels},
+                a_out["c_dial"],
+            )
     out["family_a"] = a_out
 
     # family B: the group size G at 256 replies per update and the replies per update N at G = 8, under AdamW and
@@ -831,22 +941,41 @@ def v3(
     mixed = {c: {s: mixed_early(f) for s, (f, _) in r.items()} for c, r in runs_b.items()}
     mu = {c: float(np.mean(list(v.values()))) if v and None not in v.values() else None for c, v in mixed.items()}
     g_forms = {n: fb[n] for n in ("clock", "count", "flat")}
+    last = {c: min((a.steps for _, a in r.values()), default=HORIZON) for c, r in runs_b.items()}  # a censored
+    # median is bounded at its own runs' last update (N = 1024 runs 250)
     dials = {
-        "B1": ({g: took.get(f"b_g{g}", {}) for g in (2, 4, 8, 16)}, g_forms, B_BASE, "G"),
+        "B1": ({g: took.get(f"b_g{g}", {}) for g in (2, 4, 8, 16)}, g_forms, B_BASE, "G", {}),
         "BN": (
             {64: took.get("b_n64", {}), 256: took["b_g8"], 1024: took.get("b_n1024", {})},
             fb.get("n_forms"),
             256,
             "N",
+            {64: last.get("b_n64", HORIZON), 1024: last.get("b_n1024", HORIZON)},
         ),
-        "B1_sgd": ({g: took.get(f"b_sgd_g{g}", {}) for g in (2, 4, 8, 16)}, g_forms, B_BASE, "G"),
-        "BN_sgd": ({64: took.get("b_sgd_n64", {}), 256: took.get("b_sgd_g8", {})}, fb.get("n_forms"), 256, "N"),
+        "B1_sgd": ({g: took.get(f"b_sgd_g{g}", {}) for g in (2, 4, 8, 16)}, g_forms, B_BASE, "G", {}),
+        "BN_sgd": ({64: took.get("b_sgd_n64", {}), 256: took.get("b_sgd_g8", {})}, fb.get("n_forms"), 256, "N", {}),
     }
     b_out: dict = {"take_off": took, "clipped": clipped, "mixed_groups_0_24": mixed, "mu": mu}
-    for name, (t, forms, base, key) in dials.items():
+    for name, (t, forms, base, key, horizon) in dials.items():
         t = {size: v for size, v in t.items() if v}
         if forms and base in t and len(t) > 1:
-            b_out[name] = b1(t, forms, base=base, key=key)
+            b_out[name] = b1(t, forms, base=base, key=key, horizon=horizon)
+    if noise and b_out.get("BN"):  # BN-curve: AdamW's N ratios against the curve the measured noise scale predicts
+        from evidence.clock import CURVE_FACTOR
+
+        bn = b_out["BN"]
+        want = [noise["curve"][f"N{n}"] for n in bn["N"]]
+        within = [
+            o is not None and not o[1] and abs(math.log(o[0] / w)) <= math.log(CURVE_FACTOR)
+            for o, w in zip(bn["observed"], want, strict=True)
+        ]
+        b_out["BN_curve"] = {
+            "b": noise["b"],
+            "predicted": want,
+            "within": within,
+            "met": len(want) == 2 and all(within),
+            "chances": noise.get("curve_chances"),
+        }
     if mu.get("b_g8"):
         b_out["flat_correction"] = {
             g: math.sqrt(mu[f"b_g{g}"] * (g - 1) * B_BASE / (mu["b_g8"] * (B_BASE - 1) * g))
@@ -854,7 +983,9 @@ def v3(
             else None
             for g in (2, 4, 16)
         }
-    b_out["dissociation"] = {  # AdamW feels neither G (B1 flat) nor N as the count does; SGD feels G (B1-SGD clock)
+    b_out[
+        "dissociation"
+    ] = {  # the clock: AdamW flat on G, flat or root on N (by the noise); SGD the clock on G, flat on N
         "adamw_G": (b_out.get("B1") or {}).get("chosen"),
         "adamw_N": (b_out.get("BN") or {}).get("chosen"),
         "sgd_G": (b_out.get("B1_sgd") or {}).get("chosen"),
@@ -865,7 +996,9 @@ def v3(
         (a_out.get("D2a") or {}).get("met"),
         (a_out.get("D2c") or {}).get("chosen"),
         (b_out.get("B1") or {}).get("chosen"),
+        (b_out.get("BN") or {}).get("chosen"),
         (b_out.get("B1_sgd") or {}).get("chosen"),
+        (b_out.get("BN_sgd") or {}).get("chosen"),
         (a_out.get("D2b") or {}).get("met"),
     )
 
@@ -945,7 +1078,11 @@ def main(argv: list[str] | None = None) -> None:
             continue
         named[f"family_{f}"] = predict.check_named(lock, path)
         preds[f] = json.loads(path.read_text())
-    got = v3(planned, a.runs, predict.allowed_codes(lock, a.codes), preds["a"], preds["c"], preds["d"])
+    noise = None
+    if (path := a.protocol / "predictions" / "noise_scale.json").exists():
+        named["noise_scale"] = predict.check_named(lock, path)
+        noise = json.loads(path.read_text())
+    got = v3(planned, a.runs, predict.allowed_codes(lock, a.codes), preds["a"], preds["c"], preds["d"], noise)
     got["inputs"] = named
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(json.dumps(got, indent=1, default=str) + "\n")

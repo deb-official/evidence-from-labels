@@ -182,13 +182,15 @@ def test_chance_rates_are_low_without_the_dial_and_high_for_the_clock():
     got = clock.chance_rates(taus, forms, sims=2000, absolute=[13 * t for t in taus])
     at13, at20 = got["the_clock_at_13"], got["the_clock_at_20"]
     assert {"count_true", "flat_true"} <= set(got) and "linear_true" not in got and "log_true" not in got
-    assert got["count_true"]["d2c"]["count"] > 0.8 and got["count_true"]["d2a_and_log"] < 0.05
+    assert got["count_true"]["d2c"]["np"] > 0.8 and got["count_true"]["d2a_and_log"] < 0.05  # count and exposure: np
     assert at13["d2b"] > 0.9 and at20["d2b"] < at13["d2b"] and got["no_dependence"]["d2b"] < 0.05
     assert got["order_only"]["d2a_log_and_d2b"] <= min(got["order_only"]["d2a_and_log"], got["order_only"]["d2b"])
+    one = {"chances": {"table": {"flat": {"flat": 1.0}}}, "n_chances": {"table": {"flat": {"flat": 0.5, "root": 0.5}}}}
     assert (
-        clock.joint_chances(got, {"chances": {"table": {"flat": {"flat": 1.0}}}})["order_only"]["B_truth_flat_on_time"]
-        == got["order_only"]["d2a_log_and_d2b"]
+        clock.joint_chances(got, one)["order_only"]["G_flat_N_flat_on_time"]
+        == got["order_only"]["d2a_sublinear_and_d2b"]
     )
+    assert all(r["d2a_and_log"] <= r["d2a_and_sublinear"] + 1e-12 for r in got.values())
     assert got["no_dependence"]["d2a"] < 0.01 and got["order_only"]["d2a"] < at13["d2a"]
     assert at13["d2a"] == pytest.approx(0.82, abs=0.04) and at13["censored"] == pytest.approx(0.10, abs=0.03)
     assert at20["d2a"] < at13["d2a"] and at20["censored"] > 0.7
@@ -196,9 +198,12 @@ def test_chance_rates_are_low_without_the_dial_and_high_for_the_clock():
     assert all(r["d2a_and_log"] <= min(r["d2a"], r["d2c"]["log"]) + 1e-12 for r in got.values())
     assert at13["d2a_and_log"] > 0.7 and got["no_dependence"]["d2a_and_log"] < 0.01
     table = {"clock": {"clock": 0.9, "count": 0.0, "flat": 0.1}, "flat": {"clock": 0.05, "count": 0.0, "flat": 0.95}}
-    joint = clock.joint_chances(got, {"chances": {"table": table}})
-    assert joint["the_clock_at_13"]["B_truth_flat"] == pytest.approx(at13["d2a_and_log"] * 0.95)
+    n_table = {"flat": {"flat": 0.9, "root": 0.05, "count": 0.05}, "count": {"flat": 0.0, "root": 0.1, "count": 0.9}}
+    joint = clock.joint_chances(got, {"chances": {"table": table}, "n_chances": {"table": n_table}})
+    assert joint["the_clock_at_13"]["G_flat_N_flat"] == pytest.approx(at13["d2a_and_sublinear"] * 0.95 * 0.95)
+    assert joint["the_clock_at_13"]["G_flat_N_count"] == pytest.approx(at13["d2a_and_sublinear"] * 0.95 * 0.1)
     assert clock.joint_chances(got, None) is None
+    assert clock.joint_chances(got, {"chances": {"table": table}}) is None  # BN's table is part of the call
 
 
 @pytest.mark.parametrize("sampled", [False, True])
@@ -445,3 +450,64 @@ def test_sgd_rate_is_the_geometric_mean_of_the_measuring_run_s_rates(tmp_path):
     (tmp_path / "config.json").write_text(json.dumps(config | {"lr": 5e-5}))
     with pytest.raises(ValueError, match="not the measuring run"):
         clock.sgd_rate(tmp_path, fa)
+
+
+def test_root_and_log_and_count_and_exposure_as_classes():
+    taus = [18.63, 13.63, 9.54, 6.78]
+    forms = {
+        "log": [t / taus[-1] for t in taus],
+        "root": [3.68, 2.44, 1.52, 1.0],
+        "count": [15.0, 6.7, 2.3, 1.0],
+        "exposure": [14.7, 6.3, 2.4, 1.0],
+        "flat": [1.0] * 4,
+    }
+    got = clock.chance_rates(taus, forms, sims=2000)
+    assert set(got["the_clock_at_13"]["d2c"]) == {"log", "root", "np", "flat"}
+    assert got["count_true"]["d2c"]["np"] > 0.9 and got["exposure_true"]["d2c"]["np"] > 0.9
+    at13 = got["the_clock_at_13"]
+    assert at13["d2a_and_sublinear"] >= at13["d2a_and_log"] and at13["d2a_and_sublinear"] > 0.75
+
+
+def test_share_onset_is_set_by_the_smallest_gaps():
+    times = np.array([0.0] * 10 + [1.0] * 10 + list(range(2, 82)))  # 100 items with a cut, s_max .5: 200 in all
+    assert clock.share_onset(times, 0.5) == pytest.approx(1.0)  # 10 of 200 more paid: S up .05
+    assert clock.share_take_off(times, 0.5) > clock.share_onset(times, 0.5)
+    assert clock.share_onset(np.array([0.0] * 5 + [math.inf] * 5), 1.0, rise=0.6) == math.inf
+
+
+def test_noise_curve_runs_from_flat_to_root():
+    assert clock.noise_curve(0.0) == {"N64": 1.0, "N1024": 1.0}
+    assert clock.noise_curve(math.inf) == pytest.approx({"N64": 2.0, "N1024": 0.5})
+    big = clock.noise_curve(1e9)
+    assert big["N64"] == pytest.approx(2.0, rel=1e-3) and big["N1024"] == pytest.approx(0.5, rel=1e-3)
+    mid = clock.noise_curve(256.0)
+    assert 1 < mid["N64"] < 2 and 0.5 < mid["N1024"] < 1
+    ch = clock.curve_chances(clock.noise_curve(1e9), sims=4000)
+    assert ch["root"] > 0.6 and ch["count"] < 0.05 and ch["curve"] == pytest.approx(ch["root"], abs=0.03)
+
+
+def test_noise_scale_reads_the_three_measuring_runs(tmp_path):
+    import json
+
+    from evidence import code_id
+
+    fa = {"L": 24, "family_b": {"level": 16}}
+    signal, trace = 4.0, 2048.0  # b = 512: E|g_N|^2 = 4 + 2048/N
+    folders = []
+    for items in clock.NOISE_ITEMS:
+        f = tmp_path / f"m{items}"
+        f.mkdir()
+        config = {"arm": "topk", "top_k": 16, "top_words": 24, "k": 8, "prompts": items, "optimizer": "sgd"}
+        config |= {"lr": 0.0, "steps": clock.SGD_BATCHES, "code": code_id(), "clip": 0.0}
+        (f / "config.json").write_text(json.dumps(config))
+        mean = signal + trace / (8 * items)
+        norms = [math.sqrt(mean * 0.5), math.sqrt(mean * 1.5)] * (clock.SGD_BATCHES // 2)
+        (f / "steps.jsonl").write_text(
+            "".join(json.dumps({"step": i, "grad_norm": n}) + "\n" for i, n in enumerate(norms))
+        )
+        folders.append(f)
+    got = clock.noise_scale(folders, fa)
+    assert got["b"] == pytest.approx(512.0) and got["curve"] == pytest.approx(clock.noise_curve(512.0))
+    assert set(got["curve_chances"]) == {"flat", "root", "count", "curve"}
+    with pytest.raises(ValueError, match="N = "):
+        clock.noise_scale(folders[:2] + folders[:1], fa)

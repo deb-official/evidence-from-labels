@@ -165,19 +165,22 @@ def test_v3_s_lock_names_its_predictions_made_by_the_locked_code_and_the_runs_fi
     }
     put(tmp_path, {f"protocol/v3/predictions/family_{f}.json": json.dumps(v) for f, v in made.items()})
     put(tmp_path, {"protocol/v3/predictions/sgd_rate.json": json.dumps({"provenance": prov, "rate": 0.8})})
+    assert v3_runs().resolved_text(tmp_path / "protocol" / "v3") is None  # noise_scale.json is needed too
+    put(tmp_path, {"protocol/v3/predictions/noise_scale.json": json.dumps({"provenance": prov, "b": 100.0})})
     runs = v3_runs().resolved_text(tmp_path / "protocol" / "v3")
     assert "v3_c_" not in runs and "v3_b_n1024_s3" in runs and "--top-k 16" in runs and "{" not in runs
     assert "--optimizer sgd --clip 0 --seed 1 --steps 450 --lr 0.8 " in runs
     put(tmp_path, {"protocol/v3/runs.tsv": runs.replace(" --optimizer sgd", "")})  # edited by hand: SGD made AdamW
     names = lock.to_lock("v3", tmp_path)
     assert names[:2] == ["protocol/v3/PROTOCOL.md", "protocol/v3/runs.tsv"]
-    assert names[2:6] == [
+    assert names[2:7] == [
         *(f"protocol/v3/predictions/family_{f}.json" for f in "acd"),
+        "protocol/v3/predictions/noise_scale.json",
         "protocol/v3/predictions/sgd_rate.json",
     ]
     assert {f"src/evidence/{f}" for f in ("clock.py", "regime.py", "tally.py", "train.py")} <= set(names)
     assert names[-1] == "scripts/v3_runs.py"
-    put(tmp_path, {f: "code" for f in names[6:-1] if f not in code})
+    put(tmp_path, {f: "code" for f in names[7:-1] if f not in code})
     with pytest.raises(SystemExit, match=r"runs\.tsv is not the template filled from the predictions"):
         lock.write_lock(tmp_path, "v3", names, "c3")
     put(tmp_path, {"protocol/v3/runs.tsv": runs})

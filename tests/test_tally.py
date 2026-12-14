@@ -32,7 +32,7 @@ def test_d2c_picks_the_nearest_form_and_skips_a_form_with_no_take_off():
         "flat": [1.0, 1.0, 1.0, 1.0],
     }
     got = tally.d2c(t, forms)
-    assert got["chosen"] == "count" and got["errors"]["linear"] is None
+    assert got["chosen"] == "np" and got["form"] == "count" and got["errors"]["linear"] is None
     # a censored sparse level is a lower bound (450/100): it counts against log (2.75 < 4.5), not against count
     late = tally.d2c(runs({1: INF, 4: 480, 16: 200, 64: 100}), forms)
     assert late["observed"][0] == (4.5, True) and late["errors"]["count"] < late["errors"]["log"]
@@ -273,6 +273,7 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
         },
         "ratios_tau_log": [4.0, 3.0, 2.0, 1.0],
         "d2c_forms": {"log": [4.0, 3.0, 2.0, 1.0], "flat": [1.0, 1.0, 1.0, 1.0]},
+        "d2c_onset_forms": {"log": [5.0, 3.5, 2.0, 1.0], "flat": [1.0, 1.0, 1.0, 1.0]},
         "family_b": {
             "level": 3,
             "clock": {"G4": 1.5, "G16": 0.7},
@@ -288,9 +289,7 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
     assert [t["test"][:2] for t in a["tests"]] == ["A1", "A2", "A3", "A4"]
     assert all(40 - 10 * j < a["take_off"][k][s] <= 50 - 10 * j for j, k in enumerate(levels, 1) for s in (1, 2))
     assert all(r is not None and r > 1 for r in a["D2a"]["ratios"][:-1])
-    assert {"D2a", "D2b", "c_dial", "D2c", "A4b", "A4c", "item_fit", "onset", "D2c_onset", "exposure_absolute"} <= set(
-        a
-    )
+    assert {"D2a", "D2b", "c_dial", "D2c", "A4b", "A4c", "D2d", "onset", "D2c_onset", "exposure_absolute"} <= set(a)
     assert "B1" not in got["family_b"]  # no G = 4 or 16 runs
     assert got["family_b"]["B1_sgd"]["observed"][0][0] > 1 > got["family_b"]["B1_sgd"]["observed"][1][0]
     assert got["family_b"]["mu"]["b_g8"] == 0.5
@@ -328,17 +327,22 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
 
 
 def test_the_joint_call_follows_section_1_s_table():
-    assert tally.joint(True, "log", "flat", "clock")["row"] == "supported_cause_optimizer"
-    assert tally.joint(True, "log", "flat", "flat")["row"] == "supported_cause_open"
-    assert tally.joint(True, "log", "flat", None)["row"] == "supported_control_uninformative"
-    assert tally.joint(True, "log", "count", "clock")["row"] == "log_count"
-    assert tally.joint(True, "log", "clock", None)["row"] == "log_scale"
-    assert tally.joint(False, "log", "flat", "clock")["row"] == "log_ratios_off"
-    assert tally.joint(True, "count", "flat", "clock")["row"] == "count"
-    assert all(tally.joint(True, f, "flat", "clock")["row"] == f for f in ("exposure", "root", "linear", "flat"))
-    assert tally.joint(None, None, None, None)["row"] == "no_call"
-    assert tally.joint(True, "log", "flat", "clock", True)["on_time"] is True
-    assert tally.joint(True, "log", "clock", "clock", True)["on_time"] is None  # only a supported call is on time
+    j = tally.joint
+    assert j(True, "log", "flat", "flat", "clock")["row"] == "supported_cause_optimizer"
+    assert j(True, "root", "flat", "root", "flat")["row"] == "supported_cause_open"
+    assert j(True, "log", "flat", "root", None)["row"] == "supported_control_uninformative"
+    assert j(True, "log", "flat", "count", "clock")["row"] == "n_count"
+    assert j(True, "log", "flat", None, "clock")["row"] == "no_n"
+    assert j(True, "log", "count", "flat", "clock")["row"] == "g_count"
+    assert j(True, "root", "clock", "flat", None)["row"] == "g_scale"
+    assert j(True, "log", None, "flat", None)["row"] == "no_b"
+    assert j(False, "log", "flat", "flat", "clock")["row"] == "ratios_off"
+    assert all(j(True, f, "flat", "flat", "clock")["row"] == f for f in ("np", "linear", "flat"))
+    assert j(None, None, None, None, None)["row"] == "no_call"
+    got = j(True, "root", "flat", "root", "clock", "flat", True)
+    assert got["on_time"] is True and got["sgd_n"] == "p" and got["mechanism"] == "root/root"
+    assert j(True, "log", "flat", "flat", "clock", "count")["sgd_n"] == "N·p"
+    assert j(True, "log", "clock", "flat", "clock", "flat", True)["on_time"] is None  # only a supported call
 
 
 def test_a_choice_needs_two_forms_scored():
@@ -367,9 +371,33 @@ def test_onset_is_a_rise_of_05_held_at_two_evaluations():
     assert tally.onset({0: 0.10, 5: 0.12, 10: 0.149}) == INF
 
 
-def test_item_fit_splits_waiting_from_climbing():
-    gaps = {f"i{n}": float(n) for n in range(10)}
-    u = {1: {i: 20 + 5 * g for i, g in gaps.items()}, 2: {i: 20 + 5 * g for i, g in gaps.items()} | {"i9": INF}}
-    got = tally.item_fit(u, gaps)
-    assert got["t0"] == pytest.approx(20) and got["slope"] == pytest.approx(5) and got["censored"] == 1
-    assert tally.item_fit({1: {"i0": 3.0}}, gaps)["slope"] is None
+def test_d2d_reads_the_per_item_slope_through_bin_medians():
+    keys = [f"i{n:02d}" for n in range(40)]
+    gaps = {k: 1.0 + n for n, k in enumerate(keys)}
+    times = {k: 0.5 * g for k, g in gaps.items()}  # the clock: 0.5 units per nat
+    c = 13.0
+    seeds = (1, 2, 3)
+    clock_u = {s: {k: c * t * (1 + 0.02 * s) for k, t in times.items()} for s in seeds}
+    got = tally.d2d({1: clock_u}, {1: gaps}, {1: times}, c)
+    lv = got["levels"][1]
+    assert got["met"] is True and lv["predicted"] == pytest.approx(6.5, rel=0.05)
+    assert got["chances"]["clock"] > got["chances"]["together"]
+    together = {s: dict.fromkeys(keys, 150.0) for s in seeds}
+    assert tally.d2d({1: together}, {1: gaps}, {1: times}, c)["met"] is False
+    late = {s: {k: (v if n < 30 else INF) for n, (k, v) in enumerate(clock_u[s].items())} for s in seeds}
+    assert tally.d2d({1: late}, {1: gaps}, {1: times}, c)["levels"][1]["within"] is True  # censored tail: no bias
+    assert tally.d2d({1: clock_u}, {1: gaps}, {1: times}, None)["met"] is None
+
+
+def test_a_censored_n1024_median_is_bounded_at_its_own_horizon():
+    t = {256: {1: 100.0, 2: 100.0, 3: 100.0}, 1024: {1: INF, 2: INF, 3: INF}}
+    assert tally.bounded(t, [1024], 256, {1024: 250})[0] == (2.5, True)
+    forms = {"flat": {"N1024": 1.0}, "root": {"N1024": 0.5}, "count": {"N1024": 0.25}}
+    assert tally.b1(t, forms, base=256, key="N", horizon={1024: 250})["observed"][0] == (2.5, True)
+
+
+def test_count_and_exposure_are_one_choice():
+    forms = {"log": [2.0], "count": [4.0], "exposure": [4.1]}
+    got = tally.nearest([4.05], forms, {"count": "np", "exposure": "np"})
+    assert got["chosen"] == "np"
+    assert tally.nearest([4.05], forms)["chosen"] in ("count", "exposure")

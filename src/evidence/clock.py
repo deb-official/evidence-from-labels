@@ -335,6 +335,19 @@ def share_take_off(times: np.ndarray, s_max: float) -> float:
     return float(t[need - 1]) if need <= len(t) and need > 0 else math.inf
 
 
+ONSET_RISE = 0.05  # Lyu et al.'s event (arXiv 2611.29651): the paid share up .05 over the start (tally.onset)
+
+
+def share_onset(times: np.ndarray, s_max: float, rise: float = ONSET_RISE) -> float:
+    """The predicted onset: the first time at which the predicted paid share (as share_take_off's) exceeds its start
+    by `rise`. A per-item clock's onset is set by its smallest gaps, so its onset ratios are not its take-off ratios."""
+    t = np.sort(np.asarray(times, dtype=float))
+    n_all = len(t) / s_max
+    s0 = float((t <= 0).sum()) / n_all
+    need = math.ceil((s0 + rise) * n_all - 1e-9)
+    return float(t[need - 1]) if 0 < need <= len(t) else math.inf
+
+
 # -- the trap (family C) and the chance rates (section 5) --------------------------------------------------------------
 
 
@@ -392,6 +405,14 @@ ANCHORS = (
 )  # updates per unit for the chance rates' clock nulls: D2b's constant, and the one reported beside
 
 
+CLASSES = {"count": "np", "exposure": "np"}  # D2c's choice: the count and Lyu et al.'s exposure, both on N·p, one row
+SUBLINEAR = ("log", "root")  # the claim's dial half: sub-linear in 1/p; which of the two is named with BN
+
+
+def form_class(form: str | None) -> str | None:
+    return None if form is None else CLASSES.get(form, form)
+
+
 def chance_rates(
     taus: Sequence[float],
     forms: dict[str, Sequence[float | None]] | None = None,
@@ -445,8 +466,8 @@ def chance_rates(
     want = None if absolute is None else np.log(np.asarray(absolute, dtype=float))
     out = {}
     for name, draw in nulls.items():
-        met = censored = joint = absolute_met = joint_absolute = 0
-        picks = dict.fromkeys(scored, 0)
+        met = censored = joint = absolute_met = joint_absolute = sub = sub_absolute = 0
+        picks = dict.fromkeys(dict.fromkeys(form_class(f) for f in scored), 0)
         for _ in range(sims):
             t = draw()
             t = np.where(t > horizon, np.inf, t)
@@ -474,40 +495,47 @@ def chance_rates(
                         np.where(lower, np.maximum(gap, 0.0), gap) @ np.where(lower, np.maximum(gap, 0.0), gap)
                     )
                 best = min(err.values())
-                winners = [f for f, e in err.items() if e <= best + 1e-12]
+                winners = {form_class(f) for f, e in err.items() if e <= best + 1e-12}
                 if len(winners) == 1:
-                    picks[winners[0]] += 1
-                    joint += here and winners[0] == "log"
-                    joint_absolute += here and winners[0] == "log" and on_time
+                    (pick,) = winners
+                    picks[pick] += 1
+                    joint += here and pick == "log"
+                    joint_absolute += here and pick == "log" and on_time
+                    sub += here and pick in SUBLINEAR
+                    sub_absolute += here and pick in SUBLINEAR and on_time
         out[name] = {
             "d2a": met / sims,
             "d2a_and_log": joint / sims,  # family A's half of "supported": D2a met and D2c choosing log
             "d2b": absolute_met / sims if want is not None else None,
             "d2a_log_and_d2b": joint_absolute / sims if want is not None else None,
+            "d2a_and_sublinear": sub / sims,  # the claim's dial half: D2a met, D2c choosing log or root
+            "d2a_sublinear_and_d2b": sub_absolute / sims if want is not None else None,
             "censored": censored / sims,
-            "d2c": {f: c / sims for f, c in picks.items()},  # the rest: no choice (the densest censored, or a tie)
+            "d2c": {f: c / sims for f, c in picks.items()},  # by class (count and exposure one); the rest: no choice
         }
     return out
 
 
 def joint_chances(rates: dict | None, family_b: dict | None) -> dict | None:
-    """The chance that the joint claim is called supported (D2a met, D2c choosing log, B1 choosing flat) under each pair
-    of a family A null (chance_rates) and a family B truth (B1's chance table): the product of family A's d2a_and_log
-    and B1's chance of choosing flat. The product treats the families as independent; they share the k_3 cell (B's
-    G = 8 arm), which the paper says."""
-    table = ((family_b or {}).get("chances") or {}).get("table")
-    if rates is None or table is None:
+    """The chance that the joint claim is called supported (D2a met with D2c choosing log or root; B1 choosing flat;
+    BN choosing flat or root, not the count) under each family A null (chance_rates) crossed with a family B truth on
+    G (B1's chance table) and one on N (BN's): the product of family A's d2a_and_sublinear, B1's chance of flat and
+    BN's of flat or root. The product treats the families as independent; they share the k_3 cell (B's G = 8, N = 256
+    arm), which the paper says. Keys: G_<truth>_N_<truth>, and the same with _on_time (D2b met as well)."""
+    g_table = ((family_b or {}).get("chances") or {}).get("table")
+    n_table = ((family_b or {}).get("n_chances") or {}).get("table")
+    if rates is None or g_table is None or n_table is None:
         return None
-    return {
-        a: {
-            **{f"B_truth_{b}": r["d2a_and_log"] * row.get("flat", 0.0) for b, row in table.items()},
-            **{
-                f"B_truth_{b}_on_time": (r.get("d2a_log_and_d2b") or 0.0) * row.get("flat", 0.0)
-                for b, row in table.items()
-            },
-        }
-        for a, r in rates.items()
-    }
+    out = {}
+    for a, r in rates.items():
+        row = {}
+        for g, g_row in g_table.items():
+            for n, n_row in n_table.items():
+                b = g_row.get("flat", 0.0) * (n_row.get("flat", 0.0) + n_row.get("root", 0.0))
+                row[f"G_{g}_N_{n}"] = (r.get("d2a_and_sublinear") or 0.0) * b
+                row[f"G_{g}_N_{n}_on_time"] = (r.get("d2a_sublinear_and_d2b") or 0.0) * b
+        out[a] = row
+    return out
 
 
 # -- the predictions commit: family A from a setting's passes ----------------------------------------------------------
@@ -719,6 +747,8 @@ def family_a(task: str, files: Sequence, L: int, out=None) -> dict:
             "tau_log_no_gate": share_take_off(t_nogate, s_max),  # D2b's: the convention 13 was fitted under
             "tau_log_g0": share_take_off(t_g0, s_max),
             "tau_linear": share_take_off(t_lin, s_max),
+            "onset_log": share_onset(t_log, s_max),  # D2c-onset's per-item forms
+            "onset_linear": share_onset(t_lin, s_max),
             # the count over every yes item read (one with no cut never wins), from the sampled replies training
             # pays; beside it, from pi_0's own mass on the paid candidates' strings
             "count_updates": count_take_off(np.array([win_from_samples(h, of)]), YES_GROUPS, COUNT) if of else None,
@@ -757,6 +787,11 @@ def family_a(task: str, files: Sequence, L: int, out=None) -> dict:
                     "sd": B_SD,
                     "table": b_chances({f: [v[f"N{n}"] for n in N_SIZES] for f, v in n_forms().items()}, seeds=3),
                 },
+                "n_chances_sgd": {  # BN-SGD has one ratio (no SGD arm at N = 1024)
+                    "seeds": 3,
+                    "sd": B_SD,
+                    "table": b_chances({f: [v["N64"]] for f, v in n_forms().items()}, seeds=3),
+                },
             }
     for k in chosen["levels"]:  # A4b's chance table per level: its scored forms (finite, positive ratios), 5 seeds
         a = result["per_level"][k]["a4b"]
@@ -785,6 +820,15 @@ def family_a(task: str, files: Sequence, L: int, out=None) -> dict:
         "flat": [1.0] * len(taus),
     }
     result["d2c_forms"] = forms
+    # D2c-onset's forms: the per-item clocks' own onset ratios; the pooled forms' are their take-off ratios
+    onset_forms = dict(forms)
+    for form in ("log", "linear"):
+        on = [result["per_level"][k][f"onset_{form}"] for k in chosen["levels"]]
+        good = 0 < on[-1] < math.inf
+        onset_forms[form] = [v / on[-1] if good and v is not None else None for v in on]
+    result["d2c_onset_forms"] = onset_forms
+    for k in chosen["levels"]:  # the clock's onset in updates beside Lyu et al.'s (a description; 13 per unit)
+        result["per_level"][k]["onset_log_updates"] = UPDATES_PER_UNIT * result["per_level"][k]["onset_log"]
     absolute = [UPDATES_PER_UNIT * result["per_level"][k]["tau_log_no_gate"] for k in chosen["levels"]]
     result["d2b_predicted"] = absolute
     ok = finite and all(0 < t < math.inf for t in absolute)
@@ -1010,9 +1054,11 @@ N_BASE, N_SIZES = 256, (64, 1024)  # family B's replies per update at G = K (8, 
 
 
 def n_forms() -> dict[str, dict[str, float]]:
-    """Family B's replies-per-update dial, three forms of T(N)/T(N_BASE) at G = K: flat (the clock: the loss is a mean
-    over the batch, so N sets only the noise), root (an RMS-normalizing step whose noise falls as 1/sqrt(N)), and the
-    count, or Lyu et al.'s exposure (arXiv 2611.29651), both standing on the paid replies per update N·p: 1/N."""
+    """Family B's replies-per-update dial, three forms of T(N)/T(N_BASE) at G = K. flat: the clock under SGD at any
+    noise (the loss is a mean over the batch, so N sets only the noise), and under AdamW when the signal dominates;
+    root: the clock under AdamW when the noise dominates (its step divides by an RMS that falls as 1/sqrt(N); between
+    the two, noise_curve); count: the count, or Lyu et al.'s exposure (arXiv 2611.29651), both standing on the paid
+    replies per update N·p: 1/N."""
     return {
         "flat": {f"N{n}": 1.0 for n in N_SIZES},
         "root": {f"N{n}": math.sqrt(N_BASE / n) for n in N_SIZES},
@@ -1080,7 +1126,8 @@ def b_chances(
     return out
 
 
-SGD_BATCHES = 8  # the measuring run's updates (at --lr 0 the model never moves: the starting model's gradients)
+SGD_BATCHES = 32  # a measuring run's updates (at --lr 0 the model never moves: the starting model's gradients)
+NOISE_ITEMS = (8, 32, 128)  # the measuring runs' items per update at G = 8: N = 64, 256, 1024
 
 
 def sgd_rate(run: object, family_a: dict, out=None) -> dict:
@@ -1116,6 +1163,93 @@ def sgd_rate(run: object, family_a: dict, out=None) -> dict:
     return result
 
 
+def noise_curve(b: float, sizes=N_SIZES, base: int = N_BASE) -> dict[str, float]:
+    """AdamW's predicted T(N)/T(base) at a gradient noise scale b = tr(Sigma)/|s|^2 (McCandlish et al., arXiv
+    1812.06162): an RMS-normalized step's drift goes as |s|/sqrt(|s|^2 + tr(Sigma)/N), so the time as
+    sqrt((1 + b/N)/(1 + b/base)): flat when b << N, root when b >> N (the square-root rule, Malladi et al., arXiv
+    2205.10287). Homogeneous coordinates assumed; b = inf gives root."""
+    if not math.isfinite(b):
+        return {f"N{n}": math.sqrt(base / n) for n in sizes}
+    return {f"N{n}": math.sqrt((1 + b / n) / (1 + b / base)) for n in sizes}
+
+
+CURVE_FACTOR = 1.5  # BN-curve: each observed N ratio within this factor of the measured curve's
+
+
+def curve_chances(
+    curve: dict[str, float], seeds=(5, 3), sd: float = B_SD, sims: int = B_SIMS, seed: int = 20261214
+) -> dict[str, float]:
+    """BN-curve's chance of being met (every observed ratio within CURVE_FACTOR of the curve's) when each N form
+    (n_forms) or the curve itself is the truth; seeds: per N size (N_SIZES' order), the base at the first."""
+    rng = np.random.default_rng(seed)
+    want = np.log([curve[f"N{n}"] for n in N_SIZES])
+    truths = {**n_forms(), "curve": curve}
+    out = {}
+    for name, form in truths.items():
+        true = np.log([form[f"N{n}"] for n in N_SIZES])
+        base = np.median(rng.normal(0, sd, (sims, seeds[0])), axis=1)
+        obs = np.stack(
+            [true[j] + np.median(rng.normal(0, sd, (sims, s)), axis=1) - base for j, s in enumerate(seeds)], axis=1
+        )
+        out[name] = float((np.abs(obs - want) <= math.log(CURVE_FACTOR)).all(1).mean())
+    return out
+
+
+def noise_scale(runs: Sequence, family_a: dict, out=None) -> dict:
+    """The gradient noise scale on the starting model, from three measuring runs (train --arm topk --top-k k_3
+    --top-words L --k 8 --prompts 8, 32, 128 --optimizer sgd --clip 0 --lr 0 --steps SGD_BATCHES, by this code; the
+    32-item run is sgd_rate's too). Each update's gradient norm is a draw of |g_N|, with E|g_N|^2 = |s|^2 +
+    tr(Sigma)/N; a least-squares line of the three runs' mean |g|^2 on 1/N gives |s|^2 (intercept) and tr(Sigma)
+    (slope), b = tr(Sigma)/|s|^2 (inf if the intercept is not positive), and AdamW's predicted N curve (noise_curve),
+    with BN-curve's chance table."""
+    import json
+    from pathlib import Path
+
+    from evidence import code_id
+
+    by_n: dict[int, list[float]] = {}
+    files = []
+    for run in runs:
+        folder = Path(run)
+        config = json.loads((folder / "config.json").read_text())
+        want = {"arm": "topk", "top_k": family_a["family_b"]["level"], "top_words": family_a["L"], "k": 8}
+        want |= {"optimizer": "sgd", "lr": 0.0, "steps": SGD_BATCHES, "clip": 0.0}
+        if odd := sorted(k for k, v in want.items() if config.get(k) != v):
+            raise ValueError(f"{folder}: not a measuring run ({', '.join(odd)} differ)")
+        if config.get("prompts") not in NOISE_ITEMS:
+            raise ValueError(f"{folder}: {config.get('prompts')} items per update, not one of {NOISE_ITEMS}")
+        if config.get("code") != code_id():
+            raise ValueError(f"{folder}: made by code {config.get('code')}, not this code ({code_id()})")
+        rows = [json.loads(line) for line in (folder / "steps.jsonl").read_text().splitlines() if line]
+        if len(rows) != SGD_BATCHES:
+            raise ValueError(f"{folder}: {len(rows)} updates, not {SGD_BATCHES}")
+        n = 8 * config["prompts"]
+        if n in by_n:
+            raise ValueError(f"{folder}: a second measuring run at N = {n}")
+        by_n[n] = [float(r["grad_norm"]) ** 2 for r in rows]
+        files += [folder / "config.json", folder / "steps.jsonl"]
+    if sorted(by_n) != [8 * i for i in NOISE_ITEMS]:
+        raise ValueError(f"measuring runs at N = {sorted(by_n)}, not {[8 * i for i in NOISE_ITEMS]}")
+    ns = sorted(by_n)
+    x = np.array([1 / n for n in ns])
+    y = np.array([np.mean(by_n[n]) for n in ns])
+    slope, intercept = np.polyfit(x, y, 1)
+    b = float(slope / intercept) if intercept > 0 and slope > 0 else (0.0 if slope <= 0 else math.inf)
+    curve = noise_curve(b)
+    result = {
+        "mean_sq_norm": {str(n): float(v) for n, v in zip(ns, y, strict=True)},
+        "signal_sq": float(intercept),
+        "trace": float(slope),
+        "b": b,
+        "curve": curve,
+        "curve_chances": curve_chances(curve),
+        "provenance": provenance(files),
+    }
+    if out is not None:
+        Path(out).write_text(json.dumps(result, indent=1) + "\n")
+    return result
+
+
 def main(argv: list[str] | None = None) -> None:
     import argparse
 
@@ -1134,7 +1268,18 @@ def main(argv: list[str] | None = None) -> None:
     r.add_argument("--run", required=True, help="the measuring run's folder")
     r.add_argument("--family-a", required=True, help="the family_a predictions file")
     r.add_argument("--out", required=True)
+    q = sub.add_parser("noise-scale", help="AdamW's predicted N curve, from the three measuring runs")
+    q.add_argument("--runs", required=True, nargs=3, help="the measuring runs' folders (8, 32 and 128 items)")
+    q.add_argument("--family-a", required=True, help="the family_a predictions file")
+    q.add_argument("--out", required=True)
     a = ap.parse_args(argv)
+    if a.command == "noise-scale":
+        import json
+        from pathlib import Path
+
+        got = noise_scale(a.runs, json.loads(Path(a.family_a).read_text()), a.out)
+        print(f"noise scale b {got['b']:.4g}; AdamW's N curve {got['curve']}")
+        return
     if a.command == "sgd-rate":
         import json
         from pathlib import Path

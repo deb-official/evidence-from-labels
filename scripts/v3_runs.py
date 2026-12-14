@@ -2,7 +2,8 @@
 """Writes protocol v3's run list (protocol/v3/PROTOCOL.md, sections 2 to 4): its template filled from the predictions.
 
     python scripts/v3_runs.py           write protocol/v3/runs.tsv from the predictions
-                                        (protocol/v3/predictions/family_a.json, sgd_rate.json)
+                                        (protocol/v3/predictions/family_a.json, sgd_rate.json; noise_scale.json
+                                        must exist too)
     python scripts/v3_runs.py --check   fail if runs.tsv is not the template filled from those predictions
 
 The template (template()) names every run, its values in braces: {k_1} to {k_4}, family A's levels; {L}, the
@@ -30,7 +31,7 @@ L = 24  # the setting's L (v2's predictions for toxicspans-Qwen3-4B)
 
 def grid(steps: int) -> str:
     """Section 2's evaluations: 0, every 5 to 50, every 10 to 150, every 25 to the end."""
-    at = [*range(0, 51, 5), *range(60, 151, 10), *range(175, 451, 25)]
+    at = [*range(0, 31, 2), *range(35, 51, 5), *range(60, 151, 10), *range(175, 451, 25)]  # every 2 to 30: the onset
     return ",".join(str(s) for s in at if s <= steps)
 
 
@@ -73,9 +74,10 @@ def template() -> str:
 
 
 def values(folder: Path) -> dict[str, object] | None:
-    """The placeholders' values from the predictions (family_a.json, sgd_rate.json); None if one is missing."""
-    fa, rate = (folder / "predictions" / f for f in ("family_a.json", "sgd_rate.json"))
-    if not (fa.exists() and rate.exists()):
+    """The placeholders' values from the predictions (family_a.json, sgd_rate.json); None if one is missing, or if
+    noise_scale.json (AdamW's N curve, which fills nothing but is made before the lock) is."""
+    fa, rate, noise = (folder / "predictions" / f for f in ("family_a.json", "sgd_rate.json", "noise_scale.json"))
+    if not (fa.exists() and rate.exists() and noise.exists()):
         return None
     a = json.loads(fa.read_text())
     out: dict[str, object] = {"L": a["L"], **{f"k_{j + 1}": k for j, k in enumerate(a["levels"])}}
@@ -125,7 +127,7 @@ def main(argv: list[str]) -> int:
     path = OUT / "runs.tsv"
     text = resolved_text(OUT)
     if text is None:
-        raise SystemExit("the predictions are not complete (family_a and sgd_rate)")
+        raise SystemExit("the predictions are not complete (family_a, sgd_rate and noise_scale)")
     if argv == ["--check"]:
         ok = path.exists() and path.read_text() == text
         print(
