@@ -1,0 +1,171 @@
+"""Protocol v3a: the regime test on protocol v2's runs (protocol/v3/PROTOCOL.md).
+
+Which method computed before training orders the rewards as training does, early and late in training: the first-order
+term (the derivative at 0 of the human score under the starting model tilted toward the reward, curve.py's slope) or
+v2's score P (the human score of the reward's preferred set). This module only adds to v2's analysis: it reads v2's
+locked predictions, the starting model's passes that v2's addenda make, and v2's runs, and changes none of v2's files.
+
+Its methods, per item, from the starting model's pass (the probability of every candidate):
+- first_order: Cov_{pi_0}(z_r, s), z_r the reward standardized under pi_0 (curve.curve's slope; 0 for a reward constant
+  under pi_0 on the item);
+- reach: the chance that a group of GROUP replies sampled from pi_0 holds at least one of the reward's preferred
+  candidates, 1 - (1 - m)^GROUP, m being pi_0's probability of the preferred set, not renormalized over the candidates;
+- variance: the reward's variance under pi_0 renormalized over the candidates.
+A reward with several variants (permuted) gets the mean over its variants, as curve does.
+"""
+
+from __future__ import annotations
+
+import argparse
+import gzip
+import hashlib
+import json
+from collections.abc import Sequence
+from pathlib import Path
+
+import numpy as np
+
+from evidence import code_id, curve, predict
+
+GROUP = 8  # replies per item in v2's training (train.py --k)
+SEED = "v3"  # the item bootstrap's draws are seeded "v3/<task>", so the two models of a task share them
+METHODS = ("first_order", "reach", "variance")
+HERE = Path(__file__)
+
+
+def analysis_digest() -> str:
+    """The SHA-256 of this file, which v3's lock names (it is not part of the code id: it decides no run)."""
+    return hashlib.sha256(HERE.read_bytes()).hexdigest()
+
+
+def item_terms(d: dict, x, cand: curve.Rewards, rewards: Sequence[str]) -> dict[str, dict[str, float]] | None:
+    """One item's methods, per reward, from its line of a starting-model pass; None when curve.read_item would leave the
+    item out (no mention, no candidate, or no candidate that overlaps the marks)."""
+    text = x.note.text
+    kept: dict[str, float] = {}
+    first: dict[str, int] = {}
+    for (a, b), v in zip(d["spans"], d["logp"], strict=True):
+        q = " ".join(text[a:b].split())
+        kept.setdefault(q, v)
+        first.setdefault(q, a)
+    quotes = list(kept)
+    if not x.mentions or not quotes:
+        return None
+    scored = cand(x, quotes, [first[q] for q in quotes])
+    s = scored["human"][0]
+    if s.max() == 0:
+        return None
+    lp = np.array(list(kept.values()), dtype=float)
+    mass = np.exp(lp)  # pi_0's probability of each candidate, as the model gives it
+    p = np.exp(lp - curve.logsumexp(lp))  # renormalized over the candidates
+    row: dict[str, dict[str, float]] = {m: {} for m in METHODS}
+    for r in rewards:
+        if r not in scored:
+            continue
+        slopes, reach, var = [], [], []
+        for v in scored[r]:
+            slopes.append(curve.curve(lp, v, s, (0.0,)).slope)
+            best = v >= v.max() - curve.TIE
+            m = min(float(mass[best].sum()), 1.0)
+            reach.append(1.0 - (1.0 - m) ** GROUP)
+            mean = float(p @ v)
+            var.append(max(float(p @ (v - mean) ** 2), 0.0))
+        row["first_order"][r] = float(np.mean(slopes))
+        row["reach"][r] = float(np.mean(reach))
+        row["variance"][r] = float(np.mean(var))
+    return row
+
+
+def term_values(
+    task: str,
+    files: Sequence[Path],
+    rewards: Sequence[str],
+    keys: Sequence[Sequence[str]],
+    extra: dict[str, curve.Scorer] | None = None,
+) -> dict[str, dict[str, predict.Values]]:
+    """The methods' per-item values, per reward, on the given items (none for an item the files lack or leave out)."""
+    xs = {(x.note.id, x.label): x for x in curve.chosen("dev", "probe", task)}
+    cand = curve.Rewards(task, "dev", extra)
+    got: dict[tuple[str, str], dict] = {}
+    for f in files:
+        with gzip.open(f, "rt", encoding="utf-8") as fh:
+            for line in fh:
+                d = json.loads(line)
+                key = (d["note"], d["label"] if "label" in d else d["code"])  # older files call the label "code"
+                if key in got:
+                    raise ValueError(f"{f}: {' '.join(key)} is read a second time")
+                row = item_terms(d, xs[key], cand, rewards)
+                if row is not None:
+                    got[key] = row
+    out: dict[str, dict[str, predict.Values]] = {}
+    for m in METHODS:
+        names = [r for r in rewards if any(r in v[m] for v in got.values())]
+        out[m] = {r: [got[(k[0], k[1])][m].get(r) if (k[0], k[1]) in got else None for k in keys] for r in names}
+    return out
+
+
+def first_order(pred: dict, files: Sequence[Path], rewards: Sequence[str], extra: Sequence[str] = ()) -> dict:
+    """A setting's first-order file: the methods' values and calls on the locked predictions' items, from the setting's
+    starting-model passes (checked as v2's predict model checks them), with what it read."""
+    task = predict.task_of(pred)
+    model = predict.model_of(pred["setting"], task)
+    configs = predict.per_item_configs(pred, files)
+    for spec in extra:
+        name = spec.partition("=")[0]
+        if predict.scored_by([spec], name) != model:
+            raise ValueError(f"--extra {spec!r}: a reward from a model is scored with the setting's model, {model}")
+    missing = [r for r in rewards if r not in curve.REWARDS and r not in {s.partition("=")[0] for s in extra}]
+    if missing:
+        raise ValueError(f"no scorer for {', '.join(missing)}: give it with --extra")
+    values = term_values(task, files, rewards, pred["items"], curve.extras(extra))
+    idx = predict.draws(len(pred["items"]), f"{SEED}/{task}")
+    return {
+        "setting": pred["setting"],
+        "task": task,
+        "L": pred["L"],
+        "group": GROUP,
+        "provenance": {
+            "code": code_id(),
+            "analysis": analysis_digest(),
+            "numpy": np.__version__,
+            "environment": predict.environment(),
+            "passes": configs,
+            "extra": list(extra),
+        },
+        "items": pred["items"],
+        "methods": {m: {"values": v, **predict.method_calls(v, idx)} for m, v in values.items()},
+    }
+
+
+# -- command line ------------------------------------------------------------------------------------------------------
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(prog="python -m evidence.regime", description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="command", required=True)
+    f = sub.add_parser("first-order", help="a setting's first-order term, reach and variance, from its passes")
+    f.add_argument("--predictions", type=Path, required=True, help="the setting's locked predictions (v2)")
+    f.add_argument("--files", required=True, help="the per-item files of the setting's passes (a glob)")
+    f.add_argument("--rewards", required=True, help="the setting's slate, joined by commas, in its order")
+    f.add_argument("--extra", action="append", default=[], help="NAME=MODULE:FACTORY:MODEL, a reward from a model")
+    f.add_argument("--out", type=Path, required=True)
+    a = ap.parse_args(argv)
+    if a.command == "first-order":
+        pred = json.loads(a.predictions.read_text())
+        files = curve.matching(a.files)
+        if not files:
+            raise SystemExit(f"no file matches {a.files}")
+        rewards = [r for r in a.rewards.split(",") if r]
+        if len(set(rewards)) != len(rewards):
+            raise SystemExit("--rewards names a reward twice")
+        got = first_order(pred, files, rewards, a.extra)
+        got["provenance"]["predictions"] = {"file": a.predictions.name, "sha256": predict.sha256_of(a.predictions)}
+        a.out.parent.mkdir(parents=True, exist_ok=True)
+        a.out.write_text(json.dumps(got, indent=1) + "\n")
+        numbers = got["methods"]["first_order"]["numbers"]
+        shown = ", ".join(f"{r} {v:.4f}" for r, v in numbers.items() if v is not None)
+        print(f"{got['setting']}: first-order term {shown}")
+
+
+if __name__ == "__main__":
+    main()

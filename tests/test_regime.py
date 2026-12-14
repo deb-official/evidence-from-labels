@@ -1,0 +1,98 @@
+import gzip
+import json
+import math
+import random
+
+import numpy as np
+import pytest
+
+from evidence import curve, predict, regime, score
+
+
+def passes(tmp_path, xs, L=4, samples=16):
+    """A starting-model pass over the items, with made-up log-probabilities, and its config, as curve --model writes."""
+    lines = []
+    for x in xs:
+        found = curve.candidates(x.note.text, L)
+        rng = random.Random(x.label)
+        lines.append(
+            {
+                "note": x.note.id,
+                "label": x.label,
+                "spans": [[a, b] for a, b, _ in found],
+                "logp": [rng.uniform(-9, -1) for _ in found],
+                "samples": [],
+            }
+        )
+    path = tmp_path / "candidates_0of1.jsonl.gz"
+    with gzip.open(path, "wt", encoding="utf-8") as f:
+        f.writelines(json.dumps(d) + "\n" for d in lines)
+    config = {"model": "Qwen3-4B", "task": "codiesp", "split": "dev", "items": "probe", "L": L, "samples": samples}
+    config |= {"dtype": "bfloat16", "tiny": False, "code": "x", "shard": 0, "shards": 1}
+    (tmp_path / "config_0of1.json").write_text(json.dumps(config))
+    return path, lines
+
+
+def test_the_first_order_term_reach_and_variance(corpus, tmp_path):
+    xs = curve.chosen("dev", "probe", "codiesp")
+    path, lines = passes(tmp_path, xs)
+    keys = [[x.note.id, x.label] for x in xs] + [["absent", "R50.9"]]
+    names = ["human", "plant", "brevity", "codes", "permuted"]
+    got = regime.term_values("codiesp", [path], names, keys)
+    assert set(got) == set(regime.METHODS)
+    rewards = curve.Rewards("codiesp", "dev")
+    checked = 0
+    for i, (x, d) in enumerate(zip(xs, lines, strict=True)):
+        quotes = [" ".join(x.note.text[a:b].split()) for a, b in d["spans"]]
+        s = np.array([score.char_f1([q], x) for q in quotes])
+        if not x.mentions or s.max() == 0:
+            assert all(got[m]["human"][i] is None for m in regime.METHODS)
+            continue
+        lp = np.array(d["logp"])
+        on = rewards(x, quotes)
+        p = np.exp(lp) / np.exp(lp).sum()
+        for r in ("human", "plant", "brevity", "codes"):
+            v = on[r][0]
+            assert got["first_order"][r][i] == pytest.approx(curve.curve(lp, v, s, (0.0,)).slope)
+            best = v >= v.max() - curve.TIE
+            assert got["reach"][r][i] == pytest.approx(1 - (1 - np.exp(lp)[best].sum()) ** regime.GROUP)
+            assert got["variance"][r][i] == pytest.approx(float(p @ (v - p @ v) ** 2))
+        assert got["first_order"]["codes"][i] == 0.0  # answer only is constant: no first-order term
+        assert got["reach"]["codes"][i] == pytest.approx(1 - (1 - np.exp(lp).sum()) ** regime.GROUP)
+        slopes = [curve.curve(lp, v, s, (0.0,)).slope for v in on["permuted"]]
+        assert got["first_order"]["permuted"][i] == pytest.approx(np.mean(slopes))  # the mean over its variants
+        checked += 1
+    assert checked >= 2
+    assert all(v[-1] is None for m in got.values() for v in m.values())  # an item the files lack
+    with gzip.open(path, "rt", encoding="utf-8") as f:
+        twice = tmp_path / "twice.jsonl.gz"
+        with gzip.open(twice, "wt", encoding="utf-8") as g:
+            text = f.read()
+            g.write(text + text)
+    with pytest.raises(ValueError, match="second time"):
+        regime.term_values("codiesp", [twice], names, keys)
+
+
+def test_a_setting_s_first_order_file(corpus, tmp_path):
+    xs = curve.chosen("dev", "probe", "codiesp")
+    path, _ = passes(tmp_path, xs)
+    keys = [[x.note.id, x.label] for x in xs]
+    pred = {"setting": "codiesp-Qwen3-4B", "task": "codiesp", "L": 4, "items": keys}
+    got = regime.first_order(pred, [path], ["plant", "brevity", "codes"])
+    assert got["items"] == keys and got["group"] == regime.GROUP and got["L"] == 4
+    fo = got["methods"]["first_order"]
+    assert set(fo["pairs"]) == {"plant|brevity", "plant|codes", "brevity|codes"}  # in the slate's order
+    idx = predict.draws(len(keys), "v3/codiesp")
+    assert fo["pairs"]["plant|brevity"] == predict.call(fo["values"]["plant"], fo["values"]["brevity"], idx)
+    assert got["provenance"]["passes"]["candidates_0of1.jsonl.gz"]["samples"] == 16
+    assert got["provenance"]["analysis"] == regime.analysis_digest()
+    with pytest.raises(ValueError, match="no scorer for frozen"):
+        regime.first_order(pred, [path], ["plant", "frozen"])
+    with pytest.raises(ValueError, match="setting's model"):
+        regime.first_order(
+            pred, [path], ["plant", "frozen"], ["frozen=evidence.predict:frozen_copy:Llama-3.1-8B-Instruct"]
+        )
+    other = {**pred, "L": 8}
+    with pytest.raises(ValueError, match="L is 4"):
+        regime.first_order(other, [path], ["plant"])
+    assert math.isfinite(fo["numbers"]["plant"])
