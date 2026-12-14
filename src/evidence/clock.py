@@ -423,6 +423,7 @@ def chance_rates(
     horizon: float = HORIZON_UPDATES,
     anchors: Sequence[float] = ANCHORS,
     absolute: Sequence[float] | None = None,
+    skip: Sequence[str] = ("log",),
 ) -> dict[str, dict]:
     """Section 5: under each null, the chance that D2a is met (Page's trend at .05 on the take-offs and every ratio of
     seed-median take-offs to the densest level's within the factor of the log clock's), the share of experiments with a
@@ -433,7 +434,9 @@ def chance_rates(
     .3, censored at the horizon; and each scored rival form as the truth (form_true: its ratios times the clock's
     densest time at the first anchor, per-run log-SD .3). taus: the log clock's take-off at each level, sparse to dense.
     absolute: D2b's predicted take-offs in updates (13 tau_k, no gate), whose chance of being met (every level's seed
-    median within D2B_FACTOR, none censored) is given too."""
+    median within D2B_FACTOR, none censored) is given too. skip: the forms not drawn as a truth, being the clock's own
+    (the_clock_at_* draws it): "log" for the plain clock; noise_scale's corrected clock skips "clock" and keeps the
+    plain log as a truth (round 6)."""
     from evidence.regime import page_critical
 
     L, _ = page_critical(len(taus), seeds)
@@ -460,7 +463,7 @@ def chance_rates(
                 lambda v=v: anchors[0] * taus[-1] * np.exp(v)[None, :] * np.exp(rng.normal(0, 0.3, (seeds, n)))
             )
             for f, v in scored.items()
-            if f != "log"
+            if f not in skip
         },
     }
     want = None if absolute is None else np.log(np.asarray(absolute, dtype=float))
@@ -721,23 +724,36 @@ def family_a(task: str, files: Sequence, L: int, out=None) -> dict:
     Q = {k: float(np.mean(v["Q"])) for k, v in per_k.items()}
     start = {k: float(np.mean(v["start"])) for k, v in per_k.items()}
     chosen = regime.levels(F, Q, start)
-    k_match = match_level(start, chosen["levels"][2])
     if len(sampled) != 1:
         raise ValueError(f"the passes give {sorted(sampled)} sampled replies per item: one number is needed")
     of = sampled.pop()
+    weights = [dials.weights(x) for x, _, _ in replies]
+
+    def paid_counts(k: int) -> list[int]:
+        """Per item read, how many of its sampled replies training's topk reward pays (2: gate passed, cut met)."""
+        topk = {"top_k": k, "top_words": L}
+        return [
+            sum(score.reward("topk", x, STARTED + t, w, setting=topk, cut=cut_of(labels, k)) == 2.0 for t in texts)
+            for (x, texts, labels), w in zip(replies, weights, strict=True)
+        ]
+
+    # what training pays (round 6): the sampled share at every grid level; the exposure rival, its dial ratios and
+    # the matched level read it (the protocol's "paid replies per update" is the sampled one), the share among the
+    # candidates kept beside it
+    counts = {k: paid_counts(k) for k in regime.GRID} if of else {}
+    paid_share = {k: float(np.sum(h)) / (len(h) * of) for k, h in counts.items()} if counts else dict(start)
+    k_match_candidates = match_level(start, chosen["levels"][2])
+    k_match = match_level(paid_share, chosen["levels"][2])
     table = item_gate_rate(passes, of) if of else None  # no samples: no gate (a test's passes)
     g0 = float(np.mean(passes)) / of if of else 1.0
     result: dict = {"task": task, "L": L, "gate_by_item": bool(of), "g0": g0, "items": n_items, "F": F, "Q": Q}
     result["provenance"] = provenance(files)
     result["start_share"] = start
+    result["paid_share"] = paid_share  # the sampled share per grid level (the candidates' share if no samples)
+    result["k_match_candidates"] = k_match_candidates  # the matched level by the share among the candidates
     result |= {**chosen, "per_level": {}}
-    weights = [dials.weights(x) for x, _, _ in replies]
     for k in dict.fromkeys([*chosen["levels"], k_match]):  # the dial's levels, and the matched-exposure level
-        topk = {"top_k": k, "top_words": L}
-        h = [  # per item read, how many of its sampled replies training's topk reward pays (2: gate passed, cut met)
-            sum(score.reward("topk", x, STARTED + t, w, setting=topk, cut=cut_of(labels, k)) == 2.0 for t in texts)
-            for (x, texts, labels), w in zip(replies, weights, strict=True)
-        ]
+        h = counts[k] if counts else [0] * len(replies)
         rows = [r for _, r in per_k[k]["inputs"]]
         keyed = [(key, r) for key, r in per_k[k]["inputs"] if r != "uncut"]
         cut = [r for _, r in keyed]
@@ -776,6 +792,7 @@ def family_a(task: str, files: Sequence, L: int, out=None) -> dict:
             "items_any_paid": float(np.mean(np.array(h) > 0)) if of else None,
             "group_win": win_from_samples(h, of) if of else None,
             "updates_without_paid": (1 - win_from_samples(h, of)) ** YES_GROUPS if of else None,  # N = 256, G = 8
+            "updates_without_paid_n64": (1 - win_from_samples(h, of)) ** (YES_GROUPS / 4) if of else None,  # 8 items
             "item_times_log": dict(zip(keys, t_log.tolist(), strict=True)),
             "item_times_linear": dict(zip(keys, t_lin.tolist(), strict=True)),
             "item_gaps": dict(zip(keys, gap.tolist(), strict=True)),
@@ -829,11 +846,18 @@ def family_a(task: str, files: Sequence, L: int, out=None) -> dict:
         ok = base is not None and 0 < base < math.inf
         result[f"ratios_{form}"] = [result["per_level"][k][form] / base if ok else None for k in chosen["levels"]]
     for k in chosen["levels"]:  # Lyu et al.'s law, with their constants, at the expected paid replies per update
-        x = YES_GROUPS * K * start[k]
+        x = YES_GROUPS * K * paid_share[k]  # sampled (round 6); the candidates' share beside it
         result["per_level"][k]["exposure"] = x
         result["per_level"][k]["exposure_updates"] = math.exp(LYU_LOG_T0) * x**LYU_SLOPE if x > 0 else None
-    densest = start[chosen["levels"][-1]]
-    result["ratios_exposure"] = [(start[k] / densest) ** LYU_SLOPE if start[k] > 0 else None for k in chosen["levels"]]
+        result["per_level"][k]["exposure_candidates"] = YES_GROUPS * K * start[k]
+    densest = paid_share[chosen["levels"][-1]]
+    result["ratios_exposure"] = [
+        (paid_share[k] / densest) ** LYU_SLOPE if paid_share[k] > 0 and densest > 0 else None for k in chosen["levels"]
+    ]
+    dense_c = start[chosen["levels"][-1]]
+    result["ratios_exposure_candidates"] = [
+        (start[k] / dense_c) ** LYU_SLOPE if start[k] > 0 else None for k in chosen["levels"]
+    ]
     result["ratios_root"] = [(start[k] / densest) ** -0.5 if start[k] > 0 else None for k in chosen["levels"]]
     taus = [result["per_level"][k]["tau_log"] for k in chosen["levels"]]
     finite = all(0 < t < math.inf for t in taus)
@@ -851,7 +875,9 @@ def family_a(task: str, files: Sequence, L: int, out=None) -> dict:
         t_m, t_3 = result["per_level"][k_match]["tau_log"], result["per_level"][k3]["tau_log"]
         matched = {
             # the cell at k_m with N = 256 over the cell at k_3 with N = 64: their expected paid replies per update
-            "exposure": ((N_BASE * start[k_match]) / (64 * start[k3])) ** LYU_SLOPE,
+            "exposure": ((N_BASE * paid_share[k_match]) / (64 * paid_share[k3])) ** LYU_SLOPE
+            if paid_share[k3] > 0 and paid_share[k_match] > 0
+            else None,
             "clock": t_m / t_3 if 0 < t_3 < math.inf and 0 < t_m < math.inf else None,  # SGD: N does not enter
         }
         listed = {f: [v] for f, v in matched.items() if v is not None}
@@ -1210,7 +1236,7 @@ def b_chances(
 
 SGD_BATCHES = 64  # a measuring run's updates (at --lr 0 the model never moves: the starting model's gradients)
 NOISE_BLOCKS = 8  # grpo.GradSums' blocks of updates: the jackknife's units
-JACK_Z = 1.645  # the noise scale's interval: 90%, on the log scale
+JACK_Z = 1.895  # the noise scale's interval: 90%, on the log scale, Student's t with 7 degrees (8 blocks; round 6)
 
 
 def sgd_rate(run: object, family_a: dict, out=None) -> dict:
@@ -1303,18 +1329,23 @@ def block_estimates(summary: dict, n: int, keep: Sequence[int]) -> tuple[float, 
 def pooled_noise(cells: Sequence[tuple[dict, int]]) -> dict:
     """The noise scale b = c/|s|^2 from one or more measuring cells of one level and G (the same |s|^2 and c in each,
     whatever n: the loss is a mean over the batch), each cell's |s|^2 and c averaged; with its leave-one-block-out
-    jackknife (the same block dropped in every cell) and a JACK_Z interval on the log scale. b is infinite when
+    jackknife (the same block dropped in every cell) and a JACK_Z interval on the log scale. The cells' |s|^2 and c are
+    averaged with weights in proportion to n (the N = 64 cell's |s|^2 is the noisiest; round 6). b is infinite when
     |s|^2 <= 0 (no signal measured above the noise), 0 when c <= 0. Also each cell's own b (the 1/N law's check)."""
+
+    weights = [n for _, n in cells]
 
     def b_of(keep) -> float:
         est = [block_estimates(s, n, keep) for s, n in cells]
-        s2, c = float(np.mean([e[0] for e in est])), float(np.mean([e[1] for e in est]))
+        s2 = float(np.average([e[0] for e in est], weights=weights))
+        c = float(np.average([e[1] for e in est], weights=weights))
         return 0.0 if c <= 0 else (c / s2 if s2 > 0 else math.inf)
 
     blocks = len(cells[0][0]["gram"])
     full = list(range(blocks))
     est = [block_estimates(s, n, full) for s, n in cells]
-    s2, c = float(np.mean([e[0] for e in est])), float(np.mean([e[1] for e in est]))
+    s2 = float(np.average([e[0] for e in est], weights=weights))
+    c = float(np.average([e[1] for e in est], weights=weights))
     b = b_of(full)
     jack = [b_of([j for j in full if j != drop]) for drop in full]
     if all(0 < v < math.inf for v in jack) and 0 < b < math.inf:
@@ -1325,6 +1356,9 @@ def pooled_noise(cells: Sequence[tuple[dict, int]]) -> dict:
         interval = [min(jack), math.inf]
     own = [0.0 if e[1] <= 0 else (e[1] / e[0] if e[0] > 0 else math.inf) for e in est]
     return {"signal_sq": s2, "noise": c, "b": b, "interval": interval, "jackknife": jack, "cells": own}
+
+
+G_CANCEL = 1.25  # the noise form "cancels" G only within this factor of 1 at G = 2 and 16 (round 6)
 
 
 def noise_scale(runs: Sequence, family_a: dict, out=None) -> dict:
@@ -1394,8 +1428,15 @@ def noise_scale(runs: Sequence, family_a: dict, out=None) -> dict:
     absolute = family_a.get("d2b_predicted")
     fb = dict(family_a["family_b"])
     g_noise = None
+    g_fallback = None
     if all(math.isfinite(groups[g]["b"]) for g in SIZES) and math.isfinite(b):
         g_noise = {f"G{g}": math.sqrt((1 + groups[g]["b"] / N_BASE) / (1 + b / N_BASE)) for g in SIZES}
+    else:  # named, not dropped silently (round 6)
+        bad = [f"G{g}" for g in SIZES if not math.isfinite(groups[g]["b"])] + ([] if math.isfinite(b) else ["G8"])
+        g_fallback = f"b is infinite at {bad}: B1 has no noise form"
+    # "AdamW cancels G" only if both noise ratios are within G_CANCEL of 1; otherwise AdamW's response to G is set by
+    # its measured noise (round 6)
+    g_cancels = None if g_noise is None else all(abs(math.log(v)) <= math.log(G_CANCEL) for v in g_noise.values())
     b1_forms = {f: [fb[f][f"G{g}"] for g in SIZES] for f in ("clock", "count", "flat") if fb.get(f)}
     if g_noise is not None:
         b1_forms["noise"] = [g_noise[f"G{g}"] for g in SIZES]
@@ -1413,7 +1454,20 @@ def noise_scale(runs: Sequence, family_a: dict, out=None) -> dict:
             "description": abs(math.log(matched_adamw / matched["exposure"])) < math.log(CURVE_FACTOR),
             "table": b_chances({"exposure": [matched["exposure"]], "clock": [matched_adamw]}, seeds=3),
         }
-    dial_rates = chance_rates(corrected, forms, absolute=absolute) if ok else None
+    dial_rates = chance_rates(corrected, forms, absolute=absolute, skip=("clock",)) if ok else None
+    # D2b's target carries no noise factor and no gate (the convention 13 was fitted under): where a level's factor
+    # times its gate ratio (tau_k over tau_k with no gate) exceeds D2B_FACTOR, D2b would fail by construction under
+    # the corrected clock, so it is reported as a description (round 6)
+    no_gate = [
+        (family_a["per_level"].get(str(k)) or family_a["per_level"].get(k) or {}).get("tau_log_no_gate") for k in lv
+    ]
+    d2b_factors = [
+        levels[k]["factor"] * t / t0 if t0 and 0 < t0 < math.inf and math.isfinite(levels[k]["factor"]) else None
+        for k, t, t0 in zip(lv, taus, no_gate, strict=True)
+    ]
+    d2b_description = (
+        any(f > D2B_FACTOR for f in d2b_factors) if ok and all(f is not None for f in d2b_factors) else None
+    )
     if g_noise is not None:
         fb["noise"] = g_noise
         fb["chances"] = {"seeds": 5, "sd": B_SD, "table": b_chances(b1_forms, seeds=5)}
@@ -1426,6 +1480,10 @@ def noise_scale(runs: Sequence, family_a: dict, out=None) -> dict:
         "curve_chances": curve_chances(curve),
         "dial_clock": dial_clock,
         "fallback": fallback,
+        "g_fallback": g_fallback,
+        "g_cancels": g_cancels,
+        "d2b_factors": d2b_factors,
+        "d2b_description": d2b_description,
         # if the corrected clock's rarest ratio is within CURVE_FACTOR of an N·p law's, the dial call is a description
         "dial_near_np": None
         if dial_clock is None

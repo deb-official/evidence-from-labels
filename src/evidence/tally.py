@@ -610,6 +610,27 @@ def paid_seen(folder: object, upto: float) -> float | None:
     return float(sum(vals)) if vals else None
 
 
+def paid_early(folder: object, last: int = 9) -> float | None:
+    """A run's mean paid replies per update (steps.jsonl's paid_replies) over updates 0 to last."""
+    import json
+    from pathlib import Path
+
+    rows = [json.loads(line) for line in (Path(folder) / "steps.jsonl").read_text().splitlines() if line]
+    vals = [r["paid_replies"] for r in rows if r.get("step", -1) <= last and r.get("paid_replies") is not None]
+    return float(np.mean(vals)) if vals else None
+
+
+def no_mixed_share(folder: object, upto: float) -> float | None:
+    """q0: the share of a run's updates before `upto` (all if censored) with no mixed group (mixed_groups 0), which
+    grpo.update skips before the optimizer."""
+    import json
+    from pathlib import Path
+
+    rows = [json.loads(line) for line in (Path(folder) / "steps.jsonl").read_text().splitlines() if line]
+    vals = [r["mixed_groups"] == 0 for r in rows if r.get("step", -1) < upto and r.get("mixed_groups") is not None]
+    return float(np.mean(vals)) if vals else None
+
+
 def mixed_early(folder: object, last: int = 24) -> float | None:
     """A run's mean share of mixed groups (grpo's mixed_groups, steps.jsonl) over updates 0 to last."""
     import json
@@ -767,6 +788,7 @@ CALLS = {  # section 1's three calls, each on its own evidence
         "supported": "at a fixed rate, the replies per update do not set the take-off as exposure would: SGD ignores "
         "them and AdamW feels them through a root at most",
         "adamw_exposure": "AdamW follows N·p (the count), SGD does not",
+        "adamw_exposure_only": "AdamW follows N·p (the count); the SGD arm makes no call",
         "sgd_exposure": "the take-off follows N·p even under plain SGD: refuted",
         "sgd_root": "plain SGD feels N through a root: not predicted",
         "adamw_only": "AdamW does not follow N·p; the SGD arm makes no call",
@@ -774,6 +796,10 @@ CALLS = {  # section 1's three calls, each on its own evidence
     },
     "G": {
         "optimizer_cancels": "AdamW cancels the group size and plain SGD does not: the optimizer decides",
+        "noise_optimizer": "AdamW's response to the group size is set by its measured noise, not by the clock's G "
+        "factor, and plain SGD follows the clock: the optimizer decides",
+        "noise_sgd_uninformative": "AdamW's response to the group size is set by its measured noise; the SGD arm makes "
+        "no call or reads otherwise",
         "g_does_not_matter": "the group size matters under neither optimizer",
         "sgd_uninformative": "AdamW flat in G; the SGD arm makes no call or reads the count",
         "adamw_scales": "AdamW does not cancel the group size",
@@ -786,6 +812,7 @@ CALLS = {  # section 1's three calls, each on its own evidence
         "steep": "p enters steeply, about 1/p (the count's and the exposure law's shape on the dial)",
         "linear": "the linear form",
         "flat": "no dependence on sparsity",
+        "description": "the corrected clock is within 1.5 of an N·p law at the rarest level: the dial is a description",
         "no_call": "no call (D2c made no choice)",
     },
 }
@@ -799,9 +826,14 @@ def calls(
     b1_sgd: str | None,
     bn_form: str | None,
     bn_sgd: str | None,
+    g_cancels: bool | None = None,
+    dial_near_np: bool | None = None,
+    d2b_description: bool | None = None,
 ) -> dict:
     """Section 1's three calls, each read on its own evidence: N (BN, BN-SGD) is the headline; G (B1, B1-SGD); the
-    dial (D2a, D2c; "on time" if D2b is met as well)."""
+    dial (D2a, D2c; "on time" if D2b is met as well). Round 6: B1's noise form reads "cancels" only if g_cancels
+    (noise_scale: both ratios within 1.25 of 1); the dial is a description if dial_near_np; "on time" is not read if
+    d2b_description (D2b's target lacks the noise factor that the corrected clock carries)."""
     from evidence.clock import SUBLINEAR
 
     if bn_form is None:
@@ -811,30 +843,34 @@ def calls(
     elif bn_sgd == "root":
         n = "sgd_root"
     elif bn_form == "count":
-        n = "adamw_exposure"
+        n = "adamw_exposure" if bn_sgd == "flat" else "adamw_exposure_only"
     else:
         n = "supported" if bn_sgd == "flat" else "adamw_only"
     if b1_form is None:
         g = "no_call"
+    elif b1_form == "noise" and g_cancels is False:  # the noise form far from 1: not a cancellation
+        g = "noise_optimizer" if b1_sgd == "clock" else "noise_sgd_uninformative"
     elif b1_form in ("flat", "noise"):  # the noise form: AdamW's normalization with its measured noise across G
         g = {"clock": "optimizer_cancels", "flat": "g_does_not_matter"}.get(b1_sgd, "sgd_uninformative")
     else:
         g = "adamw_scales" if b1_form == "clock" else "count"
     if d2c is None:
         d = "no_call"
+    elif dial_near_np:
+        d = "description"
     elif d2c in SUBLINEAR:
         d = "clock" if d2a_met else "ratios_off"
     else:
         d = {"np": "steep"}.get(d2c, d2c)
     return {
         "N": {"row": n, "called": CALLS["N"][n], "inputs": [bn_form, bn_sgd]},
-        "G": {"row": g, "called": CALLS["G"][g], "inputs": [b1_form, b1_sgd]},
+        "G": {"row": g, "called": CALLS["G"][g], "inputs": [b1_form, b1_sgd, g_cancels]},
         "dial": {
             "row": d,
             "called": CALLS["dial"][d],
             "form": d2c,
-            "on_time": bool(d2b_met) if d == "clock" else None,
-            "inputs": [d2a_met, d2c, d2b_met],
+            "on_time": bool(d2b_met) if d == "clock" and not d2b_description else None,
+            "inputs": [d2a_met, d2c, d2b_met, dial_near_np, d2b_description],
         },
     }
 
@@ -1040,16 +1076,31 @@ def v3(
     b_out["K_onset"] = {  # and before its onset (Lyu et al. count to their event)
         c: {s: paid_seen(f, onset_b[c][s]) for s, (f, _) in r.items()} for c, r in runs_b.items()
     }
-    k_obs = {c: median([v for v in r.values() if v is not None]) for c, r in b_out["K"].items() if r}
-    b_out["K_ratios"] = {  # seed-median K over the base's, against each N form's K ratio (n_forms' K_forms)
-        "observed": {c: k_obs[c] / k_obs[base] for c in ("b_n64", "b_n1024") if c in k_obs}
-        if (base := "b_g8") in k_obs and k_obs[base]
-        else None,
-        "observed_sgd": {c: k_obs[c] / k_obs["b_sgd_g8"] for c in ("b_sgd_n64", "b_sgd_n1024") if c in k_obs}
-        if k_obs.get("b_sgd_g8")
-        else None,
-        "predicted": fb.get("k_forms"),
+    b_out["K_censored"] = {  # a censored run's K is a lower bound (round 6): it sums over every update it ran
+        c: {s: not math.isfinite(took[c][s]) for s in r} for c, r in runs_b.items()
     }
+    b_out["onset"] = onset_b  # the cells' onsets, written out (round 6)
+    b_out["no_mixed_share"] = {  # q0: the share of updates with no mixed group up to take-off, which AdamW skips and
+        # the noise estimate counts as zero (round 6; material at N = 64)
+        c: {s: no_mixed_share(f, took[c][s]) for s, (f, _) in r.items()}
+        for c, r in runs_b.items()
+    }
+
+    def k_ratios(key: str) -> dict:
+        k_obs = {c: median([v for v in r.values() if v is not None]) for c, r in b_out[key].items() if r}
+        k_obs = {c: v for c, v in k_obs.items() if v is not None}
+        return {
+            "observed": {c: k_obs[c] / k_obs["b_g8"] for c in ("b_n64", "b_n1024") if c in k_obs}
+            if k_obs.get("b_g8")
+            else None,
+            "observed_sgd": {c: k_obs[c] / k_obs["b_sgd_g8"] for c in ("b_sgd_n64", "b_sgd_n1024") if c in k_obs}
+            if k_obs.get("b_sgd_g8")
+            else None,
+            "censored": {c: any(b_out["K_censored"][c].values()) for c in k_obs},  # its median a lower bound if so
+        }
+
+    b_out["K_ratios"] = k_ratios("K") | {"predicted": fb.get("k_forms")}  # against each N form's K ratio
+    b_out["K_onset_ratios"] = k_ratios("K_onset")  # Lyu et al.'s own event (round 6)
     if "v" in cells and k3 in levels:  # the per-prompt slope across family B's cells (round 5), reported: the
         # slope of the first-rewarded update on the gap, per cell at k_3, and its ratio to its optimizer's base cell
         # (under SGD the same at every N; under AdamW scaled as noise_scale's curve)
@@ -1057,20 +1108,27 @@ def v3(
         pred3 = {k3: per_level(fa, k3)["item_times_log"]}
         gaps3 = {k3: per_level(fa, k3)["item_gaps"]}
         slopes: dict = {}
+        binned: dict = {}  # per cell, (gap bins, seed-median time bins)
         for c, r in runs_b.items():
             if c.startswith("b_m") or c.startswith("b_sgd_m") or not r:
                 continue
             got_c = a4_inputs({k3: {s: f for s, (f, _) in r.items()}}, v_folders, pred3, gaps3, xs, L)[k3]
             per_seed = [bin_medians(got_c["gaps"], got_c["u"][s]) for s in sorted(got_c["u"])]
             g_bins = bin_medians(got_c["gaps"], got_c["gaps"])
-            slopes[c] = (
-                None
-                if any(m is None for m in per_seed) or g_bins is None
-                else bin_slope(g_bins, [median([m[b] for m in per_seed]) for b in range(BINS)])
-            )
+            if any(m is None for m in per_seed) or g_bins is None:
+                slopes[c] = None
+                continue
+            binned[c] = (g_bins, [median([m[b] for m in per_seed]) for b in range(BINS)])
+            slopes[c] = bin_slope(*binned[c])
 
         def ratio(c: str, base: str) -> float | None:
-            return slopes[c] / slopes[base] if slopes.get(c) and slopes.get(base) else None
+            """The slope ratio on the bins finite in both cells (round 6: N = 1024 stops at 250 updates)."""
+            if c not in binned or base not in binned:
+                return None
+            both = [math.isfinite(x) and math.isfinite(y) for x, y in zip(binned[c][1], binned[base][1], strict=True)]
+            pick = [[v for v, keep in zip(seq, both, strict=True) if keep] for seq in (*binned[c], *binned[base])]
+            top, low = bin_slope(pick[0], pick[1]), bin_slope(pick[2], pick[3])
+            return top / low if top and low else None
 
         b_out["slopes"] = {
             "observed": slopes,
@@ -1084,8 +1142,25 @@ def v3(
         "BM_sgd": ("b_sgd_m", "b_sgd_n64", {"exposure": matched.get("exposure"), "clock": matched.get("clock")}),
     }
     for name, (top, bottom, forms) in pairs.items():
-        if took.get(top) and took.get(bottom):
+        forms = {f: v for f, v in forms.items() if v is not None}
+        if took.get(top) and took.get(bottom) and len(forms) > 1:
             b_out[name] = b1({1: took[top], 0: took[bottom]}, {f: {"M1": v} for f, v in forms.items()}, 0, "M")
+            if onset_b.get(top) and onset_b.get(bottom):  # on onsets too (round 6), reported
+                b_out[f"{name}_onset"] = b1(
+                    {1: onset_b[top], 0: onset_b[bottom]}, {f: {"M1": v} for f, v in forms.items()}, 0, "M"
+                )
+    if b_out.get("BM") and ((noise or {}).get("bm") or {}).get("description"):  # BM's two forms within 1.5: no choice
+        for key in ("BM", "BM_onset"):
+            if b_out.get(key):
+                b_out[key] = b_out[key] | {"chosen": None, "description": True}
+    if took.get("b_sgd_m") and took.get("b_sgd_g8"):  # SGD's own dial ratio, k_m over k_3 at N = 256 (reported)
+        got = bounded({0: took["b_sgd_m"], 1: took["b_sgd_g8"]}, [0], 1, {0: last.get("b_sgd_m", HORIZON)})
+        b_out["sgd_dial_ratio"] = {"observed": got[0] if got else None, "predicted": matched.get("clock")}
+    b_out["paid_early"] = {  # the paid replies per update each matched cell logged over updates 0 to 9 (reported)
+        c: {s: paid_early(f) for s, (f, _) in runs_b[c].items()}
+        for c in ("b_m", "b_n64", "b_sgd_m", "b_sgd_n64")
+        if runs_b.get(c)
+    }
     if took.get("b_lr_half") or took.get("b_lr_twice"):  # the rate cross: T(rate)/T(5e-5) at k_3, N = 256
         lr_t = {1: took["b_g8"]}
         lr_t |= {0: took["b_lr_half"]} if took.get("b_lr_half") else {}
@@ -1110,6 +1185,9 @@ def v3(
         (b_out.get("B1_sgd") or {}).get("chosen"),
         (b_out.get("BN") or {}).get("chosen"),
         (b_out.get("BN_sgd") or {}).get("chosen"),
+        (noise or {}).get("g_cancels"),
+        (noise or {}).get("dial_near_np"),
+        (noise or {}).get("d2b_description"),
     )
 
     # family C (not run in v3 as cut; read if its runs and predictions exist)

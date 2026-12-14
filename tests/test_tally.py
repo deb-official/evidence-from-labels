@@ -220,6 +220,7 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
     lines += [f"v3_b_sgd_n64_s1\ttrain {common} {sgd} --k 8 --prompts 8"]
     lines += [f"v3_b_sgd_m_s1\ttrain {common} {sgd.replace('--top-k 3', '--top-k 2')} --k 8 --prompts 32"]
     lines += [f"v3_b_n64_s1\ttrain {common} --arm topk --top-k 3 --top-words {L} --k 8 --prompts 8 --seed 1"]
+    lines += [f"v3_b_m_s1\ttrain {common} --arm topk --top-k 2 --top-words {L} --k 8 --prompts 32 --seed 1"]
     lr_half = f"--arm topk --top-k 3 --top-words {L} --k 8 --prompts 32 --lr 2.5e-5 --seed 1"
     lines += [f"v3_b_lr_half_s1\ttrain {common} {lr_half}"]
     lines += [f"v3_c_control_s1\ttrain {common} --arm plant --seed 1"]
@@ -249,7 +250,7 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
 
     switch = {"v": 99, "c_control": 99, "c_r2": 10, "o4_answer": 0, "o4_gate": 99}
     switch |= {f"a_k{j}": 50 - 10 * j for j in levels} | {"b_sgd_g2": 30, "b_sgd_g8": 20, "b_sgd_g16": 10, "b_n64": 30}
-    switch |= {"b_sgd_n64": 20, "b_sgd_m": 30, "b_lr_half": 40}
+    switch |= {"b_sgd_n64": 20, "b_sgd_m": 30, "b_lr_half": 40, "b_m": 25}
     for name, a in predict.listed_runs(planned):
         made(name, a, switch[tally.NAME.fullmatch(name)["cell"]])
     (runs / "v3_o4_gate_s1" / "done").unlink()  # not finished
@@ -311,6 +312,15 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
     assert fb["K_ratios"]["observed_sgd"] == {"b_sgd_n64": pytest.approx(ratio_sgd)}
     assert fb["K_onset"]["b_sgd_g8"][1] == 2 * 20  # to the onset, the first evaluation at the switch
     assert set(fb["slopes"]["sgd"]) == {"b_sgd_n64", "b_sgd_n1024"} and "b_sgd_g8" in fb["slopes"]["observed"]
+    assert fb["onset"]["b_sgd_g8"][1] == 20 and fb["K_onset_ratios"]["observed_sgd"]["b_sgd_n64"] == 1.0
+    assert fb["K_censored"]["b_sgd_g8"] == {1: False} and fb["K_ratios"]["censored"]["b_sgd_g8"] is False
+    assert fb["paid_early"]["b_sgd_m"] == {1: 2.0} and fb["no_mixed_share"]["b_n64"] == {1: 0.0}
+    assert fb["sgd_dial_ratio"]["observed"][0] == pytest.approx(25 / 15) and fb["sgd_dial_ratio"]["predicted"] == 1.5
+    assert fb["BM_sgd_onset"]["chosen"] == "clock" and "BM" not in fb  # BM: no AdamW form without the noise file
+    noise = {"bm": {"description": True}, "matched_adamw": 1.2, "curve": {"N64": 1.5}, "b": 300.0}
+    noise |= {"dial_clock": [4.0, 3.0, 2.0, 1.0]}
+    fb_n = tally.v3(planned, runs, ["c1"], fa, fc, None, noise)["family_b"]
+    assert fb_n["BM"]["chosen"] is None and fb_n["BM"]["description"] is True  # forms within 1.5: no choice
     c = got["family_c"]
     assert c["divergence"]["r2"][1] <= 10 or c["divergence"]["r2"][1] == INF
     assert "C1" not in c and c["C1_description"]["runs"] == 1 and "family_d" not in got
@@ -357,6 +367,13 @@ def test_the_three_calls_follow_section_1():
     assert c(True, "np", None, "count", None, None, None)["dial"]["row"] == "steep"  # not an N·p law: N is not read
     assert c(False, "root", None, None, None, None, None)["dial"]["row"] == "ratios_off"
     assert c(None, None, None, None, None, None, None)["N"]["row"] == "no_call"
+    assert c(True, "log", None, "flat", None, "count", None)["N"]["row"] == "adamw_exposure_only"  # SGD made no call
+    assert c(True, "log", None, "noise", "clock", None, None, g_cancels=False)["G"]["row"] == "noise_optimizer"
+    assert c(True, "log", None, "noise", "clock", None, None, g_cancels=True)["G"]["row"] == "optimizer_cancels"
+    assert c(True, "log", None, "noise", None, None, None, g_cancels=False)["G"]["row"] == "noise_sgd_uninformative"
+    assert c(True, "log", True, None, None, None, None, dial_near_np=True)["dial"]["row"] == "description"
+    late = c(True, "log", True, None, None, None, None, d2b_description=True)["dial"]
+    assert late["row"] == "clock" and late["on_time"] is None  # D2b's target lacks the noise factor
 
 
 def test_a_choice_needs_two_forms_scored():

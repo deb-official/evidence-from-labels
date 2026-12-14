@@ -231,6 +231,10 @@ def test_family_a_reads_passes_and_predicts_every_form(corpus, tmp_path, sampled
         b = got["family_b"]
         assert b["G"] == [8, 2, 16] and b["flat"] == {"G2": 1.0, "G16": 1.0}
         assert got["k_match"] in got["per_level"] and set(b["matched"]) == {"exposure", "clock"}
+        assert set(got["paid_share"]) == set(got["start_share"]) and got["k_match_candidates"] in got["start_share"]
+        first = got["per_level"][got["levels"][0]]
+        assert first["exposure"] == pytest.approx(clock.YES_GROUPS * clock.K * got["paid_share"][got["levels"][0]])
+        assert first["updates_without_paid_n64"] == pytest.approx(first["updates_without_paid"] ** 0.25)
         assert b["lr_forms"]["clock"] == {"half": 2.0, "twice": 0.5}
         assert b["N"] == [256, 64, 1024] and b["n_forms"]["count"] == {"N64": 4.0, "N1024": 0.25}
         assert set(b["n_chances"]["table"]) == {"flat", "root", "count"}
@@ -533,7 +537,7 @@ def test_noise_scale_reads_every_measuring_cell(tmp_path):
     fa["family_b"] = {"level": 16, "matched": {"clock": 1.4, "exposure": 0.83}}
     fa["family_b"] |= {"clock": {"G2": 3.2, "G16": 0.72}, "count": {"G2": 0.3, "G16": 1.84}}
     fa["family_b"] |= {"flat": {"G2": 1.0, "G16": 1.0}}
-    fa["per_level"] = {str(k): {"tau_log": 40.0 / k**0.3} for k in (1, 2, 4, 16, 64)}
+    fa["per_level"] = {str(k): {"tau_log": 40.0 / k**0.3, "tau_log_no_gate": 40.0 / k**0.3} for k in (1, 2, 4, 16, 64)}
     fa["d2c_forms"] = {"log": [3.0, 2.0, 1.4, 1.0], "flat": [1.0] * 4}
     noise_g = {2: 1024.0, 8: 2048.0, 16: 4096.0}  # per reply, at signal 4: b 256, 512, 1024
     folders = []
@@ -559,6 +563,9 @@ def test_noise_scale_reads_every_measuring_cell(tmp_path):
     assert got["matched_adamw"] == pytest.approx(1.4 * math.sqrt(1 + 512 / 256) / math.sqrt(1 + 512 / 64))
     assert got["bm"]["forms"]["clock"] == got["matched_adamw"] and got["bm"]["table"] is not None
     assert set(got["curve_chances"]) == {"flat", "root", "count", "curve"}
+    assert got["g_cancels"] is False and got["g_fallback"] is None  # G16's ratio 1.29: beyond 1.25, not "cancels"
+    assert got["d2b_factors"] == pytest.approx([math.sqrt(3)] * 4) and got["d2b_description"] is False
+    assert "log_true" in got["dial_chance_rates"] and "clock_true" not in got["dial_chance_rates"]  # plain log a truth
     with pytest.raises(ValueError, match="missing"):
         clock.noise_scale(folders[:-1], fa)
     (folders[0] / "noise.json").write_text(json.dumps(exact_summary(-1.0, 2048.0, 64)))  # level 1: no signal
