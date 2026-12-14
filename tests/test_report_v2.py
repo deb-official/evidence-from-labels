@@ -203,7 +203,10 @@ def test_the_order_test_s_table(made):
     assert sum(span for _, span in t["groups"]) == len(t["head"])
     assert t["title"] == "45 pairs of the order test, of which training separated 44"
     # B2: agreement on the starting model's samples is no test, so it is reported, with best of 16 and the trial
-    assert t["bands"] == [[1, "Decides the claim"], [2, "Reported"]]
+    assert t["bands"] == [
+        [1, "Decides the claim"],
+        [2, "Reported; the claim asks only that the score not be behind agreement on the starting model's samples"],
+    ]
     assert t["rows"] == [
         ["the score", "45", "36 of 44", *[""] * 8],
         [
@@ -287,6 +290,13 @@ def test_the_pass_fail_table(made):
         ["hotel reviews, Qwen3-4B", "3", "3", "3", "holds", "—", "1 of 3", "3 of 3", "0"],
         ["over the four", "18", "17", "15", ".88 [.63, .99]", "", "3 of 17", "11 of 17", "1"],
     ]
+
+
+def test_the_pass_fail_table_when_no_reward_was_separated():
+    v = {"of": 0, "undecided": 3, "right": 0, "h2": "no test", "wrong": [], "baselines": {}}
+    record = {"settings": {"toxicspans-Qwen3-4B": v}, "right": 0, "of": 0, "interval": None, "undecided": 3}
+    rows = report_v2.table4(record, {"toxicspans-Qwen3-4B": None}, [])["rows"]
+    assert rows[-1][:5] == ["over the one", "3", "0", "0", "—"]
 
 
 def test_a_setting_that_left_the_test():

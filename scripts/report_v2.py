@@ -346,7 +346,8 @@ def table3(tally: dict, preds: dict[str, dict], lists: dict[str, list[str]]) -> 
     judged only on the other seeds' means (its contested pairs). Its title line gives the order test's pairs and those
     training separated, and also, if a setting dropped out, the pairs of the settings that did not; its bands put the
     measures that decide the claim (agreement over all candidates, and agreement on the starting model's samples if
-    its comparison is a test) before those reported, the score's row first."""
+    its comparison is a test) before those reported, the score's row first. If it is not a test, the claim still asks
+    that the score not be behind it (predict.tally's "promoted"), and the band says so."""
     head = [
         "method",
         "pairs it can order",
@@ -405,12 +406,15 @@ def table3(tally: dict, preds: dict[str, dict], lists: dict[str, list[str]]) -> 
         )
     agreement = tally["methods"].get("agreement", {}).get("against_score", {})
     decides = 1 + bool(agreement.get("test"))  # rows after the score's: TABLE3 has correlation, then agreement
+    reported = "Reported"
+    if decides == 1:
+        reported += f"; the claim asks only that the score not be behind {NAMES['agreement']}"
     return {
         "head": head,
         "left": 1,
         "groups": [["", 3], ["contested with the score", 3], ["", 5]],
         "title": title,
-        "bands": [[1, "Decides the claim"], [1 + decides, "Reported"]],
+        "bands": [[1, "Decides the claim"], [1 + decides, reported]],
         "rows": rows,
     }
 
@@ -470,8 +474,8 @@ def table4(record: dict, mids: dict[str, dict | None], left: list[str]) -> dict:
                 str(v["undecided"]),
             ]
         )
-    # over the settings, the result is the share right with its exact interval
-    share = ""
+    # over the settings, the result is the share right with its exact interval (none if no reward was separated)
+    share = NONE
     if record["interval"] is not None:
         share = f"{decimals(record['right'] / record['of'])} {shares(record['interval'])}"
     rows.append(
