@@ -137,6 +137,42 @@ def first_order(pred: dict, files: Sequence[Path], rewards: Sequence[str], extra
     }
 
 
+# -- the runs ----------------------------------------------------------------------------------------------------------
+
+
+def trajectories(planned: Path, runs: Path, allowed: Sequence[str]) -> dict:
+    """Every finished training run's dev quote F1 at each evaluation along the way (its evals.jsonl), checked as v2
+    checks its runs (predict.checked_config: an allowed code id and the run list's arguments). Per setting and reward,
+    per seed: {update: value}. Runs of the list not finished, and finished runs that failed (predict.not_finite, left
+    out), are listed."""
+    cells: dict[str, dict[str, dict[int, dict[int, float]]]] = {}
+    missing, failed = [], []
+    for name, a in predict.listed_runs(planned):
+        folder = runs / name
+        if not (folder / "done").exists():
+            missing.append(name)
+            continue
+        if predict.not_finite(folder):
+            failed.append(name)
+            continue
+        predict.checked_config(folder, a, allowed)
+        at: dict[int, float] = {}
+        for line in (folder / "evals.jsonl").read_text().splitlines():
+            e = json.loads(line) if line else {}
+            if e.get("split") != "dev":
+                continue
+            if e["step"] in at:
+                raise ValueError(f"{folder}: two dev evaluations after {e['step']} updates")
+            at[e["step"]] = float(e["quote_f1"])
+        if want := sorted(set(a.eval_at) - set(at)):
+            raise ValueError(f"{folder}: no dev evaluation after {', '.join(map(str, want))} updates")
+        cell = cells.setdefault(predict.setting_of(a), {}).setdefault(predict.reward_of(a), {})
+        if a.seed in cell:
+            raise ValueError(f"{folder}: {predict.setting_of(a)}, {predict.reward_of(a)}, seed {a.seed} read twice")
+        cell[a.seed] = at
+    return {"cells": cells, "not_finished": missing, "failed": failed}
+
+
 # -- command line ------------------------------------------------------------------------------------------------------
 
 

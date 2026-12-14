@@ -96,3 +96,43 @@ def test_a_setting_s_first_order_file(corpus, tmp_path):
     with pytest.raises(ValueError, match="L is 4"):
         regime.first_order(other, [path], ["plant"])
     assert math.isfinite(fo["numbers"]["plant"])
+
+
+def test_the_trajectories_of_the_runs(tmp_path):
+    from evidence import code_id
+
+    common = "--model Qwen3-4B --task toxicspans --lr 5e-5 --final test"
+    planned = tmp_path / "runs.tsv"
+    lines = [f"{arm}_s{k}\ttrain {common} --arm {arm} --seed {k}\n" for arm in ("plant", "brevity") for k in (1, 2)]
+    planned.write_text("".join(lines) + "sft_s1\tsft --model Qwen3-4B --task toxicspans --seed 1\n")
+    runs = tmp_path / "runs"
+    for name, a in predict.listed_runs(planned):
+        if name == "brevity_s2":  # not finished
+            continue
+        folder = runs / name
+        folder.mkdir(parents=True)
+        config = {k: predict.as_config(v) for k, v in vars(a).items() if k != "out"} | {"code": code_id()}
+        (folder / "config.json").write_text(json.dumps(config))
+        evals = [{"step": u, "split": "dev", "quote_f1": u / 1000 + a.seed / 100} for u in sorted(a.eval_at)]
+        evals.append({"step": 150, "split": "test", "quote_f1": 9.0})  # not a dev evaluation: not read
+        (folder / "evals.jsonl").write_text("".join(json.dumps(e) + "\n" for e in evals))
+        (folder / "steps.jsonl").write_text(json.dumps({"step": 0, "grad_norm": 0.1}) + "\n")
+        (folder / "done").write_text("")
+    got = regime.trajectories(planned, runs, [code_id()])
+    cells = got["cells"]["toxicspans-Qwen3-4B"]
+    assert sorted(cells["plant"]) == [1, 2] and sorted(cells["brevity"]) == [1]
+    assert sorted(cells["plant"][2]) == [0, 25, 50, 75, 100, 125, 150]
+    assert cells["plant"][2][25] == pytest.approx(0.045)
+    assert got["not_finished"] == ["brevity_s2"] and got["failed"] == []
+    (runs / "plant_s1" / "steps.jsonl").write_text(json.dumps({"step": 0, "grad_norm": float("nan")}) + "\n")
+    assert regime.trajectories(planned, runs, [code_id()])["failed"] == ["plant_s1"]
+    with pytest.raises(ValueError, match="not an allowed one"):
+        regime.trajectories(planned, runs, ["0" * 16])
+    folder = runs / "plant_s2"
+    kept = (folder / "evals.jsonl").read_text()
+    (folder / "evals.jsonl").write_text("".join(x + "\n" for x in kept.splitlines() if '"step": 75,' not in x))
+    with pytest.raises(ValueError, match="no dev evaluation after 75 updates"):
+        regime.trajectories(planned, runs, [code_id()])
+    (folder / "evals.jsonl").write_text(kept + kept.splitlines()[1] + "\n")
+    with pytest.raises(ValueError, match="two dev evaluations after 25"):
+        regime.trajectories(planned, runs, [code_id()])
