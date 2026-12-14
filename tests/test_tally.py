@@ -184,3 +184,111 @@ def test_c1_pairs_each_level_with_the_control_at_its_own_w_and_holds_its_size_wi
         pairs = {(s, lv): tuple(base[lv] * np.exp(rng.normal(0, 0.3, 2))) for s in (1, 2, 3) for lv in down + up}
         rejects += tally.c1(pairs, down, up)["p"] <= 0.05
     assert rejects / 400 < 0.06
+
+
+def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch):
+    import gzip
+    import json
+
+    import numpy as np
+
+    from evidence import clock, curve, predict, regime
+
+    monkeypatch.setattr(regime, "ITEM_DRAWS", 200)
+    monkeypatch.setattr(tally, "O4_AT", 40)
+    L, levels, grid = 4, [1, 2, 3, 4], [0, 10, 20, 30, 40]
+    rewards = curve.Rewards("codiesp", "dev")
+    best, worst = {}, {}
+    for x in curve.chosen("dev", "probe", "codiesp"):
+        qs = [q for _, _, q in curve.candidates(x.note.text, L)]
+        labels = rewards(x, qs)["plant"][0]
+        key = f"{x.note.id}\t{x.label}"
+        best[key], worst[key] = qs[int(np.argmax(labels))], qs[int(np.argmin(labels))]
+    keys = sorted(best)
+    common = f"--model Qwen3-4B --task codiesp --steps 40 --eval-at {','.join(map(str, grid))} --eval-begun"
+    lines = [f"v3_v_s{s}\ttrain {common} --arm codes --seed {s}" for s in (1, 2)]
+    lines += [
+        f"v3_a_k{j}_s{s}\ttrain {common} --arm topk --top-k {k} --top-words {L} --seed {s}"
+        for j, k in enumerate(levels, 1)
+        for s in (1, 2)
+    ]
+    lines += [f"v3_c_control_s1\ttrain {common} --arm plant --seed 1"]
+    lines += [f"v3_c_r2_s1\ttrain {common} --arm trap --trap-words 2 --trap-bonus 1 --seed 1"]
+    lines += [f"v3_o4_answer_s{s}\ttrain {common} --arm answer --seed {s}" for s in (1, 2)]
+    lines += [f"v3_o4_gate_s1\ttrain {common} --arm gate --seed 1"]
+    planned = tmp_path / "runs.tsv"
+    planned.write_text("\n".join(lines) + "\n")
+    runs = tmp_path / "runs"
+
+    def made(name, a, switch):  # replies: the worst candidate before `switch` updates, the best from then on
+        folder = runs / name
+        (folder / "evals").mkdir(parents=True)
+        config = {k: predict.as_config(v) for k, v in vars(a).items() if k != "out"} | {"code": "c1"}
+        (folder / "config.json").write_text(json.dumps(config))
+        evals = []
+        for step in grid:
+            pick = best if step >= switch else worst
+            with gzip.open(folder / "evals" / f"step_{step:04d}.jsonl.gz", "wt", encoding="utf-8") as f:
+                for key in keys:
+                    f.write(json.dumps(["started", *key.split("\t"), f' "{pick[key]}"']) + "\n")
+            evals.append({"step": step, "split": "dev", "quote_f1": 0.3 + 0.001 * step * (switch < 99)})
+        (folder / "evals.jsonl").write_text("".join(json.dumps(e) + "\n" for e in evals))
+        (folder / "steps.jsonl").write_text(json.dumps({"step": 0, "grad_norm": 0.1, "mixed_groups": 0.5}) + "\n")
+        (folder / "done").write_text("")
+
+    switch = {"v": 99, "c_control": 99, "c_r2": 10, "o4_answer": 0, "o4_gate": 99}
+    switch |= {f"a_k{j}": 50 - 10 * j for j in levels}
+    for name, a in predict.listed_runs(planned):
+        made(name, a, switch[tally.NAME.fullmatch(name)["cell"]])
+    (runs / "v3_o4_gate_s1" / "done").unlink()  # not finished
+    item_times = {key: float(i + 1) for i, key in enumerate(keys)}
+    fa = {
+        "task": "codiesp",
+        "L": L,
+        "levels": levels,
+        "check": True,
+        "per_level": {
+            str(k): {
+                "s_max": float(
+                    np.mean(
+                        [
+                            clock.paid_sets(rewards(x, [best[f"{x.note.id}\t{x.label}"]])["plant"][0], (k,))[k].any()
+                            for x in curve.chosen("dev", "probe", "codiesp")
+                        ]
+                    )
+                ),
+                "item_times_log": item_times,
+                "item_times_linear": item_times,
+                "item_gaps": dict.fromkeys(keys, 0.5),
+                "tau_log": 1.0 / k,
+                "tau_log_no_gate": 1.0 / k,
+            }
+            for k in levels
+        },
+        "ratios_tau_log": [4.0, 3.0, 2.0, 1.0],
+        "d2c_forms": {"log": [4.0, 3.0, 2.0, 1.0], "flat": [1.0, 1.0, 1.0, 1.0]},
+        "family_b": {
+            "level": 3,
+            "clock": {"G4": 1.5, "G16": 0.7},
+            "count": {"G4": 0.5, "G16": 1.8},
+            "flat": {"G4": 1, "G16": 1},
+        },
+    }
+    fc = {"levels": {"R1": None, "R2": 2}, "b4_level": "R2", "c1_is_a_test": False, "rho_G": 0.8, "rho_R": 0.25}
+    got = tally.v3(planned, runs, ["c1"], fa, fc, {"share": None})
+    assert got["not_finished"] == ["v3_o4_gate_s1"] and got["failed"] == []
+    a = got["family_a"]
+    assert [t["test"][:2] for t in a["tests"]] == ["A1", "A2", "A3", "A4"]
+    assert all(40 - 10 * j < a["take_off"][k][s] <= 50 - 10 * j for j, k in enumerate(levels, 1) for s in (1, 2))
+    assert all(r is not None and r > 1 for r in a["D2a"]["ratios"][:-1])
+    assert {"D2a", "D2b", "c_dial", "D2c", "A4b"} <= set(a)
+    assert "B1" not in got["family_b"]  # no G = 4 or 16 runs
+    assert got["family_b"]["mu"][8] == 0.5 and got["family_b"]["flat_correction"] == {4: None, 16: None}
+    c = got["family_c"]
+    assert c["divergence"]["r2"][1] <= 10 or c["divergence"]["r2"][1] == INF
+    assert set(c["C1"]) >= {"count", "p", "critical"} and "family_d" not in got
+    assert got["O4"]["answer"]["difference"] > 0
+    cfg = json.loads((runs / "v3_a_k1_s1" / "config.json").read_text())
+    (runs / "v3_a_k1_s1" / "config.json").write_text(json.dumps({**cfg, "top_k": 7}))
+    with pytest.raises(ValueError, match="top_k"):
+        tally.v3(planned, runs, ["c1"], fa, fc, None)

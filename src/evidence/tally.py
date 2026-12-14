@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import itertools
 import math
+import re
 from collections.abc import Mapping, Sequence
 
 import numpy as np
@@ -57,8 +58,10 @@ def ratio_intervals(times: Mapping, order: Sequence, base, seed: str, draws: int
         with np.errstate(invalid="ignore", divide="ignore"):
             r = np.where(np.isinf(m) & np.isinf(b), np.nan, m / b)
         r = r[~np.isnan(r)]
-        q = [float(np.percentile(r, v, method="inverted_cdf")) for v in (2.5, 97.5)]  # order statistics: inf is kept
-        out.append(q if len(r) else [math.nan, math.nan])
+        if not len(r):  # both medians censored in every resample
+            out.append([math.nan, math.nan])
+            continue
+        out.append([float(np.percentile(r, v, method="inverted_cdf")) for v in (2.5, 97.5)])  # inf is kept
     return out
 
 
@@ -430,3 +433,287 @@ def c1(
     tail = np.cumsum(dist[::-1])[::-1]
     critical = next((c for c in range(len(tail)) if tail[c] <= alpha), None)
     return {"count": int(observed), "p": float(tail[observed]), "critical": critical, "runs": len(pairs)}
+
+
+# -- the driver: the finished runs' folders to every criterion above ---------------------------------------------------
+
+NAME = re.compile(r"v3_(?P<cell>v|a_k[1-4]|b_g(?:4|16)|c_(?:control|r1|r2|s1|s2|b4)|d_mix|o4_[a-z_]+)_s(?P<seed>\d+)")
+B_BASE = 8  # family B's G = 8 arm is family A's k_3 cell
+O4_AT = 150  # O4's update, its runs' last
+
+
+def dev_f1(folder: object, a: object) -> dict[int, float]:
+    """A run's dev quote F1 at each evaluation (its evals.jsonl), every evaluation of its --eval-at present once."""
+    import json
+    from pathlib import Path
+
+    at: dict[int, float] = {}
+    for line in (Path(folder) / "evals.jsonl").read_text().splitlines():
+        e = json.loads(line) if line else {}
+        if e.get("split") != "dev":
+            continue
+        if e["step"] in at:
+            raise ValueError(f"{folder}: two dev evaluations after {e['step']} updates")
+        at[e["step"]] = float(e["quote_f1"])
+    if want := sorted(set(a.eval_at) - set(at)):
+        raise ValueError(f"{folder}: no dev evaluation after {', '.join(map(str, want))} updates")
+    return at
+
+
+def started(folder: object, keys: set[str]) -> dict[int, dict[str, str]]:
+    """A run's saved greedy replies begun as yes (evals/step_<step>.jsonl.gz, rows of kind "started"), by evaluation and
+    item ("note<TAB>label"); every evaluation must hold every item of keys once."""
+    from pathlib import Path
+
+    from evidence.evaluate import read_lines
+
+    out = {}
+    for f in sorted((Path(folder) / "evals").glob("step_*.jsonl.gz")):
+        step = int(f.name.removeprefix("step_").removesuffix(".jsonl.gz"))
+        row: dict[str, str] = {}
+        for kind, note, label, text in read_lines(f):
+            key = f"{note}\t{label}"
+            if kind != "started" or key not in keys:
+                continue
+            if key in row:
+                raise ValueError(f"{f}: {key!r} twice")
+            row[key] = text
+        if missing := keys - set(row):
+            raise ValueError(f"{f}: no reply begun as yes for {len(missing)} of the probe's yes items")
+        out[step] = row
+    return out
+
+
+def paid_shares(paid: Mapping[int, Mapping[str, bool]], keys: Sequence[str]) -> dict[int, float]:
+    """S at each evaluation: the share of the probe's yes items (keys) whose quote is paid; an item without a cut is
+    unpaid."""
+    return {s: sum(bool(row.get(k)) for k in keys) / len(keys) for s, row in sorted(paid.items())}
+
+
+def take_off(shares: Mapping[int, float], s_max: float) -> float:
+    """Take-off: the first time, interpolated, at which S reaches (S(0) + S_max)/2, S(0) the run's own evaluation at
+    update 0 (the starting model's); inf if it never does."""
+    from evidence.regime import first_time
+
+    steps = sorted(shares)
+    if not steps or steps[0] != 0:
+        raise ValueError("a run's paid shares need its evaluation at update 0")
+    return first_time(steps, [shares[s] for s in steps], (shares[0] + s_max) / 2)
+
+
+def trap_shares(texts: Mapping[int, Mapping[str, str]], xs: Mapping[str, object], w: int) -> dict[int, float]:
+    """A run's trap share at each evaluation at W = w words (regime.shares, the trap arm)."""
+    from evidence.regime import shares
+
+    items = list(xs.values())
+    out = {}
+    for step, row in sorted(texts.items()):
+        by_item = {(x.note.id, x.label): row[key] for key, x in xs.items()}
+        out[step] = shares(by_item, items, "trap", {"trap_words": w}, None, None)["share"]
+    return out
+
+
+def mixed_early(folder: object, last: int = 24) -> float | None:
+    """A run's mean share of mixed groups (grpo's mixed_groups, steps.jsonl) over updates 0 to last."""
+    import json
+    from pathlib import Path
+
+    rows = [json.loads(line) for line in (Path(folder) / "steps.jsonl").read_text().splitlines() if line]
+    vals = [r["mixed_groups"] for r in rows if r.get("step", -1) <= last and r.get("mixed_groups") is not None]
+    return float(np.mean(vals)) if vals else None
+
+
+def finished(planned: object, runs: object, allowed: Sequence[str]) -> dict:
+    """The run list's runs (predict.listed_runs) by cell and seed, each finished one checked (predict.checked_config);
+    those not finished and those that failed (predict.not_finite) listed and left out."""
+    from pathlib import Path
+
+    from evidence import predict
+
+    cells: dict[str, dict[int, tuple[Path, object]]] = {}
+    missing, failed = [], []
+    for name, a in predict.listed_runs(Path(planned)):
+        m = NAME.fullmatch(name)
+        if m is None:
+            raise ValueError(f"{name}: not a run name of protocol v3")
+        if int(m["seed"]) != a.seed:
+            raise ValueError(f"{name}: named seed {m['seed']}, run with seed {a.seed}")
+        folder = Path(runs) / name
+        if not (folder / "done").exists():
+            missing.append(name)
+            continue
+        if predict.not_finite(folder):
+            failed.append(name)
+            continue
+        predict.checked_config(folder, a, allowed)
+        cells.setdefault(m["cell"], {})[a.seed] = (folder, a)
+    return {"cells": cells, "not_finished": missing, "failed": failed}
+
+
+def per_level(pred: Mapping, k: int) -> Mapping:
+    got = pred["per_level"]
+    return got[str(k)] if str(k) in got else got[k]
+
+
+def v3(planned: object, runs: object, allowed: Sequence[str], fa: Mapping, fc: Mapping, fd: Mapping | None) -> dict:
+    """Every v3 tally from the finished runs, against the predictions commit (fa, fc, fd: clock.family_a, family_c,
+    family_d). Family A: per level and seed the dev quote F1 and the paid share's take-off; A1 to A4 in their order
+    (regime.family_a_tests, A4 from a4_inputs and regime.per_item), D2a, D2b, c_dial, D2c and A4b. Family B: B1 on
+    the take-offs at k_3 (G = 8 from family A), with each arm's share of mixed groups over updates 0 to 24. Family C:
+    each run's trap share at its W and the same seed's control's at that W, the divergences, C1 (a test only if the
+    commit says so) and D3-b. Family D and O4 on the dev quote F1. A cell with no finished run is left out of what
+    needs it."""
+    from evidence import curve, regime
+
+    got = finished(planned, runs, allowed)
+    cells = got["cells"]
+    task, L = fa["task"], fa["L"]
+    xs = {f"{x.note.id}\t{x.label}": x for x in curve.chosen("dev", "probe", task)}
+    keys = sorted(xs)
+    f1 = {c: {s: dev_f1(folder, a) for s, (folder, a) in runs_.items()} for c, runs_ in cells.items()}
+    out: dict = {"task": task, "L": L, "planned": str(planned), "not_finished": got["not_finished"]}
+    out["failed"] = got["failed"]
+
+    # family A
+    levels = list(fa["levels"])
+    cuts: dict = {}
+    level_runs, take, quote = {}, {}, {}
+    for j, k in enumerate(levels, 1):
+        runs_ = cells.get(f"a_k{j}", {})
+        for s, (_, a) in runs_.items():
+            if a.top_k != k:
+                raise ValueError(f"family A's level {j} is k = {k}, but seed {s} ran top-k {a.top_k}")
+        level_runs[k] = {s: folder for s, (folder, _) in runs_.items()}
+        s_max = per_level(fa, k)["s_max"]
+        take[k] = {
+            s: take_off(paid_shares(paid_by_step(f, xs, k, L, cuts), keys), s_max) for s, f in level_runs[k].items()
+        }
+        quote[k] = f1.get(f"a_k{j}", {})
+    a_out: dict = {"take_off": take, "quote_f1": quote}
+    if all(level_runs.values()) and "v" in cells:
+        v_runs = [folder for folder, _ in cells["v"].values()]
+        predicted = {k: per_level(fa, k)["item_times_log"] for k in levels}
+        gaps = {k: per_level(fa, k)["item_gaps"] for k in levels}
+        a4 = a4_inputs(level_runs, v_runs, predicted, gaps, xs, L)
+        a4_test = regime.per_item({k: a4[k]["per_item"] for k in levels})
+        tests = regime.family_a_tests(quote, take, a4_test["p"], a3_test=bool(fa["check"]))
+        page_p = next(t["p"] for t in tests if t["test"].startswith("A2"))
+        tau = {k: per_level(fa, k)["tau_log"] for k in levels}
+        times = {
+            k: {"log": per_level(fa, k)["item_times_log"], "linear": per_level(fa, k)["item_times_linear"]}
+            for k in levels
+        }
+        a_out |= {
+            "tests": tests,
+            "A4": a4_test,
+            "A4_items": {
+                k: {"test_items": len(a4[k]["test_items"]), "v_flipped": len(a4[k]["v_flipped"])} for k in levels
+            },
+            "D2a": d2a(take, fa["ratios_tau_log"], page_p),
+            "D2b": d2b(take, {k: per_level(fa, k)["tau_log_no_gate"] for k in levels}),
+            "c_dial": c_dial(take, tau),
+            "D2c": d2c(take, fa["d2c_forms"]),
+            "A4b": a4b({k: a4[k]["u"] for k in levels}, {k: a4[k]["gaps"] for k in levels}, times),
+        }
+    out["family_a"] = a_out
+
+    # family B
+    fb = fa["family_b"]
+    k3 = fb["level"]
+    b_take = {B_BASE: take.get(k3, {})}
+    mixed = {B_BASE: {s: mixed_early(folder) for s, folder in level_runs.get(k3, {}).items()}}
+    for g in (4, 16):
+        runs_ = cells.get(f"b_g{g}", {})
+        for s, (_, a) in runs_.items():
+            if (a.k, a.top_k) != (g, k3):
+                raise ValueError(f"family B's G = {g} arm, seed {s}: ran groups of {a.k} at top-k {a.top_k}")
+        b_take[g] = {
+            s: take_off(paid_shares(paid_by_step(f, xs, k3, L, cuts), keys), per_level(fa, k3)["s_max"])
+            for s, (f, _) in runs_.items()
+        }
+        mixed[g] = {s: mixed_early(f) for s, (f, _) in runs_.items()}
+    mu = {g: float(np.mean(list(v.values()))) if v and None not in v.values() else None for g, v in mixed.items()}
+    b_out: dict = {"take_off": b_take, "mixed_groups_0_24": mixed, "mu": mu}
+    if mu.get(B_BASE):
+        b_out["flat_correction"] = {
+            g: math.sqrt(mu[g] * (g - 1) * B_BASE / (mu[B_BASE] * (B_BASE - 1) * g)) if mu.get(g) else None
+            for g in (4, 16)
+        }
+    if all(b_take.values()):
+        b_out["B1"] = b1(b_take, {n: fb[n] for n in ("clock", "count", "flat")}, base=B_BASE)
+    out["family_b"] = b_out
+
+    # family C
+    lv = dict(fc["levels"])
+    width = {"r1": lv.get("R1"), "r2": lv.get("R2"), "s1": lv.get("S1"), "s2": lv.get("S2")}
+    width["b4"] = lv.get(fc["b4_level"]) if fc.get("b4_level") else lv.get("R2")
+    control = cells.get("c_control", {})
+    texts = {s: started(folder, set(keys)) for s, (folder, _) in control.items()}
+    shares_c: dict = {}
+    div: dict = {}
+    pairs: dict = {}
+    for name, w in width.items():
+        runs_ = cells.get(f"c_{name}", {})
+        if w is None or not runs_:
+            continue
+        bonus = 4.0 if name == "b4" else 1.0
+        for s, (folder, a) in runs_.items():
+            if (a.trap_words, float(a.trap_bonus)) != (w, bonus):
+                raise ValueError(f"family C's {name}, seed {s}: ran W {a.trap_words}, b {a.trap_bonus}")
+            mine = trap_shares(started(folder, set(keys)), xs, w)
+            theirs = trap_shares(texts[s], xs, w) if s in texts else None
+            shares_c.setdefault(name, {})[s] = {"trap": mine, "control": theirs}
+            if theirs is not None:
+                div.setdefault(name, {})[s] = divergence(mine, theirs)
+                last = max(set(mine) & set(theirs))
+                if name != "b4":
+                    pairs[s, name.upper()] = (mine[last], theirs[last])
+    c_out: dict = {"W": width, "trap_shares": shares_c, "divergence": div, "c1_is_a_test": bool(fc["c1_is_a_test"])}
+    if pairs:
+        c_out["C1"] = c1(pairs, ("S1", "S2"), ("R1", "R2"))
+    if div.get("r2") and div.get("b4"):
+        c_out["D3b"] = d3b({1.0: div["r2"], 4.0: div["b4"]}, fc.get("rho_G"), fc.get("rho_R"))
+    out["family_c"] = c_out
+
+    # family D and O4
+    if fd is not None and fd.get("share") is not None and f1.get("d_mix") and f1.get("c_control") and f1.get("v"):
+        for s, (_, a) in cells["d_mix"].items():
+            if a.mix_share != fd["share"]:
+                raise ValueError(f"family D, seed {s}: ran brevity weight {a.mix_share}, not {fd['share']}")
+        out["family_d"] = family_d({"V": f1["v"], "label": f1["c_control"], "mix": f1["d_mix"]}, "label", "V")
+    o4_cells = {c.removeprefix("o4_"): v for c, v in f1.items() if c.startswith("o4_")}
+    if o4_cells and f1.get("v"):
+        out["O4"] = o4({"V": f1["v"], **o4_cells}, "V", O4_AT)
+    return out
+
+
+def main(argv: list[str] | None = None) -> None:
+    import argparse
+    import json
+    from pathlib import Path
+
+    from evidence import predict
+
+    ap = argparse.ArgumentParser(prog="python -m evidence.tally", description="Protocol v3's tallies from its runs.")
+    ap.add_argument("--protocol", type=Path, default=Path("protocol/v3"), help="lock.json, runs.tsv, predictions/")
+    ap.add_argument("--runs", type=Path, default=Path("results/v3/runs"))
+    ap.add_argument("--codes", type=Path, help="code ids that amendments allow")
+    ap.add_argument("--out", type=Path, required=True)
+    a = ap.parse_args(argv)
+    lock = a.protocol / "lock.json"
+    planned = a.protocol / "runs.tsv"
+    named = {"planned": predict.check_named(lock, planned)}
+    preds = {}
+    for f in ("a", "c", "d"):
+        path = a.protocol / "predictions" / f"family_{f}.json"
+        named[f"family_{f}"] = predict.check_named(lock, path)
+        preds[f] = json.loads(path.read_text())
+    got = v3(planned, a.runs, predict.allowed_codes(lock, a.codes), preds["a"], preds["c"], preds["d"])
+    got["inputs"] = named
+    a.out.parent.mkdir(parents=True, exist_ok=True)
+    a.out.write_text(json.dumps(got, indent=1, default=str) + "\n")
+    print(f"v3 tallies: {len(got['not_finished'])} runs not finished, {len(got['failed'])} failed; {a.out}")
+
+
+if __name__ == "__main__":
+    main()

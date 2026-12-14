@@ -431,7 +431,7 @@ def chance_rates(
     }
     out = {}
     for name, draw in nulls.items():
-        met = censored = 0
+        met = censored = joint = 0
         picks = dict.fromkeys(scored, 0)
         for _ in range(sims):
             t = draw()
@@ -442,8 +442,10 @@ def chance_rates(
             finite = bool(np.isfinite(med).all())
             censored += bool(np.isinf(t).any())
             obs = np.log(med / med[-1]) if finite else None
+            here = False
             if (ranks * np.arange(1, n + 1)).sum() >= L and finite:
-                met += bool(np.all(np.abs(obs - target) <= math.log(factor)))
+                here = bool(np.all(np.abs(obs - target) <= math.log(factor)))
+                met += here
             if scored and math.isfinite(med[-1]):  # D2c as tally.nearest scores it: a censored median a lower bound
                 lower = ~np.isfinite(med[:-1])
                 o = np.log(np.where(lower, horizon, med[:-1]) / med[-1])
@@ -457,12 +459,28 @@ def chance_rates(
                 winners = [f for f, e in err.items() if e <= best + 1e-12]
                 if len(winners) == 1:
                     picks[winners[0]] += 1
+                    joint += here and winners[0] == "log"
         out[name] = {
             "d2a": met / sims,
+            "d2a_and_log": joint / sims,  # family A's half of "supported": D2a met and D2c choosing log
             "censored": censored / sims,
             "d2c": {f: c / sims for f, c in picks.items()},  # the rest: no choice (the densest censored, or a tie)
         }
     return out
+
+
+def joint_chances(rates: dict | None, family_b: dict | None) -> dict | None:
+    """The chance that the joint claim is called supported (D2a met, D2c choosing log, B1 choosing flat) under each pair
+    of a family A null (chance_rates) and a family B truth (B1's chance table): the product of family A's d2a_and_log
+    and B1's chance of choosing flat. The product treats the families as independent; they share the k_3 cell (B's
+    G = 8 arm), which the paper says."""
+    table = ((family_b or {}).get("chances") or {}).get("table")
+    if rates is None or table is None:
+        return None
+    return {
+        a: {f"B_truth_{b}": r["d2a_and_log"] * row.get("flat", 0.0) for b, row in table.items()}
+        for a, r in rates.items()
+    }
 
 
 # -- the predictions commit: family A from a setting's passes ----------------------------------------------------------
@@ -713,6 +731,7 @@ def family_a(task: str, files: Sequence, L: int, out=None) -> dict:
     }
     result["d2c_forms"] = forms
     result["chance_rates"] = chance_rates(taus, forms) if finite else None
+    result["joint"] = joint_chances(result["chance_rates"], result.get("family_b"))
     if out is not None:
         from pathlib import Path
 

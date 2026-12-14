@@ -185,6 +185,12 @@ def test_chance_rates_are_low_without_the_dial_and_high_for_the_clock():
     assert at13["d2a"] == pytest.approx(0.82, abs=0.04) and at13["censored"] == pytest.approx(0.10, abs=0.03)
     assert at20["d2a"] < at13["d2a"] and at20["censored"] > 0.7
     assert at13["d2c"]["log"] > 0.9 and "linear" not in at13["d2c"] and got["no_dependence"]["d2c"]["flat"] > 0.5
+    assert all(r["d2a_and_log"] <= min(r["d2a"], r["d2c"]["log"]) + 1e-12 for r in got.values())
+    assert at13["d2a_and_log"] > 0.7 and got["no_dependence"]["d2a_and_log"] < 0.01
+    table = {"clock": {"clock": 0.9, "count": 0.0, "flat": 0.1}, "flat": {"clock": 0.05, "count": 0.0, "flat": 0.95}}
+    joint = clock.joint_chances(got, {"chances": {"table": table}})
+    assert joint["the_clock_at_13"]["B_truth_flat"] == pytest.approx(at13["d2a_and_log"] * 0.95)
+    assert clock.joint_chances(got, None) is None
 
 
 @pytest.mark.parametrize("sampled", [False, True])

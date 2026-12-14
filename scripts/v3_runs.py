@@ -52,7 +52,7 @@ def run(name: str, arm: str, seed: int, steps: int = 450, extra: str = "") -> st
 def template() -> str:
     lines = [
         "# Protocol v3's training runs (protocol/v3/PROTOCOL.md), in its order of work. Written by scripts/v3_runs.py.",
-        "# A template: the predictions commit fills the braces (scripts/v3_runs.py --resolve -> runs_resolved.tsv).",
+        "# A template: its braces are filled from the predictions into protocol/v3/runs.tsv before the lock.",
     ]
     topk = "--arm topk --top-k {k} --top-words {L}"
     for seed in range(1, 6):  # family A and V, seed-major

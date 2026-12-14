@@ -5,16 +5,19 @@ read. Wording rule for every text that cites it: "fixed before the runs", never 
 Eastern.
 
 The numbers that depend on the setting's starting-model passes (the levels, every predicted time and ratio, the trap's
-levels and the chance rates) are not in this file. The locked code computes them from the passes after the lock, and
-the predictions commit holds them (section 10): protocol/v3/predictions/family_a.json and family_c.json, committed and
-timestamped before the first v3 training run. Numbers quoted below as "on development" come from CodiEsp's
+levels, the mixture's weight and the chance rates) are not in this file. The code this lock names computes them from the
+passes before the lock, and the lock names the files that hold them (section 10): protocol/v3/predictions/family_a.json,
+family_c.json and family_d.json, with protocol/v3/runs.tsv filled from them. Numbers quoted below as "on development" come from CodiEsp's
 development passes with Qwen3-4B. They show what the rules do and are not predictions.
 
 ## 1. What is tested
 
-**The claim.** Under AdamW, the time at which GRPO training starts to collect a sparse reward's bonus is logarithmic in
-the paid set's starting odds, read from the starting model alone (family A). It does not change with the group size at
-equal replies per update (family B). The two together are the joint prediction **(log, flat)**.
+**The claim.** Under AdamW, the time at which GRPO training starts to collect a sparse reward's bonus grows
+sub-linearly in the starting odds against the paid set, with the ratios the log clock gives from the starting model alone
+(family A), not near 1/p as the count's, and not flat. It does not change with the group size at equal replies per
+update (family B). The two together are the joint prediction **(log, flat)**. "Log" names the predictor whose ratios are
+tested; family A cannot tell it from other moderate monotone delays (a power law of exponent about −0.4 in the odds
+meets D2a about as often), and the paper says so.
 
 - The log form comes from the natural-gradient view of the GRPO step (Prop. B in the paper). The expected change of a
   reply's log-probability is η·π(c)·a_G(c), with a_G GRPO's group-standardized advantage. The paid class's log-odds
@@ -40,8 +43,25 @@ The two families can refute the claim in three directions: (count, scale), (log,
 **Scope.** One task (ToxicSpans), one model (Qwen3-4B), thinking off, one optimizer setting (v2's). The paper says so.
 
 **Families and error rates.** Families A, C and H are each tested at .05, with their tests in a fixed order, a later
-test run only if every earlier one rejected (regime.in_order). Families B and D and O4 are choices and descriptions
-with chance rates recorded in advance, not tests.
+test run only if every earlier one rejected (regime.in_order). D2a, D2c, A4b, B1 and D3-b are criteria and choices,
+judged outside that order, with chance rates recorded in advance. Families D and O4 are descriptions.
+
+**The joint decision, fixed now.** From D2a, D2c (family A) and B1 (family B):
+
+| D2a | D2c chooses | B1 chooses | Called |
+|---|---|---|---|
+| met | log | flat | (log, flat): the claim supported |
+| met | log | clock | (log, scale): the dial's form holds, the optimizer does not cancel G |
+| any | count | count | (count, scale): the count's rival |
+| any | linear | any | the linear form |
+| any | flat | any | no dial: refuted |
+| not met | log | any | not supported: log is the nearest form, but its ratios are not within 1.5 |
+| any | no choice (censored densest level or a tie) | any | no call |
+
+Any other row is reported as it falls, with no call on the claim. The predictions commit holds the chance that the first
+row is called under each pair of a family A null (section 9) and a family B truth (clock.joint_chances: family A's chance
+of D2a met with D2c choosing log, times B1's chance of choosing flat; the product treats the families as independent,
+though B's G = 8 arm is A's k_3 cell). The paper prints it beside the call.
 
 ## 2. Common to every run
 
@@ -87,7 +107,8 @@ ties kept). An item whose label reward pays no candidate has no cut and is never
 - At an evaluation, a run's paid share S is the share of the probe's yes items whose greedy quote, begun as a yes,
   earns the bonus (score.reward "topk" equal to 2, with the item's cut). An item without a cut counts as unpaid. The
   predicted and observed shares are over the same items.
-- S(0) comes from the start run; S_max is the share of items with a cut.
+- S(0) is the run's own evaluation at update 0 (the starting model's greedy quotes); S_max is the share of items with a
+  cut (the predictions commit's s_max).
 - Take-off is the first time, by linear interpolation between evaluations (regime.first_time), at which S reaches
   (S(0) + S_max)/2; censored if not reached.
 
@@ -100,13 +121,13 @@ unpaid), and τ_k is the time it reaches (Ŝ_k(0) + S_max)/2 (clock.share_take_o
 
 - **log:** dℓ/dt is the gated rate, the paid class's advantage less the passing unpaid class's (clock.gated_rate),
   averaged over the probe's items at each item's own gate rate g_i, the share of its sampled replies that pass the
-  gate (clock.item_gate_rate). Step .01. Reported beside it: no gate (the convention under which 13 updates per unit
+  gate (clock.item_gate_rate). Step .01; an item not paid within 60 units (780 updates at 13 per unit, beyond the
+  runs' 450) is predicted never paid. Reported beside it: no gate (the convention under which 13 updates per unit
   was fitted, for D2b) and one gate rate g_0 for every item.
 - **linear:** ℓ moves at r(ℓ)·P(1 − P)·(h_A + h_B) and the gap closes at r(ℓ)·P(1 − P)·(w_p + w_u). Here r is the log
   form's rate (with the same gate table), h_A + h_B the collision probabilities, and w_p + w_u the top candidates'
   shares inside and outside the paid set, all held at π0's. The time is the integral by Simpson's rule
-  (clock.linear_times). A form with no take-off within 10,000 units predicts none at that level. It is not scored in
-  D2c, and the paper says what it predicted.
+  (clock.linear_times), with no horizon: only its ratios enter D2c.
 - **count:** the update at which the expected number of yes groups holding a paid reply reaches 35: 35/(16·w), where w
   is the mean over the probe's yes items of the share of the 8-subsets of the item's 16 sampled replies that hold a
   reply training pays (clock.win_from_samples). Reported beside it: the same at 1.5 × 35 (that paper's factor for a
@@ -172,8 +193,8 @@ item is read twice; every probe item is read; every item has the same number of 
 - **B1:** the form with the smallest sum of squared log errors over the two observed ratios (tally.b1). A censored
   median makes no choice. The predictions commit records the chance of each choice under each form, with per-run
   log-SD .3 and 5 seeds (clock.b_chances).
-- Reported: each arm's logged share of mixed groups over updates 0 to 24, and the ratio the flat form's argument gives
-  from it, ρ_G^S·√(μ_G·(G − 1)·8/(μ_8·7·G)).
+- Reported: μ_G, each arm's seed-mean share of mixed groups over updates 0 to 24 (grpo's mixed_groups in steps.jsonl),
+  and the flat form's correction from it, √(μ_G·(G − 1)·8/(μ_8·7·G)) (tally.v3).
 
 ## 5. Family C: the trap (descriptive unless its condition holds; 3 seeds, 450 updates)
 
@@ -198,9 +219,10 @@ time is a fact about limits, not about mass. The family is therefore described, 
 **If S1 or S2 does not exist, family C has no test.** It runs the control (the label reward), R1, R2 and b = 4 at R2:
 12 runs. It reports the trap shares, m* with its interval, and the count of sign-consistent runs. Otherwise C1 is run on
 S1, S2, R1 and R2 with b = 4 at R2 (18 runs):
-- **C1:** at the last evaluation, the trap share of the runs at S1 and S2 is at or below the same seed's control's, and
-  that of the runs at R1 and R2 above it. The statistic is the count of sign-consistent runs, with an exact null from
-  permuting trap and control labels within a seed; the critical count is recorded.
+- **C1:** at the last evaluation, each level's run is paired with the same seed's control run, the control's trap share
+  read at that level's W. A pair is sign-consistent if the run at S1 or S2 is at or below its control and the run at R1
+  or R2 above it. The statistic is the count of sign-consistent pairs; its exact null swaps the two labels within each
+  pair with chance 1/2, independently (tally.c1). The critical count is recorded.
 
 On development no level is predicted suppressed, so family C has no test there.
 
@@ -272,24 +294,30 @@ Computed by the locked code once the levels are known, with fixed seeds:
   met .82 of the time at 13·τ_k (.10 with a censored run), and its rate falls at 20.
 - **B1, D3-b and A4b** (clock.b_chances, 200,000 draws): for each form taken as the truth, the chance that each is
   chosen, per-run log-SD .3, at the family's seeds.
+- **The joint decision** (clock.joint_chances): under each family A null and each family B truth, the chance that the
+  claim is called supported (section 1).
 
 The paper prints the rates beside each result.
 
 ## 10. Order of work
 
-1. This file, the analysis code (clock.py, regime.py, tally.py, dials.py, curve.py, predict.py) and v3's training code,
-   in one lock commit (scripts/ci/check_lock.py --write v3). The lock comes before v2's first training run and before
-   any of v2's evals.jsonl is opened. v2 gains one dated line under its "Changes after the lock".
-2. The ToxicSpans Qwen3-4B starting-model passes, which v2's addenda make.
-3. The predictions commit: `python -m evidence.clock family-a` and `family-c` on those passes, written to
-   protocol/v3/predictions/, committed with a timestamp before the first v3 run. It holds the levels, the trap's levels,
-   every predicted number and the chance rates. check_lock names these files from then on.
-4. The runs. protocol/v3/runs.tsv is their template (scripts/v3_runs.py), its levels in braces. `python
-   scripts/v3_runs.py --resolve` fills it from the predictions commit into protocol/v3/runs_resolved.tsv, committed
-   with the predictions; a run that needs a level the predictions leave empty (S1 and S2 when C1 is no test) is not
-   made. scripts/ci/check_lock.py checks that the resolved list is the template filled from the committed predictions,
-   and that each predictions file records the lock's code id and analysis files.
-5. The tallies (tally.py, regime.py), on the finished runs only.
+1. The ToxicSpans Qwen3-4B starting-model passes, which v2's addenda make (no training).
+2. The predictions, by the code to be locked, on those passes: `python -m evidence.clock family-a`, `family-c` and
+   `family-d`, written to protocol/v3/predictions/. They hold the levels, the trap's levels, the mixture's weight, every
+   predicted number and the chance rates, each with its provenance (the code id and the SHA-256 of the analysis files).
+3. The run list: `python scripts/v3_runs.py` fills its template's braces from the predictions into protocol/v3/runs.tsv.
+   A run that needs a value the predictions leave empty (S1 and S2 when C1 is no test; family D when no weight
+   qualifies) is not in it, and a --shadow that needs one is dropped.
+4. The lock: this file, the analysis code (clock.py, regime.py, tally.py, dials.py, curve.py, predict.py), v3's training
+   code, the predictions and runs.tsv, in one commit (scripts/ci/check_lock.py --write v3). check_lock refuses
+   predictions made by other code than the code it locks, and a runs.tsv that is not the template filled from them
+   (`scripts/v3_runs.py --check`). The lock comes before v2's first training run and before any of v2's evals.jsonl is
+   opened. v2 gains one dated line under its "Changes after the lock".
+5. The runs, from runs.tsv, by the locked code (slurm/runs.sbatch checks the code id).
+6. The tallies, on the finished runs only: `python -m evidence.tally --out results/v3/tally.json` reads protocol/v3's
+   lock, runs.tsv and predictions (each checked against the lock's SHA-256), checks every finished run's config against
+   its line of runs.tsv and the lock's code id (predict.checked_config), and computes every criterion above from the
+   runs' saved replies and evaluations (tally.v3). Runs not finished and runs that failed are listed and left out.
 
 If compute runs short, the cuts, in order: b = 4 at R2 and one trap level; family B; family A to 4 seeds. A cut is
 written under "Changes after the lock" before the runs it removes would have started.
