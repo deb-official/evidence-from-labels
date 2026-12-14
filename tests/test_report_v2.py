@@ -816,6 +816,13 @@ def test_the_share_s_numbers_from_the_committed_file():
         "x_moved_marks": ".015",
         "x_moved_human_start": ".207",
         "x_moved_marks_start": ".013",
+        # the longer runs, read every 50 updates; at update 750 the label reward's two runs average .731 (.7428, .7193)
+        # and the human-marks reward's .813 (.8024, .8226)
+        "x_long_steps": "750",
+        "x_long_every": "50",
+        "x_long_seeds": "two",
+        "x_long_plant_end": ".731",
+        "x_long_human_end": ".813",
     }
 
 
@@ -898,6 +905,11 @@ def test_a_share_file_that_does_not_fit_stops_the_share_s_numbers(tmp_path):
     config = report_v2.run_folder(root, "plant750_s2") / "config.json"
     config.write_text(json.dumps({**json.loads(config.read_text()), "steps": 150}))  # not a run of 750 updates
     with pytest.raises(SystemExit, match="their two runs of 750 updates"):
+        report_v2.share_numbers(root)
+    root = explore_tree(tmp_path)
+    config = report_v2.run_folder(root, "plant750_s2") / "config.json"
+    config.write_text(json.dumps({**json.loads(config.read_text()), "eval_every": 25}))  # read at another interval
+    with pytest.raises(SystemExit, match="were all read every eval_every updates up to their end"):
         report_v2.share_numbers(root)
 
 

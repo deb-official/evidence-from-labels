@@ -1030,7 +1030,8 @@ def share_numbers(root: Path = ROOT) -> dict[str, str]:
     pooled); on the validation examples where half-corrupted marks' rule moves the marks (marks its runs never paid
     for: they moved marks on training notes), its replies' quote quality against the human marks and the moved ones;
     from the logs of the human-marks and label rewards' runs of 750 updates, the label reward's mean at predict.STEPS
-    and the two rewards' means at every evaluation."""
+    and the two rewards' means at every evaluation (x_long_: the runs' length, how often they were read, their seeds
+    and the two means at the end, for the appendix's section on the label reward)."""
     data = json.loads((root / SHARE).read_text())
     lock = json.loads((root / "protocol" / "v2" / "lock.json").read_text())
     if data["task"] != "codiesp":
@@ -1056,11 +1057,12 @@ def share_numbers(root: Path = ROOT) -> dict[str, str]:
     n["x_share_plant"], n["x_share_corrupt"] = n["x_sharet_end_plant"], n["x_sharet_end_corrupt"]
     # the human-marks and label rewards' runs are of 750 updates, read at update STEPS: the label reward's mean there
     runs = {r: sorted(v["updates"][end]["runs"]) for r, v in data["rewards"].items()}
-    steps = {
-        run: json.loads((run_folder(root, run) / "config.json").read_text())["steps"]
+    configs = {
+        run: json.loads((run_folder(root, run) / "config.json").read_text())
         for r in ("human", "plant")
         for run in runs[r]
     }
+    steps = {run: c["steps"] for run, c in configs.items()}
     long = [run_eval(root, run, predict.STEPS)["quote_f1"] for run in runs["plant"]]
     n["x_share_plant_mean"] = decimals(average(long), 3)
     plant = development(root, lock)[0]["plant"].values()
@@ -1068,6 +1070,12 @@ def share_numbers(root: Path = ROOT) -> dict[str, str]:
     curves = {run: dev_curve(root, run) for r in ("human", "plant") for run in runs[r]}
     shared_steps = sorted(set.intersection(*(set(c) for c in curves.values())) - {0})
     means = {r: {u: average(curves[run][u] for run in runs[r]) for u in shared_steps} for r in ("human", "plant")}
+    # the appendix (the label reward): every one of these runs read every eval_every updates, up to its end
+    every, span = {c.get("eval_every") for c in configs.values()}, set(steps.values())
+    regular = len(every) == len(span) == 1 and None not in every
+    if regular:
+        (e,), (s,) = every, span
+        regular = shared_steps == list(range(e, s + 1, e))
     # half-corrupted marks, where their rule moves the marks: its replies against the human marks and the moved ones
     moved = data["rewards"]["corrupt50"].get("moved")
     if moved is None or set(moved["updates"]) != {"0", end}:
@@ -1107,8 +1115,11 @@ def share_numbers(root: Path = ROOT) -> dict[str, str]:
                 and runs["plant"] == ["plant750_s1", "plant750_s2"]
                 and set(steps.values()) == {750}
             ),
-            "Section 3: in the longer runs the label reward's mean stayed below the human-marks reward's after update "
-            "0": bool(shared_steps) and all(means["plant"][u] < means["human"][u] for u in shared_steps),
+            "Section 3 and the appendix (the label reward): in the longer runs the label reward's mean stayed below "
+            "the human-marks reward's after update 0": bool(shared_steps)
+            and all(means["plant"][u] < means["human"][u] for u in shared_steps),
+            "Appendix, the label reward: the longer runs, as many of each reward, were all read every eval_every "
+            "updates up to their end": regular and len(runs["human"]) == len(runs["plant"]),
             "Appendix, the share's table: the label reward's runs there average below its runs in Table 2": (
                 average(long) < average(plant)
             ),
@@ -1117,6 +1128,10 @@ def share_numbers(root: Path = ROOT) -> dict[str, str]:
             ),
         }
     )
+    (e,), (s,) = every, span
+    n["x_long_steps"], n["x_long_every"], n["x_long_seeds"] = str(s), str(e), word(len(runs["plant"]))
+    n["x_long_plant_end"] = decimals(means["plant"][shared_steps[-1]], 3)
+    n["x_long_human_end"] = decimals(means["human"][shared_steps[-1]], 3)
     return n
 
 
