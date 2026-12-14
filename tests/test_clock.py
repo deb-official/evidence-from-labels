@@ -132,3 +132,31 @@ def test_log_times_close_each_item_s_gap_and_the_share_take_off_counts_items():
     times = np.array([0.0, 1.0, 2.0, 3.0, np.inf])  # 5 items with a cut, of 10 in all
     assert clock.share_take_off(times, 0.5) == 2.0  # S(0) = .1; half way to .5 is .3, the third item
     assert clock.count_take_off(np.array([0.1, 0.3]), 16, 32) == pytest.approx(10.0)
+
+
+def test_raw_rewards_make_the_bonus_matter_and_standardized_ones_barely():
+    pi0 = np.array([0.9, 0.09, 0.01])
+    s = np.zeros(3)
+    trap = np.array([False, False, True])
+    times = {}
+    for raw in (False, True):
+        for b in (1.0, 4.0):
+            values = np.array([0.0, 0.5, 0.2 + b])
+            got = clock.path(values, pi0, s, {"trap": trap}, 400, clock.rng_of("r"), dt=0.05, draws=4000, raw=raw)
+            times[raw, b] = clock.reaches(np.arange(401) * 0.05, got["trap"], 0.5)
+    assert times[True, 4.0] < times[True, 1.0] / 2  # raw: four times the bonus, much sooner
+    assert times[False, 4.0] > times[False, 1.0] / 2  # standardized: far less difference
+
+
+def test_the_length_pull_and_the_threshold():
+    rng = clock.rng_of("l")
+    lengths = np.array([[1, 2, 30, 40]] * 3, dtype=float)
+    longer = np.array([[0.0, 0.0, 1.0, 1.0]] * 3)
+    assert clock.length_pull(longer, lengths, rng) > 0 and clock.length_pull(-longer, lengths, rng) < 0
+    assert clock.threshold([4, 8, 16], [-1.0, -0.5, 0.5], [0.4, 0.2, 0.1]) == pytest.approx(0.15)
+    assert clock.threshold([4, 8], [1.0, 2.0], [0.4, 0.2]) is None
+
+
+def test_chance_rates_are_low_without_the_dial_and_high_for_the_clock():
+    got = clock.chance_rates([4.0, 2.7, 1.8, 1.0], sims=2000)
+    assert got["no_dependence"] < 0.01 and got["the_clock"] > 0.5 and got["order_only"] < got["the_clock"]

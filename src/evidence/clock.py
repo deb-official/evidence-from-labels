@@ -98,9 +98,11 @@ def path(
     dt: float = DT,
     k: int = K,
     draws: int = DRAWS,
+    raw: bool = False,
 ) -> dict[str, np.ndarray]:
     """The natural-gradient path for any reward: the quality E_pi_t[s] and the mass of each named set of candidates at
-    times 0, dt, ..., steps·dt."""
+    times 0, dt, ..., steps·dt. raw: the reward's own deviation from its mean in place of GRPO's group-standardized
+    advantage (D3-b's rival, under which the bonus's size matters)."""
     logpi = np.log(pi0)
     out = {"quality": np.empty(steps + 1), **{n: np.empty(steps + 1) for n in sets}}
     for i in range(steps + 1):
@@ -110,7 +112,8 @@ def path(
         for n, m in sets.items():
             out[n][i] = pi[m].sum()
         if i < steps:
-            logpi = logpi + dt * advantage(values, pi, rng, k, EPS, draws)
+            step = values - pi @ values if raw else advantage(values, pi, rng, k, EPS, draws)
+            logpi = logpi + dt * step
     return out
 
 
@@ -291,3 +294,64 @@ def share_take_off(times: np.ndarray, s_max: float) -> float:
     s0 = float((t <= 0).sum()) / n_all
     need = math.ceil((s0 + s_max) / 2 * n_all - 1e-9)
     return float(t[need - 1]) if need <= len(t) and need > 0 else math.inf
+
+
+# -- the trap (family C) and the chance rates (section 5) --------------------------------------------------------------
+
+
+def length_pull(rewards: np.ndarray, lengths: np.ndarray, rng: np.random.Generator, draws: int = DRAWS) -> float:
+    """The mean over items of Cov(a_K, length) among an item's sampled replies (rows: items; columns: its replies, each
+    of weight 1/n), a_K by Monte Carlo over groups drawn from them: whether training under the reward lengthens the
+    quotes (> 0) or shortens them (< 0) at the start."""
+    out = []
+    for r, n in zip(rewards, lengths, strict=True):
+        pi = np.full(len(r), 1 / len(r))
+        a = advantage(np.asarray(r, dtype=float), pi, rng, K, EPS, draws)
+        out.append(float(pi @ (a * (n - pi @ n))))
+    return float(np.mean(out))
+
+
+def threshold(ws: Sequence[int], pulls: Sequence[float], masses: Sequence[float]) -> float | None:
+    """m*: the trap mass at which the length pull changes sign, from W's in increasing order with their pulls and
+    masses, by linear interpolation of the mass between the two W's around the first sign change; None if none."""
+    for i in range(1, len(ws)):
+        a, b = pulls[i - 1], pulls[i]
+        if (a > 0) != (b > 0):
+            return float(masses[i - 1] + (0 - a) / (b - a) * (masses[i] - masses[i - 1]))
+    return None
+
+
+def chance_rates(
+    ratios: Sequence[float], seeds: int = 5, factor: float = 1.5, sims: int = 20_000, seed: int = 20261214
+) -> dict[str, float]:
+    """Section 5: the chance that D2a is met (Page's trend at .05 and every ratio of seed-median take-offs to the
+    densest level's within the factor of the predicted ratios) under three nulls: no dependence on the dial (times
+    log-normal, median 30, log-SD .35); the right order with seed-median sizes log-uniform over 15 to 120 updates and
+    per-run log-SD .3; and the predictor itself (the densest level at 30 updates) with per-run log-SD .3. ratios: the
+    predicted take-off of each level over the densest one's, levels from sparse to dense (the last is 1)."""
+    from evidence.regime import page_critical
+
+    L, _ = page_critical(len(ratios), seeds)
+    rng = np.random.default_rng(seed)
+    target = np.log(np.asarray(ratios, dtype=float))
+    n = len(ratios)
+
+    def met(times: np.ndarray) -> bool:  # times: seeds x levels
+        ranks = np.argsort(np.argsort(-times, axis=1), axis=1) + 1  # rank 1 for the latest: falls as k rises
+        if (ranks * np.arange(1, n + 1)).sum() < L:
+            return False
+        med = np.median(times, axis=0)
+        return bool(np.all(np.abs(np.log(med / med[-1]) - target) <= math.log(factor)))
+
+    out = {}
+    nulls = {
+        "no_dependence": lambda: np.exp(rng.normal(math.log(30), 0.35, (seeds, n))),
+        "order_only": lambda: (
+            np.sort(np.exp(rng.uniform(math.log(15), math.log(120), n)))[::-1][None, :]
+            * np.exp(rng.normal(0, 0.3, (seeds, n)))
+        ),
+        "the_clock": lambda: 30 * np.exp(target)[None, :] * np.exp(rng.normal(0, 0.3, (seeds, n))),
+    }
+    for name, draw in nulls.items():
+        out[name] = float(np.mean([met(draw()) for _ in range(sims)]))
+    return out
