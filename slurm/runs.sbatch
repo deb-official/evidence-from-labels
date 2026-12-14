@@ -24,6 +24,8 @@ if [[ -e "$lock" ]]; then
   want="$("$python" -c 'import json, sys; print(json.load(open(sys.argv[1]))["code"])' "$lock")"
   have="$("$python" -c 'from evidence import code_id; print(code_id())')"
   [[ "$want" == "$have" ]] || { echo "the code id is $have; $lock names $want: check out the locked code"; exit 1; }
+elif [[ -e "$(dirname "$RUNS")/PROTOCOL.md" ]]; then  # a protocol's runs come after its lock (v3 fills runs.tsv before it)
+  echo "$RUNS: its protocol is not locked yet"; exit 1
 fi
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
 while IFS=$'\t' read -r name args; do
