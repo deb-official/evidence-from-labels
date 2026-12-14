@@ -133,6 +133,20 @@ def test_the_new_arms_train(corpus, tokenizer_dir, tmp_path, scripted, monkeypat
     assert (out / "done").exists() and not (out / train.SNAPSHOT).exists()
 
 
+def test_a_measuring_run_keeps_its_gradient_sums(corpus, tokenizer_dir, tmp_path, scripted):
+    out = tmp_path / "run"
+    more = ["--arm", "topk", "--top-k", "2", "--top-words", "4", "--optimizer", "sgd", "--clip", "0", "--lr", "0"]
+    train.main(tiny(tokenizer_dir, out, *more))
+    steps = lines(out / "steps.jsonl")
+    noise = json.loads((out / "noise.json").read_text())
+    assert noise["updates"] == 4 and len(noise["gram"]) == 4 and noise["per_block"] == 1
+    assert noise["sq_norms"] == [s["grad_sq"] for s in steps]
+    assert all(noise["gram"][i][i] == pytest.approx(noise["sq_norms"][i]) for i in range(4))  # one update a block
+    assert any(q > 0 for q in noise["sq_norms"])
+    sums = torch.load(out / "noise_sums.pt")
+    assert len(sums["sum"]) == len(sums["sum_sq"]) > 0
+
+
 def test_arm_settings_are_checked(tokenizer_dir, tmp_path):
     for wrong in (
         ["--arm", "plant", "--corrupt", "0.5"],

@@ -307,6 +307,10 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
     assert fb["BM_sgd"]["chosen"] == "clock" and fb["BM_sgd"]["observed"][0][0] == pytest.approx(25 / 15)
     assert fb["B_lr"]["chosen"] == "clock" and fb["B_lr"]["lr"] == [0]
     assert fb["K"]["b_sgd_g8"][1] == 2 * 15 and fb["K"]["b_sgd_m"][1] == 2 * 25  # paid replies before take-off
+    ratio_sgd = fb["K"]["b_sgd_n64"][1] / fb["K"]["b_sgd_g8"][1]
+    assert fb["K_ratios"]["observed_sgd"] == {"b_sgd_n64": pytest.approx(ratio_sgd)}
+    assert fb["K_onset"]["b_sgd_g8"][1] == 2 * 20  # to the onset, the first evaluation at the switch
+    assert set(fb["slopes"]["sgd"]) == {"b_sgd_n64", "b_sgd_n1024"} and "b_sgd_g8" in fb["slopes"]["observed"]
     c = got["family_c"]
     assert c["divergence"]["r2"][1] <= 10 or c["divergence"]["r2"][1] == INF
     assert "C1" not in c and c["C1_description"]["runs"] == 1 and "family_d" not in got

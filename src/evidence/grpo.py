@@ -73,6 +73,53 @@ def update(
     return info
 
 
+class GradSums:
+    """Protocol v3's measuring runs (--lr 0, so the model never moves and every update's gradient is an independent
+    draw at one point): the gradients summed over `groups` blocks of consecutive updates, and their entrywise squares
+    summed over all updates. From the blocks' Gram matrix and each update's |g|^2 the squared signal |E g|^2 is
+    estimated without bias from the pairs of distinct updates, and dropping one block at a time gives a jackknife
+    (clock.cell_noise). An update with no mixed group has a zero gradient: add(params, present=False)."""
+
+    def __init__(self, params: list[nn.Parameter], updates: int, groups: int = 8):
+        if updates % groups:
+            raise ValueError(f"{updates} updates do not split into {groups} blocks")
+        self.per, self.t, self.sq = updates // groups, 0, []
+        self.blocks = [[torch.zeros_like(p, dtype=torch.float32) for p in params] for _ in range(groups)]
+        self.squares = [torch.zeros_like(p, dtype=torch.float32) for p in params]
+
+    def add(self, params: list[nn.Parameter], present: bool = True) -> float:
+        """Adds this update's gradient (zero if not present); returns its |g|^2."""
+        total = 0.0
+        if present:
+            block = self.blocks[self.t // self.per]
+            for p, s, q in zip(params, block, self.squares, strict=True):
+                if p.grad is None:
+                    continue
+                g = p.grad.detach().float()
+                s.add_(g)
+                q.add_(g * g)
+                total += float((g * g).sum())
+        self.t += 1
+        self.sq.append(total)
+        return total
+
+    def gram(self) -> list[list[float]]:
+        """The blocks' sums' dot products."""
+        n = len(self.blocks)
+        return [
+            [sum(float((a * b).sum()) for a, b in zip(self.blocks[i], self.blocks[j], strict=True)) for j in range(n)]
+            for i in range(n)
+        ]
+
+    def summary(self) -> dict:
+        return {"updates": self.t, "per_block": self.per, "sq_norms": self.sq, "gram": self.gram()}
+
+    def tensors(self) -> dict:
+        """The gradients' sum and their entrywise squares' sum, per parameter (for the forecast with no constant)."""
+        total = [sum(b[i] for b in self.blocks) for i in range(len(self.squares))]
+        return {"sum": [x.cpu() for x in total], "sum_sq": [x.cpu() for x in self.squares]}
+
+
 MATCH_LR = 5e-5  # v2's AdamW rate: the SGD arm's rate is matched to AdamW's first step at it
 
 

@@ -520,7 +520,7 @@ def c1(
 # -- the driver: the finished runs' folders to every criterion above ---------------------------------------------------
 
 NAME = re.compile(
-    r"v3_(?P<cell>v|a_k[1-4]|b_g(?:2|4|16)|b_n(?:64|1024)|b_sgd_g(?:2|4|8|16)|b_sgd_n64|b_m|b_sgd_m"
+    r"v3_(?P<cell>v|a_k[1-4]|b_g(?:2|4|16)|b_n(?:64|1024)|b_sgd_g(?:2|4|8|16)|b_sgd_n(?:64|1024)|b_m|b_sgd_m"
     r"|b_lr_half|b_lr_twice|b_n64_half"
     r"|c_(?:control|r1|r2|s1|s2|b4)|d_mix|o4_[a-z_]+)_s(?P<seed>\d+)"
 )
@@ -816,7 +816,7 @@ def calls(
         n = "supported" if bn_sgd == "flat" else "adamw_only"
     if b1_form is None:
         g = "no_call"
-    elif b1_form == "flat":
+    elif b1_form in ("flat", "noise"):  # the noise form: AdamW's normalization with its measured noise across G
         g = {"clock": "optimizer_cancels", "flat": "g_does_not_matter"}.get(b1_sgd, "sgd_uninformative")
     else:
         g = "adamw_scales" if b1_form == "clock" else "count"
@@ -951,6 +951,7 @@ def v3(
         **{f"b_n{n}": ("adamw", 8, n // 8, k3, 5e-5) for n in (64, 1024)},
         **{f"b_sgd_g{g}": ("sgd", g, 256 // g, k3, None) for g in (2, 8, 16)},
         "b_sgd_n64": ("sgd", 8, 8, k3, None),
+        "b_sgd_n1024": ("sgd", 8, 128, k3, None),
         "b_m": ("adamw", 8, 32, km, 5e-5),
         "b_sgd_m": ("sgd", 8, 32, km, None),
         "b_lr_half": ("adamw", 8, 32, k3, 2.5e-5),
@@ -958,6 +959,7 @@ def v3(
         "b_n64_half": ("adamw", 8, 8, k3, 2.5e-5),
     }
     took: dict = {"b_g8": take.get(k3, {})}
+    onset_b: dict = {"b_g8": onsets.get(k3, {})}
     runs_b: dict = {"b_g8": {s: (f, cells["a_k3"][s][1]) for s, f in level_runs.get(k3, {}).items()}}
     for cell, (opt, g, items, level, rate) in arms.items():
         runs_ = cells.get(cell, {})
@@ -972,15 +974,19 @@ def v3(
                 raise ValueError(f"family B's {cell}, seed {s}: rate {a.lr}, not {rate}")
         runs_b[cell] = runs_
         s_max = per_level(fa, level)["s_max"] if runs_ else None
-        took[cell] = {s: checked_take_off(f, a, xs, level, L, s_max, cuts) for s, (f, a) in runs_.items()}
+        shares_b = {s: checked_shares(f, a, xs, level, L, cuts) for s, (f, a) in runs_.items()}
+        took[cell] = {s: take_off(v, s_max) for s, v in shares_b.items()}
+        onset_b[cell] = {s: onset(v) for s, v in shares_b.items()}
     clipped = {c: {s: clipped_share(f, took[c][s]) for s, (f, _) in r.items()} for c, r in runs_b.items()}
     mixed = {c: {s: mixed_early(f) for s, (f, _) in r.items()} for c, r in runs_b.items()}
     mu = {c: float(np.mean(list(v.values()))) if v and None not in v.values() else None for c, v in mixed.items()}
     g_forms = {n: fb[n] for n in ("clock", "count", "flat")}
+    g_adamw = g_forms | ({"noise": noise["g_noise"]} if noise and noise.get("g_noise") else {})  # AdamW's measured
+    # noise across G (clock.noise_scale); not SGD's, whose step is not normalized
     last = {c: min((a.steps for _, a in r.values()), default=HORIZON) for c, r in runs_b.items()}  # a censored
     # median is bounded at its own runs' last update (N = 1024 runs 250)
     dials = {
-        "B1": ({g: took.get(f"b_g{g}", {}) for g in (2, 8, 16)}, g_forms, B_BASE, "G", {}),
+        "B1": ({g: took.get(f"b_g{g}", {}) for g in (2, 8, 16)}, g_adamw, B_BASE, "G", {}),
         "BN": (
             {64: took.get("b_n64", {}), 256: took["b_g8"], 1024: took.get("b_n1024", {})},
             fb.get("n_forms"),
@@ -989,7 +995,13 @@ def v3(
             {64: last.get("b_n64", HORIZON), 1024: last.get("b_n1024", HORIZON)},
         ),
         "B1_sgd": ({g: took.get(f"b_sgd_g{g}", {}) for g in (2, 8, 16)}, g_forms, B_BASE, "G", {}),
-        "BN_sgd": ({64: took.get("b_sgd_n64", {}), 256: took.get("b_sgd_g8", {})}, fb.get("n_forms"), 256, "N", {}),
+        "BN_sgd": (  # N = 64 and, since round 5, 1024 (250 updates): the bigger batch under SGD
+            {64: took.get("b_sgd_n64", {}), 256: took.get("b_sgd_g8", {}), 1024: took.get("b_sgd_n1024", {})},
+            fb.get("n_forms"),
+            256,
+            "N",
+            {64: last.get("b_sgd_n64", HORIZON), 1024: last.get("b_sgd_n1024", HORIZON)},
+        ),
     }
     b_out: dict = {"take_off": took, "clipped": clipped, "mixed_groups_0_24": mixed, "mu": mu}
     b_out["drawn"] = {  # items drawn by take-off (repetition grows with N; the paper sets it against the split's size)
@@ -1025,6 +1037,47 @@ def v3(
     b_out["K"] = {  # the replies training paid before each run's take-off (the exposure laws: a recipe's constant)
         c: {s: paid_seen(f, took[c][s]) for s, (f, _) in r.items()} for c, r in runs_b.items()
     }
+    b_out["K_onset"] = {  # and before its onset (Lyu et al. count to their event)
+        c: {s: paid_seen(f, onset_b[c][s]) for s, (f, _) in r.items()} for c, r in runs_b.items()
+    }
+    k_obs = {c: median([v for v in r.values() if v is not None]) for c, r in b_out["K"].items() if r}
+    b_out["K_ratios"] = {  # seed-median K over the base's, against each N form's K ratio (n_forms' K_forms)
+        "observed": {c: k_obs[c] / k_obs[base] for c in ("b_n64", "b_n1024") if c in k_obs}
+        if (base := "b_g8") in k_obs and k_obs[base]
+        else None,
+        "observed_sgd": {c: k_obs[c] / k_obs["b_sgd_g8"] for c in ("b_sgd_n64", "b_sgd_n1024") if c in k_obs}
+        if k_obs.get("b_sgd_g8")
+        else None,
+        "predicted": fb.get("k_forms"),
+    }
+    if "v" in cells and k3 in levels:  # the per-prompt slope across family B's cells (round 5), reported: the
+        # slope of the first-rewarded update on the gap, per cell at k_3, and its ratio to its optimizer's base cell
+        # (under SGD the same at every N; under AdamW scaled as noise_scale's curve)
+        v_folders = [folder for folder, _ in cells["v"].values()]
+        pred3 = {k3: per_level(fa, k3)["item_times_log"]}
+        gaps3 = {k3: per_level(fa, k3)["item_gaps"]}
+        slopes: dict = {}
+        for c, r in runs_b.items():
+            if c.startswith("b_m") or c.startswith("b_sgd_m") or not r:
+                continue
+            got_c = a4_inputs({k3: {s: f for s, (f, _) in r.items()}}, v_folders, pred3, gaps3, xs, L)[k3]
+            per_seed = [bin_medians(got_c["gaps"], got_c["u"][s]) for s in sorted(got_c["u"])]
+            g_bins = bin_medians(got_c["gaps"], got_c["gaps"])
+            slopes[c] = (
+                None
+                if any(m is None for m in per_seed) or g_bins is None
+                else bin_slope(g_bins, [median([m[b] for m in per_seed]) for b in range(BINS)])
+            )
+
+        def ratio(c: str, base: str) -> float | None:
+            return slopes[c] / slopes[base] if slopes.get(c) and slopes.get(base) else None
+
+        b_out["slopes"] = {
+            "observed": slopes,
+            "adamw": {c: ratio(c, "b_g8") for c in ("b_n64", "b_n1024")},
+            "sgd": {c: ratio(c, "b_sgd_g8") for c in ("b_sgd_n64", "b_sgd_n1024")},
+            "curve": (noise or {}).get("curve"),
+        }
     matched = fb.get("matched") or {}
     pairs = {  # the matched-exposure pairs: k_m at N = 256 over k_3 at N = 64, per optimizer
         "BM": ("b_m", "b_n64", {"exposure": matched.get("exposure"), "clock": (noise or {}).get("matched_adamw")}),

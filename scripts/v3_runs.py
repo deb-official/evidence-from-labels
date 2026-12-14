@@ -64,20 +64,24 @@ def template() -> str:
         lines.append(run(f"v3_b_n64_s{seed}", f"{k3} --k 8 --prompts 8", seed))
     for seed in range(1, 4):  # N = 1024 at G = 8 (128 items per update): 3 seeds, 250 updates
         lines.append(run(f"v3_b_n1024_s{seed}", f"{k3} --k 8 --prompts 128", seed, steps=250))
-    for seed in range(1, 4):  # family B under plain SGD, unclipped, at one rate for every arm (sgd_rate.json)
-        for g, items in ((2, 128), (8, 32), (16, 16)):
-            arm = f"{k3} --k {g} --prompts {items} --optimizer sgd --clip 0"
-            lines.append(run(f"v3_b_sgd_g{g}_s{seed}", arm, seed, lr="{sgd_lr}"))
-        arm = f"{k3} --k 8 --prompts 8 --optimizer sgd --clip 0"
-        lines.append(run(f"v3_b_sgd_n64_s{seed}", arm, seed, lr="{sgd_lr}"))
+    sgd = f"{k3} --optimizer sgd --clip 0"
+    for seed in range(1, 6):  # family B under plain SGD, unclipped, at one rate for every arm (sgd_rate.json)
+        if seed <= 3:
+            for g, items in ((2, 128), (16, 16)):
+                lines.append(run(f"v3_b_sgd_g{g}_s{seed}", f"{sgd} --k {g} --prompts {items}", seed, lr="{sgd_lr}"))
+        # the N call's SGD leg: 5 seeds at N = 64 and its base (round 5), and N = 1024 (3 seeds, 250 updates)
+        lines.append(run(f"v3_b_sgd_g8_s{seed}", f"{sgd} --k 8 --prompts 32", seed, lr="{sgd_lr}"))
+        lines.append(run(f"v3_b_sgd_n64_s{seed}", f"{sgd} --k 8 --prompts 8", seed, lr="{sgd_lr}"))
+        if seed <= 3:
+            arm = f"{sgd} --k 8 --prompts 128"
+            lines.append(run(f"v3_b_sgd_n1024_s{seed}", arm, seed, steps=250, lr="{sgd_lr}"))
     km = topk.replace("{k}", "{k_m}")
     for seed in range(1, 4):  # the matched-exposure cells: k_m at N = 256, whose pairs are the N = 64 cells at k_3
         lines.append(run(f"v3_b_m_s{seed}", f"{km} --k 8 --prompts 32", seed))
         arm = f"{km} --k 8 --prompts 32 --optimizer sgd --clip 0"
         lines.append(run(f"v3_b_sgd_m_s{seed}", arm, seed, lr="{sgd_lr}"))
-    for seed in range(1, 4):  # the rate cross under AdamW at k_3: half and twice the rate; N = 64 at half (retuned)
+    for seed in range(1, 4):  # the rate cross under AdamW at k_3: half the rate (twice cut, round 5); N = 64 at half
         lines.append(run(f"v3_b_lr_half_s{seed}", f"{k3} --k 8 --prompts 32", seed, lr="2.5e-5"))
-        lines.append(run(f"v3_b_lr_twice_s{seed}", f"{k3} --k 8 --prompts 32", seed, lr="1e-4"))
         lines.append(run(f"v3_b_n64_half_s{seed}", f"{k3} --k 8 --prompts 8", seed, steps=900, lr="2.5e-5"))
     # Families C and D and O4 are not run (cut after novelty round 3: descriptive, off the lead; PROTOCOL.md).
     return "\n".join(lines) + "\n"

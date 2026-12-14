@@ -143,4 +143,4 @@ def test_v3_s_run_template_parses_filled(tmp_path):
         ap = train.arguments()
         a = train.checked(ap, ap.parse_args([*argv, "--out", str(tmp_path / name)]))
         assert a.k * a.prompts in (64, 256, 1024) and (a.optimizer == "adamw" or a.clip == 0)
-    assert len(rows) == 70
+    assert len(rows) == 74

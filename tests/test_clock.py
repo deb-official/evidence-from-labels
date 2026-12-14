@@ -487,15 +487,55 @@ def test_noise_curve_runs_from_flat_to_root():
     assert ch["root"] > 0.6 and ch["count"] < 0.05 and ch["curve"] == pytest.approx(ch["root"], abs=0.03)
 
 
+def exact_summary(signal: float, noise: float, n: int) -> dict:
+    """A GradSums summary whose estimates are exactly |s|^2 = signal and c = noise at n replies per update: every
+    update's |g|^2 the expected one, and the blocks' Gram matrix that of independent draws."""
+    per, blocks = clock.SGD_BATCHES // clock.NOISE_BLOCKS, clock.NOISE_BLOCKS
+    m = signal + noise / n
+    gram = [
+        [per * per * signal + (per * (m - signal) if i == j else 0.0) for j in range(blocks)] for i in range(blocks)
+    ]
+    return {"updates": clock.SGD_BATCHES, "per_block": per, "sq_norms": [m] * clock.SGD_BATCHES, "gram": gram}
+
+
+def test_block_estimates_recover_signal_and_noise_from_gradsums():
+    import torch
+
+    from evidence import grpo
+
+    torch.manual_seed(0)
+    d, n, signal, noise = 40000, 64, 4.0, 2048.0  # b = 512; per update E|g|^2 = 4 + 32
+    s = torch.randn(d)
+    s *= math.sqrt(signal) / s.norm()
+    p = torch.nn.Parameter(torch.zeros(d))
+    sums = grpo.GradSums([p], clock.SGD_BATCHES, clock.NOISE_BLOCKS)
+    for t in range(clock.SGD_BATCHES):
+        if t == 5:
+            assert sums.add([p], present=False) == 0.0  # no mixed group: a zero gradient
+            continue
+        p.grad = s + torch.randn(d) * math.sqrt(noise / n / d)
+        sums.add([p])
+    summary = sums.summary()
+    assert summary["updates"] == clock.SGD_BATCHES and len(summary["gram"]) == clock.NOISE_BLOCKS
+    got = clock.pooled_noise([(summary, n)])
+    # the zero update lowers the mean signal by 1/64 and adds its square to the noise: a small, known bias
+    assert got["signal_sq"] == pytest.approx(signal, rel=0.1) and got["b"] == pytest.approx(512.0, rel=0.25)
+    assert got["interval"][0] < got["b"] < got["interval"][1] < math.inf
+    assert len(sums.tensors()["sum"]) == 1
+
+
 def test_noise_scale_reads_every_measuring_cell(tmp_path):
     import json
 
     from evidence import code_id
 
-    fa = {"L": 24, "levels": [1, 4, 16, 64], "k_match": 2, "family_b": {"level": 16, "matched": {"clock": 1.4}}}
+    fa = {"L": 24, "levels": [1, 4, 16, 64], "k_match": 2}
+    fa["family_b"] = {"level": 16, "matched": {"clock": 1.4, "exposure": 0.83}}
+    fa["family_b"] |= {"clock": {"G2": 3.2, "G16": 0.72}, "count": {"G2": 0.3, "G16": 1.84}}
+    fa["family_b"] |= {"flat": {"G2": 1.0, "G16": 1.0}}
     fa["per_level"] = {str(k): {"tau_log": 40.0 / k**0.3} for k in (1, 2, 4, 16, 64)}
     fa["d2c_forms"] = {"log": [3.0, 2.0, 1.4, 1.0], "flat": [1.0] * 4}
-    signal, within, between = 4.0, 1024.0, 128.0  # b at G = 8: (1024 + 8 * 128) / 4 = 512
+    noise_g = {2: 1024.0, 8: 2048.0, 16: 4096.0}  # per reply, at signal 4: b 256, 512, 1024
     folders = []
     for k, g, items in clock.noise_cells(fa):
         f = tmp_path / f"m{k}_{g}_{items}"
@@ -503,18 +543,25 @@ def test_noise_scale_reads_every_measuring_cell(tmp_path):
         config = {"arm": "topk", "top_k": k, "top_words": 24, "k": g, "prompts": items, "optimizer": "sgd"}
         config |= {"lr": 0.0, "steps": clock.SGD_BATCHES, "code": code_id(), "clip": 0.0}
         (f / "config.json").write_text(json.dumps(config))
-        mean = signal + (within + g * between) / (g * items)
-        norms = [math.sqrt(mean * 0.5), math.sqrt(mean * 1.5)] * (clock.SGD_BATCHES // 2)
-        (f / "steps.jsonl").write_text(
-            "".join(json.dumps({"step": i, "grad_norm": n}) + "\n" for i, n in enumerate(norms))
-        )
+        (f / "noise.json").write_text(json.dumps(exact_summary(4.0, noise_g[g], g * items)))
         folders.append(f)
     got = clock.noise_scale(folders, fa)
     assert got["b"] == pytest.approx(512.0) and got["curve"] == pytest.approx(clock.noise_curve(512.0))
-    assert got["between"] == pytest.approx(between) and got["within"] == pytest.approx(within)
-    assert got["levels"]["1"]["b"] == pytest.approx(512.0) and got["g_tilt"]["G2"] < 1 < got["g_tilt"]["G16"]
+    assert got["levels"]["16"]["cells"] == pytest.approx([512.0] * 3)  # each N's own b: the 1/N law holds
+    assert got["levels"]["16"]["interval"] == pytest.approx([512.0, 512.0])
+    assert got["levels"]["1"]["b"] == pytest.approx(512.0) and got["fallback"] is None
+    assert got["groups"]["G2"]["b"] == pytest.approx(256.0) and got["groups"]["G16"]["b"] == pytest.approx(1024.0)
+    assert got["g_noise"]["G2"] == pytest.approx(math.sqrt(2 / 3)) and got["g_noise"]["G16"] == pytest.approx(
+        math.sqrt(5 / 3)
+    )
+    assert "noise" in got["b1_chances"]["table"] and got["calls"]["G"] is None  # no SGD table in this fa
     assert got["dial_clock"][-1] == 1.0 and got["dial_chance_rates"] is not None
     assert got["matched_adamw"] == pytest.approx(1.4 * math.sqrt(1 + 512 / 256) / math.sqrt(1 + 512 / 64))
+    assert got["bm"]["forms"]["clock"] == got["matched_adamw"] and got["bm"]["table"] is not None
     assert set(got["curve_chances"]) == {"flat", "root", "count", "curve"}
     with pytest.raises(ValueError, match="missing"):
         clock.noise_scale(folders[:-1], fa)
+    (folders[0] / "noise.json").write_text(json.dumps(exact_summary(-1.0, 2048.0, 64)))  # level 1: no signal
+    (folders[1] / "noise.json").write_text(json.dumps(exact_summary(-1.0, 2048.0, 256)))
+    worse = clock.noise_scale(folders, fa)
+    assert worse["levels"]["1"]["b"] == math.inf and worse["dial_clock"] is None and "[1]" in worse["fallback"]

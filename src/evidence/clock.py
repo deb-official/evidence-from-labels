@@ -519,9 +519,10 @@ def chance_rates(
 def call_chances(rates: dict | None, family_b: dict | None) -> dict | None:
     """The three calls' chances (section 1), each on its own evidence. The dial: under each family A truth
     (chance_rates), D2a met with D2c choosing the clock's class (log, root, or the clock with its noise factor), and
-    the same with D2b met. G: under each AdamW truth crossed with each SGD truth, B1 choosing flat and B1-SGD the clock
-    (the optimizer cancels G). N: under each AdamW truth crossed with each SGD truth, BN choosing flat or root and
-    BN-SGD flat (exposure does not set the take-off at a fixed rate). None for a call whose tables are missing."""
+    the same with D2b met. G: under each AdamW truth crossed with each SGD truth, B1 choosing flat (or its noise form,
+    once measured) and B1-SGD the clock (the optimizer cancels G). N: under each AdamW truth crossed with each SGD
+    truth, BN choosing flat or root and BN-SGD flat (exposure does not set the take-off at a fixed rate). None for a
+    call whose tables are missing."""
     fb = family_b or {}
     g5 = (fb.get("chances") or {}).get("table")
     g3 = (fb.get("chances_sgd") or {}).get("table")
@@ -534,7 +535,11 @@ def call_chances(rates: dict | None, family_b: dict | None) -> dict | None:
             for a, r in rates.items()
         }
     if g5 and g3:
-        out["G"] = {f"adamw_{x}_sgd_{y}": g5[x].get("flat", 0.0) * g3[y].get("clock", 0.0) for x in g5 for y in g3}
+        out["G"] = {  # AdamW: flat, or the noise form (its measured noise across G, noise_scale)
+            f"adamw_{x}_sgd_{y}": (g5[x].get("flat", 0.0) + g5[x].get("noise", 0.0)) * g3[y].get("clock", 0.0)
+            for x in g5
+            for y in g3
+        }
     if n_a and n_s:
         out["N"] = {
             f"adamw_{x}_sgd_{y}": (n_a[x].get("flat", 0.0) + n_a[x].get("root", 0.0)) * n_s[y].get("flat", 0.0)
@@ -765,6 +770,12 @@ def family_a(task: str, files: Sequence, L: int, out=None) -> dict:
             "count_updates_own_mass": count_take_off(
                 np.array([r["win"] for r in ins] + [0.0] * (len(rows) - len(ins))), YES_GROUPS, COUNT
             ),
+            # what training pays, from the sampled replies (round 5): the protocol's p is the share among the
+            # candidates, about twice this on development; the scope sentence and Figure 1 read these
+            "sampled_share": float(np.sum(h)) / (len(h) * of) if of else None,
+            "items_any_paid": float(np.mean(np.array(h) > 0)) if of else None,
+            "group_win": win_from_samples(h, of) if of else None,
+            "updates_without_paid": (1 - win_from_samples(h, of)) ** YES_GROUPS if of else None,  # N = 256, G = 8
             "item_times_log": dict(zip(keys, t_log.tolist(), strict=True)),
             "item_times_linear": dict(zip(keys, t_lin.tolist(), strict=True)),
             "item_gaps": dict(zip(keys, gap.tolist(), strict=True)),
@@ -794,11 +805,19 @@ def family_a(task: str, files: Sequence, L: int, out=None) -> dict:
                     "sd": B_SD,
                     "table": b_chances({f: [v[f"N{n}"] for n in N_SIZES] for f, v in n_forms().items()}, seeds=3),
                 },
-                "n_chances_sgd": {  # BN-SGD has one ratio (no SGD arm at N = 1024)
+                "n_chances_sgd": {  # BN-SGD, at N = 64 and 1024 (round 5: the bigger batch under SGD), 3 seeds
                     "seeds": 3,
                     "sd": B_SD,
-                    "table": b_chances({f: [v["N64"]] for f, v in n_forms().items()}, seeds=3),
+                    "table": b_chances({f: [v[f"N{n}"] for n in N_SIZES] for f, v in n_forms().items()}, seeds=3),
                 },
+                "n_chances_sgd_wide": {  # the same at a per-run log-SD of .45 (unclipped SGD at N = 64 the noisiest)
+                    "seeds": 3,
+                    "sd": WIDE_SD,
+                    "table": b_chances(
+                        {f: [v[f"N{n}"] for n in N_SIZES] for f, v in n_forms().items()}, seeds=3, sd=WIDE_SD
+                    ),
+                },
+                "k_forms": k_forms(),
             }
     for k in chosen["levels"]:  # A4b's chance table per level: its scored forms (finite, positive ratios), 5 seeds
         a = result["per_level"][k]["a4b"]
@@ -843,11 +862,16 @@ def family_a(task: str, files: Sequence, L: int, out=None) -> dict:
             "sd": B_SD,
             "table": b_chances(listed, seeds=3) if len(listed) > 1 else None,
         }
+        result["family_b"]["matched_chances_wide"] = {
+            "seeds": 3,
+            "sd": WIDE_SD,
+            "table": b_chances(listed, seeds=3, sd=WIDE_SD) if len(listed) > 1 else None,
+        }
         result["family_b"]["lr_forms"] = LR_FORMS
         result["family_b"]["lr_chances"] = {
             "seeds": 3,
             "sd": B_SD,
-            "table": b_chances({f: [v["half"], v["twice"]] for f, v in LR_FORMS.items()}, seeds=3),
+            "table": b_chances({f: [v["half"]] for f, v in LR_FORMS.items()}, seeds=3),  # twice cut (round 5)
         }
     # D2c-onset's forms: the per-item clocks' own onset ratios; the pooled forms' are their take-off ratios
     onset_forms = dict(forms)
@@ -1079,7 +1103,10 @@ def family_c(task: str, files: Sequence, bonus: float = 1.0, draws: int = PULL_D
 
 
 SIZES = (2, 16)  # family B's group sizes G at equal replies per update, against groups of K (4 cut, round 4)
-LR_FORMS = {  # the rate cross at k_3, N = 256 under AdamW: T(rate)/T(5e-5) at half and twice the rate
+LR_FORMS = {  # the rate cross at k_3, N = 256 under AdamW: T(rate)/T(5e-5) at half and twice the rate. An exposure
+    # law in which each rewarded reply pushes by the rate (T ~ 1/(rate·N·p)) gives the clock's numbers here: B-lr reads
+    # "the published laws carry no rate", never "exposure refuted"; that law parts from the clock on N and on the
+    # retuned arm (noise_scale's retuned_n64: 8)
     "clock": {"half": 2.0, "twice": 0.5},  # the clock's time is in units of 1/rate
     "flat": {"half": 1.0, "twice": 1.0},  # the count and the exposure law carry no rate
 }
@@ -1114,6 +1141,14 @@ def n_forms() -> dict[str, dict[str, float]]:
 
 
 B_SD, B_SIMS = 0.3, 200_000  # the chance table's per-run log-SD and draws
+WIDE_SD = 0.45  # the SGD tables' second log-SD (round 5)
+
+
+def k_forms() -> dict[str, dict[str, float]]:
+    """K, the rewarded replies seen before take-off, as a ratio to the base's, under each N form: K is about N times
+    the take-off, so K(N)/K(N_BASE) = (N/N_BASE)·T(N)/T(N_BASE). The exposure laws make K a recipe's constant (the
+    count's form gives 1); the clock under SGD makes it grow as N."""
+    return {f: {k: (int(k[1:]) / N_BASE) * v for k, v in form.items()} for f, form in n_forms().items()}
 
 
 def group_ratios(
@@ -1173,7 +1208,9 @@ def b_chances(
     return out
 
 
-SGD_BATCHES = 32  # a measuring run's updates (at --lr 0 the model never moves: the starting model's gradients)
+SGD_BATCHES = 64  # a measuring run's updates (at --lr 0 the model never moves: the starting model's gradients)
+NOISE_BLOCKS = 8  # grpo.GradSums' blocks of updates: the jackknife's units
+JACK_Z = 1.645  # the noise scale's interval: 90%, on the log scale
 
 
 def sgd_rate(run: object, family_a: dict, out=None) -> dict:
@@ -1250,23 +1287,65 @@ def noise_cells(family_a: dict) -> list[tuple[int, int, int]]:
     return [*cells, (k3, 8, 128), (k3, 2, 128), (k3, 16, 16)]
 
 
+def block_estimates(summary: dict, n: int, keep: Sequence[int]) -> tuple[float, float]:
+    """One measuring cell's (|s|^2, c) over the kept blocks of grpo.GradSums' summary: |s|^2 = the mean dot product of
+    distinct updates' gradients (the blocks' Gram sum less each update's own |g|^2, over T(T - 1)), unbiased since the
+    updates are independent draws at one point; c = n·(mean |g|^2 - |s|^2), the noise per reply, so that a batch of n
+    replies has E|g|^2 = |s|^2 + c/n."""
+    per, sq, gram = summary["per_block"], summary["sq_norms"], summary["gram"]
+    t = per * len(keep)
+    own = sum(sq[j * per + i] for j in keep for i in range(per))
+    cross = sum(gram[i][j] for i in keep for j in keep) - own
+    s2 = cross / (t * (t - 1))
+    return s2, n * (own / t - s2)
+
+
+def pooled_noise(cells: Sequence[tuple[dict, int]]) -> dict:
+    """The noise scale b = c/|s|^2 from one or more measuring cells of one level and G (the same |s|^2 and c in each,
+    whatever n: the loss is a mean over the batch), each cell's |s|^2 and c averaged; with its leave-one-block-out
+    jackknife (the same block dropped in every cell) and a JACK_Z interval on the log scale. b is infinite when
+    |s|^2 <= 0 (no signal measured above the noise), 0 when c <= 0. Also each cell's own b (the 1/N law's check)."""
+
+    def b_of(keep) -> float:
+        est = [block_estimates(s, n, keep) for s, n in cells]
+        s2, c = float(np.mean([e[0] for e in est])), float(np.mean([e[1] for e in est]))
+        return 0.0 if c <= 0 else (c / s2 if s2 > 0 else math.inf)
+
+    blocks = len(cells[0][0]["gram"])
+    full = list(range(blocks))
+    est = [block_estimates(s, n, full) for s, n in cells]
+    s2, c = float(np.mean([e[0] for e in est])), float(np.mean([e[1] for e in est]))
+    b = b_of(full)
+    jack = [b_of([j for j in full if j != drop]) for drop in full]
+    if all(0 < v < math.inf for v in jack) and 0 < b < math.inf:
+        logs = np.log(jack)
+        se = math.sqrt((blocks - 1) / blocks * float(((logs - logs.mean()) ** 2).sum()))
+        interval = [b * math.exp(-JACK_Z * se), b * math.exp(JACK_Z * se)]
+    else:
+        interval = [min(jack), math.inf]
+    own = [0.0 if e[1] <= 0 else (e[1] / e[0] if e[0] > 0 else math.inf) for e in est]
+    return {"signal_sq": s2, "noise": c, "b": b, "interval": interval, "jackknife": jack, "cells": own}
+
+
 def noise_scale(runs: Sequence, family_a: dict, out=None) -> dict:
     """The gradient noise on the starting model, from the measuring runs (train --arm topk --top-k k --top-words L
     --k G --prompts items --optimizer sgd --clip 0 --lr 0 --steps SGD_BATCHES, by this code, one per noise_cells
-    cell; k_3's G = 8, 32-item run is sgd_rate's too). Each update's gradient norm is a draw with E|g|^2 = |s|^2 +
-    (sw + G·sb)/N, sw the noise within items and sb between them (Bansal et al., arXiv 2612.07110). At k_3 a least-
-    squares fit over its five cells gives |s|^2, sw and sb; at every other level the two G = 8 cells give |s|^2 and
-    sw + 8·sb. From them: b = (sw + 8 sb)/|s|^2 and AdamW's N curve (noise_curve) with BN-curve's chances; per level
-    b_k and AdamW's factor sqrt(1 + b_k/256), the dial's clock ratios with it (tau_k times the factor) and their chance
-    rates (chance_rates, as family_a's); AdamW's predicted tilt across G; the matched pair's AdamW ratio; and the
-    retuned N = 64 arm's prediction (half the rate)."""
+    cell; k_3's G = 8, 32-item run is sgd_rate's too). Each run's noise.json (grpo.GradSums) gives the cell's |s|^2 and
+    noise per reply without bias (block_estimates); per level, b_k from its G = 8 cells (pooled_noise; k_3's from its
+    three), and at k_3 b_G from the G = 2 and 16 cells alone (the standardized advantage makes |s|^2 and the noise
+    depend on G, so no fit across G). From them: AdamW's N curve at k_3's b (noise_curve), with BN-curve's chances and
+    the curve at b's interval; per level AdamW's factor sqrt(1 + b_k/256) and the dial's clock ratios with it (tau_k
+    times the factor) and their chance rates and the three calls' chances with it; if any b_k is infinite, no factor:
+    D2a and D2c fall back to the plain log ratios, and the file says why (fallback); the G dial's noise form,
+    sqrt((1 + b_G/256)/(1 + b_8/256)), and B1's table with it; the matched pair's AdamW ratio and BM's table; and the
+    retuned N = 64 arm's prediction."""
     import json
     from pathlib import Path
 
     from evidence import code_id
 
     want_cells = noise_cells(family_a)
-    got: dict[tuple[int, int, int], list[float]] = {}
+    got: dict[tuple[int, int, int], dict] = {}
     files = []
     for run in runs:
         folder = Path(run)
@@ -1282,30 +1361,23 @@ def noise_scale(runs: Sequence, family_a: dict, out=None) -> dict:
             raise ValueError(f"{folder}: a second measuring run at {cell}")
         if config.get("code") != code_id():
             raise ValueError(f"{folder}: made by code {config.get('code')}, not this code ({code_id()})")
-        rows = [json.loads(line) for line in (folder / "steps.jsonl").read_text().splitlines() if line]
-        if len(rows) != SGD_BATCHES:
-            raise ValueError(f"{folder}: {len(rows)} updates, not {SGD_BATCHES}")
-        got[cell] = [float(r["grad_norm"]) ** 2 for r in rows]
-        files += [folder / "config.json", folder / "steps.jsonl"]
+        summary = json.loads((folder / "noise.json").read_text())
+        if summary.get("updates") != SGD_BATCHES or len(summary.get("gram", [])) != NOISE_BLOCKS:
+            raise ValueError(f"{folder}: noise.json holds {summary.get('updates')} updates, not {SGD_BATCHES}")
+        got[cell] = summary
+        files += [folder / "config.json", folder / "noise.json"]
     if missing := [c for c in want_cells if c not in got]:
         raise ValueError(f"measuring runs missing at cells {missing}")
-    mean = {c: float(np.mean(v)) for c, v in got.items()}
     k3 = family_a["family_b"]["level"]
-    rows3 = [(1.0, 1 / (g * i), g / (g * i)) for (k, g, i) in mean if k == k3]
-    y3 = [mean[c] for c in mean if c[0] == k3]
-    (s2, sw, sb), *_ = np.linalg.lstsq(np.array(rows3), np.array(y3), rcond=None)
-
-    def ratio_b(signal: float, noise: float) -> float:
-        return 0.0 if noise <= 0 else (noise / signal if signal > 0 else math.inf)
-
-    b = ratio_b(s2, sw + K * sb)
-    curve = noise_curve(b)
     levels: dict = {}
     for k in dict.fromkeys(c[0] for c in want_cells):
-        lo, hi = mean[(k, K, 8)], mean[(k, K, 32)]
-        c = (lo - hi) / (1 / 64 - 1 / 256)
-        bk = b if k == k3 else ratio_b(hi - c / 256, c)
-        levels[k] = {"b": bk, "factor": math.sqrt(1 + bk / N_BASE) if math.isfinite(bk) else math.inf}
+        cells = [(got[c], c[1] * c[2]) for c in want_cells if c[0] == k and c[1] == K]
+        levels[k] = pooled_noise(cells)
+        bk = levels[k]["b"]
+        levels[k]["factor"] = math.sqrt(1 + bk / N_BASE) if math.isfinite(bk) else math.inf
+    b = levels[k3]["b"]
+    curve = noise_curve(b)
+    groups = {g: pooled_noise([(got[(k3, g, N_BASE // g)], N_BASE)]) for g in SIZES}
     lv = family_a["levels"]
     taus = [
         family_a["per_level"][str(k)]["tau_log"]
@@ -1316,34 +1388,55 @@ def noise_scale(runs: Sequence, family_a: dict, out=None) -> dict:
     corrected = [t * levels[k]["factor"] for t, k in zip(taus, lv, strict=True)]
     ok = all(0 < t < math.inf for t in corrected)
     dial_clock = [t / corrected[-1] for t in corrected] if ok else None
+    infinite = [k for k in lv if not math.isfinite(levels[k]["b"])]
+    fallback = None if ok else f"b is infinite at levels {infinite}: D2a and D2c use the plain log ratios"
     forms = {**family_a["d2c_forms"], "clock": dial_clock}
     absolute = family_a.get("d2b_predicted")
-    tilt = {
-        f"G{g}": math.sqrt((s2 + (sw + g * sb) / N_BASE) / (s2 + (sw + K * sb) / N_BASE)) if s2 > 0 else None
-        for g in SIZES
-    }
-    fb = family_a["family_b"]
+    fb = dict(family_a["family_b"])
+    g_noise = None
+    if all(math.isfinite(groups[g]["b"]) for g in SIZES) and math.isfinite(b):
+        g_noise = {f"G{g}": math.sqrt((1 + groups[g]["b"] / N_BASE) / (1 + b / N_BASE)) for g in SIZES}
+    b1_forms = {f: [fb[f][f"G{g}"] for g in SIZES] for f in ("clock", "count", "flat") if fb.get(f)}
+    if g_noise is not None:
+        b1_forms["noise"] = [g_noise[f"G{g}"] for g in SIZES]
     km = family_a.get("k_match")
-    matched_clock = (fb.get("matched") or {}).get("clock")
+    matched = fb.get("matched") or {}
     matched_adamw = None
-    if matched_clock is not None and km in levels:
-        f3_64 = math.sqrt(1 + b / 64) if math.isfinite(b) else math.inf
+    if matched.get("clock") is not None and km in levels and math.isfinite(b):
         fm = levels[km]["factor"]
-        matched_adamw = matched_clock * fm / f3_64 if math.isfinite(fm) and math.isfinite(f3_64) else None
+        if math.isfinite(fm):
+            matched_adamw = matched["clock"] * fm / math.sqrt(1 + b / 64)
+    bm = None
+    if matched_adamw is not None and matched.get("exposure"):
+        bm = {
+            "forms": {"exposure": matched["exposure"], "clock": matched_adamw},
+            "description": abs(math.log(matched_adamw / matched["exposure"])) < math.log(CURVE_FACTOR),
+            "table": b_chances({"exposure": [matched["exposure"]], "clock": [matched_adamw]}, seeds=3),
+        }
+    dial_rates = chance_rates(corrected, forms, absolute=absolute) if ok else None
+    if g_noise is not None:
+        fb["noise"] = g_noise
+        fb["chances"] = {"seeds": 5, "sd": B_SD, "table": b_chances(b1_forms, seeds=5)}
     result = {
-        "mean_sq_norm": {f"{k}/{g}/{i}": v for (k, g, i), v in mean.items()},
-        "signal_sq": float(s2),
-        "within": float(sw),
-        "between": float(sb),
+        "levels": {str(k): v for k, v in levels.items()},
+        "groups": {f"G{g}": v for g, v in groups.items()},
         "b": b,
         "curve": curve,
+        "curve_interval": [noise_curve(v) for v in levels[k3]["interval"]],
         "curve_chances": curve_chances(curve),
-        "levels": {str(k): v for k, v in levels.items()},
         "dial_clock": dial_clock,
-        "dial_chance_rates": chance_rates(corrected, forms, absolute=absolute) if ok else None,
-        "g_tilt": tilt,
+        "fallback": fallback,
+        "dial_chance_rates": dial_rates,
+        "g_noise": g_noise,
+        "b1_chances": fb["chances"] if g_noise is not None else None,
         "matched_adamw": matched_adamw,
-        "retuned_n64": {"clock": 2 * curve["N64"], "exposure": N_BASE / 64},  # half the rate, N = 64, vs the base
+        "bm": bm,
+        "calls": call_chances(dial_rates, fb) if ok else None,
+        "retuned_n64": {  # half the rate, N = 64, vs the base: the clock, the published law, exposure with the rate
+            "clock": 2 * curve["N64"],
+            "exposure": N_BASE / 64,
+            "exposure_rate": 2 * N_BASE / 64,
+        },
         "provenance": provenance(files),
     }
     if out is not None:

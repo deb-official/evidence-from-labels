@@ -580,6 +580,9 @@ def main(argv: list[str] | None = None) -> None:
             out[f"shadow_{arm}_" + "_".join(str(v) for v in values.values())] = rows
         return out
 
+    # a measuring run (protocol v3's noise): 8 blocks of updates at its 64 updates; fewer when the updates do not split
+    sums = grpo.GradSums(run.params, a.steps, math.gcd(a.steps, 8)) if a.lr == 0 else None
+
     def update(step: int, batch: list[Item]) -> dict:
         start = time.time()
         replies = policy.sample([policy.render(messages(x)) for x in batch], a.max_new, n=a.k, generator=run.generator)
@@ -630,6 +633,8 @@ def main(argv: list[str] | None = None) -> None:
             before_step=run.before_step,
         )
         updated = time.time()
+        if sums is not None:  # "gap" is there only if the batch had a mixed group, so a gradient
+            info["grad_sq"] = sums.add(run.params, present="gap" in info)
         if a.arm == "topk":  # protocol v3's K: the replies training paid (reward 2: gate passed, cut met), per update
             info["paid_replies"] = int((rewards >= 2).sum())
         if (ratio := grpo.adam_ratio(run.optimizer, run.params)) is not None:
@@ -646,7 +651,7 @@ def main(argv: list[str] | None = None) -> None:
             "tokens": round(float(replies.reply_mask.sum(1).float().mean()), 1),
             "cut": round(float((~replies.ended).float().mean()), 4),
             "gap": None,
-            **{k: v if k == "matched_rate" else round(v, 4) for k, v in info.items()},  # the rate unrounded
+            **{k: v if k in ("matched_rate", "grad_sq") else round(v, 4) for k, v in info.items()},  # unrounded
             "memory": round(torch.cuda.max_memory_allocated() / 2**30, 1) if torch.cuda.is_available() else None,
         }
         times = {"sampling": sampled - start, "scoring": scored - sampled, "update": updated - scored}
@@ -657,6 +662,9 @@ def main(argv: list[str] | None = None) -> None:
         return rec | {k: round(v, 2) for k, v in times.items()} | judged
 
     run.run(update)
+    if sums is not None:
+        (a.out / "noise.json").write_text(json.dumps(sums.summary()) + "\n")
+        torch.save(sums.tensors(), a.out / "noise_sums.pt")
 
 
 if __name__ == "__main__":
