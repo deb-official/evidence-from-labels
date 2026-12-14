@@ -1426,6 +1426,14 @@ def noise_scale(runs: Sequence, family_a: dict, out=None) -> dict:
         "curve_chances": curve_chances(curve),
         "dial_clock": dial_clock,
         "fallback": fallback,
+        # if the corrected clock's rarest ratio is within CURVE_FACTOR of an N·p law's, the dial call is a description
+        "dial_near_np": None
+        if dial_clock is None
+        else any(
+            abs(math.log(dial_clock[0] / family_a["d2c_forms"][f][0])) < math.log(CURVE_FACTOR)
+            for f in ("count", "exposure")
+            if (family_a["d2c_forms"].get(f) or [0])[0] > 0
+        ),
         "dial_chance_rates": dial_rates,
         "g_noise": g_noise,
         "b1_chances": fb["chances"] if g_noise is not None else None,

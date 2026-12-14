@@ -555,7 +555,7 @@ def test_noise_scale_reads_every_measuring_cell(tmp_path):
         math.sqrt(5 / 3)
     )
     assert "noise" in got["b1_chances"]["table"] and got["calls"]["G"] is None  # no SGD table in this fa
-    assert got["dial_clock"][-1] == 1.0 and got["dial_chance_rates"] is not None
+    assert got["dial_clock"][-1] == 1.0 and got["dial_chance_rates"] is not None and got["dial_near_np"] is False
     assert got["matched_adamw"] == pytest.approx(1.4 * math.sqrt(1 + 512 / 256) / math.sqrt(1 + 512 / 64))
     assert got["bm"]["forms"]["clock"] == got["matched_adamw"] and got["bm"]["table"] is not None
     assert set(got["curve_chances"]) == {"flat", "root", "count", "curve"}
