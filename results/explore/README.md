@@ -29,3 +29,18 @@ reads it for the exploratory study's numbers. It was made in two steps:
    its check of the files' settings. Those files (31 MB) are not committed. Agreement on the samples and best of 16
    read only the sampled replies. The `start` and `rerank1024` values depend on that pass's candidates, and
    `scripts/report_v2.py` reads neither.
+
+## The share on CodiEsp
+
+[share_codiesp.json](share_codiesp.json) holds the share (`evidence.share`; exploratory, protocol v2 does not fix it)
+for the five rewards whose exploratory runs kept their replies at updates 0 and 150 and that have preferred quotes on
+these examples without a model: the human-marks and label rewards (their runs of 750 updates, `human750_s1-2` and
+`plant750_s1-2`, read at update 150), the exact-match reward and half-corrupted marks (`exact_s1-2`, `corrupt50_s1-2`)
+and brevity (`brevity_s3-6`). `scripts/report_v2.py` reads it. It was made at the locked code (code id
+`fd10f2a47b846423`):
+
+    python -m evidence.pool preferred --task codiesp --L 24 --out preferred_codiesp.json.gz
+    python -m evidence.share --preferred preferred_codiesp.json.gz --runs <the twelve run folders> --steps 0,150 \
+        --out share_codiesp.json
+
+The runs' replies (`train.py --save-replies`) and the preferred quotes are not committed.

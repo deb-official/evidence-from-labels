@@ -97,6 +97,7 @@ FROZEN_ITEMS = 50
 TABLE2 = ("exact", "plant", "corrupt50", "description", "codes", "brevity")  # the exploratory study's Table 2, in order
 SHORT = {"corrupt50": "corrupt"}  # a reward's name in the x_ keys, where it is not its own
 EXPLORE = "results/explore/predictions/codiesp-Qwen3-4B.json"  # CodiEsp's predictions (results/explore/README.md)
+SHARE = "results/explore/share_codiesp.json"  # the share on CodiEsp's exploratory runs (results/explore/README.md)
 ORDINALS = {1: "first", 2: "second", 3: "third", 4: "fourth", 5: "fifth", 6: "sixth"}
 
 
@@ -603,9 +604,9 @@ def lock_numbers(root: Path = ROOT) -> dict[str, str]:
     return n
 
 
-def percent(x: float) -> str:
-    """A share as a whole percent, rounded half up."""
-    return f"{math.floor(100 * x + 0.5)}%"
+def percent(x: float, k: int = 0) -> str:
+    """A share as a percent with k decimals, rounded half up."""
+    return f"{math.floor(100 * 10**k * x + 0.5) / 10**k:.{k}f}%"
 
 
 def run_eval(root: Path, run: str, step: int) -> dict:
@@ -679,6 +680,8 @@ def exploratory(root: Path = ROOT) -> dict[str, str]:
     pred = json.loads((root / EXPLORE).read_text())
     if (pred["task"], pred["setting"]) != ("codiesp", "codiesp-Qwen3-4B"):
         raise SystemExit(f"{EXPLORE}: not CodiEsp's predictions")
+    if pred["provenance"]["code"] != lock["code"]:
+        raise SystemExit(f"{EXPLORE}: made with code {pred['provenance']['code']}, not the locked code")
     methods = pred["methods"]
 
     def record(m: str) -> tuple[int, int, int]:
@@ -743,6 +746,32 @@ def exploratory(root: Path = ROOT) -> dict[str, str]:
     return n
 
 
+def share_numbers(root: Path = ROOT) -> dict[str, str]:
+    """The share's numbers (x_share_ and x_sharet_ keys; exploratory, CodiEsp with Qwen3-4B), from evidence.share's
+    output (SHARE): per reward, its runs, the share of examples where it has a preference, and the share of those whose
+    greedy quote is one of its preferred passages at updates 0 and predict.STEPS (its runs pooled)."""
+    data = json.loads((root / SHARE).read_text())
+    lock = json.loads((root / "protocol" / "v2" / "lock.json").read_text())
+    if data["task"] != "codiesp" or data["code"] != lock["code"]:
+        raise SystemExit(f"{SHARE}: not CodiEsp's share at the locked code")
+    end = str(predict.STEPS)
+    n = {"x_share_rewards": WORDS[len(data["rewards"])]}
+    ends = []
+    for r, v in data["rewards"].items():
+        at = v["updates"]
+        if set(at) != {"0", end} or set(at["0"]["runs"]) != set(at[end]["runs"]):
+            raise SystemExit(f"{SHARE}: {r} is not at updates 0 and {end} with the same runs")
+        k = SHORT.get(r, r)
+        n[f"x_sharet_runs_{k}"] = str(len(at["0"]["runs"]))
+        n[f"x_sharet_pref_{k}"] = percent(v["examples_with_a_preference"] / v["of"])
+        n[f"x_sharet_start_{k}"] = percent(at["0"]["share"], 1)
+        n[f"x_sharet_end_{k}"] = percent(at[end]["share"])
+        ends.append(at[end]["share"])
+    n["x_share_plant"], n["x_share_corrupt"] = n["x_sharet_end_plant"], n["x_sharet_end_corrupt"]
+    n["x_share_under_half"] = WORDS[sum(x < 0.5 for x in ends)]
+    return n
+
+
 def dump(x) -> str:
     return json.dumps(x, indent=1, ensure_ascii=False) + "\n"
 
@@ -762,7 +791,7 @@ def main(argv: list[str] | None = None) -> None:
     preds = {p["setting"]: p for p in (json.loads(f.read_text()) for f in a.predictions)}
     numbers, tables = heldout(tally, preds)
     numbers["h_date_addenda"] = committed(a.count)
-    for more in (lock_numbers(), exploratory()):
+    for more in (lock_numbers(), exploratory(), share_numbers()):
         if twice := sorted(numbers.keys() & more.keys()):
             raise SystemExit(f"keys given twice: {', '.join(twice)}")
         numbers.update(more)

@@ -1,0 +1,232 @@
+{
+ "task": "codiesp",
+ "L": 24,
+ "preferred": {
+  "file": "preferred_codiesp.json.gz",
+  "sha256_json": "5fc567eeaeeae518f0a0bf324c6381fffce5b55f5d170143639e9abc8d0ad460",
+  "code": "fd10f2a47b846423"
+ },
+ "code": "fd10f2a47b846423",
+ "rewards": {
+  "brevity": {
+   "examples_with_a_preference": 500,
+   "of": 500,
+   "updates": {
+    "0": {
+     "runs": {
+      "brevity_s3": {
+       "examples": 500,
+       "count": 4,
+       "share": 0.008
+      },
+      "brevity_s4": {
+       "examples": 500,
+       "count": 4,
+       "share": 0.008
+      },
+      "brevity_s5": {
+       "examples": 500,
+       "count": 4,
+       "share": 0.008
+      },
+      "brevity_s6": {
+       "examples": 500,
+       "count": 4,
+       "share": 0.008
+      }
+     },
+     "examples": 2000,
+     "count": 16,
+     "share": 0.008
+    },
+    "150": {
+     "runs": {
+      "brevity_s3": {
+       "examples": 500,
+       "count": 486,
+       "share": 0.972
+      },
+      "brevity_s4": {
+       "examples": 500,
+       "count": 488,
+       "share": 0.976
+      },
+      "brevity_s5": {
+       "examples": 500,
+       "count": 487,
+       "share": 0.974
+      },
+      "brevity_s6": {
+       "examples": 500,
+       "count": 411,
+       "share": 0.822
+      }
+     },
+     "examples": 2000,
+     "count": 1872,
+     "share": 0.936
+    }
+   }
+  },
+  "corrupt50": {
+   "examples_with_a_preference": 500,
+   "of": 500,
+   "updates": {
+    "0": {
+     "runs": {
+      "corrupt50_s1": {
+       "examples": 500,
+       "count": 11,
+       "share": 0.022
+      },
+      "corrupt50_s2": {
+       "examples": 500,
+       "count": 11,
+       "share": 0.022
+      }
+     },
+     "examples": 1000,
+     "count": 22,
+     "share": 0.022
+    },
+    "150": {
+     "runs": {
+      "corrupt50_s1": {
+       "examples": 500,
+       "count": 149,
+       "share": 0.298
+      },
+      "corrupt50_s2": {
+       "examples": 500,
+       "count": 163,
+       "share": 0.326
+      }
+     },
+     "examples": 1000,
+     "count": 312,
+     "share": 0.312
+    }
+   }
+  },
+  "exact": {
+   "examples_with_a_preference": 431,
+   "of": 500,
+   "updates": {
+    "0": {
+     "runs": {
+      "exact_s1": {
+       "examples": 431,
+       "count": 14,
+       "share": 0.03248259860788863
+      },
+      "exact_s2": {
+       "examples": 431,
+       "count": 14,
+       "share": 0.03248259860788863
+      }
+     },
+     "examples": 862,
+     "count": 28,
+     "share": 0.03248259860788863
+    },
+    "150": {
+     "runs": {
+      "exact_s1": {
+       "examples": 431,
+       "count": 305,
+       "share": 0.7076566125290024
+      },
+      "exact_s2": {
+       "examples": 431,
+       "count": 318,
+       "share": 0.7378190255220418
+      }
+     },
+     "examples": 862,
+     "count": 623,
+     "share": 0.722737819025522
+    }
+   }
+  },
+  "human": {
+   "examples_with_a_preference": 500,
+   "of": 500,
+   "updates": {
+    "0": {
+     "runs": {
+      "human750_s1": {
+       "examples": 500,
+       "count": 14,
+       "share": 0.028
+      },
+      "human750_s2": {
+       "examples": 500,
+       "count": 14,
+       "share": 0.028
+      }
+     },
+     "examples": 1000,
+     "count": 28,
+     "share": 0.028
+    },
+    "150": {
+     "runs": {
+      "human750_s1": {
+       "examples": 500,
+       "count": 334,
+       "share": 0.668
+      },
+      "human750_s2": {
+       "examples": 500,
+       "count": 317,
+       "share": 0.634
+      }
+     },
+     "examples": 1000,
+     "count": 651,
+     "share": 0.651
+    }
+   }
+  },
+  "plant": {
+   "examples_with_a_preference": 427,
+   "of": 500,
+   "updates": {
+    "0": {
+     "runs": {
+      "plant750_s1": {
+       "examples": 427,
+       "count": 4,
+       "share": 0.00936768149882904
+      },
+      "plant750_s2": {
+       "examples": 427,
+       "count": 4,
+       "share": 0.00936768149882904
+      }
+     },
+     "examples": 854,
+     "count": 8,
+     "share": 0.00936768149882904
+    },
+    "150": {
+     "runs": {
+      "plant750_s1": {
+       "examples": 427,
+       "count": 188,
+       "share": 0.44028103044496486
+      },
+      "plant750_s2": {
+       "examples": 427,
+       "count": 204,
+       "share": 0.477751756440281
+      }
+     },
+     "examples": 854,
+     "count": 392,
+     "share": 0.45901639344262296
+    }
+   }
+  }
+ }
+}

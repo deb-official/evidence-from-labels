@@ -383,7 +383,8 @@ def test_the_files_the_check_and_the_day_of_the_count(made, tmp_path, monkeypatc
     commit("2026-12-16T15:00:00+00:00")
     report_v2.main(args)
     written = json.loads((tmp_path / "out" / "numbers.json").read_text())
-    assert written == {**numbers, "h_date_addenda": "13 December 2026", **lock, **report_v2.exploratory()}
+    exploratory = {**report_v2.exploratory(), **report_v2.share_numbers()}
+    assert written == {**numbers, "h_date_addenda": "13 December 2026", **lock, **exploratory}
     assert json.loads((tmp_path / "out" / "tables.json").read_text()) == tables
     report_v2.main([*args, "--check"])
     (tmp_path / "out" / "tables.json").write_text("{}\n")
@@ -638,3 +639,54 @@ def test_what_does_not_match_stops_the_exploratory_numbers(tmp_path):
     (root / report_v2.EXPLORE).write_text(json.dumps({**pred, "task": "hotel"}))
     with pytest.raises(SystemExit, match="not CodiEsp's predictions"):
         report_v2.exploratory(root)
+
+
+def test_the_share_s_numbers_from_the_committed_file():
+    """On results/explore/share_codiesp.json: the share's table and section. At update 150 only the label reward and
+    half-corrupted marks are under half."""
+    assert report_v2.share_numbers() == {
+        "x_share_rewards": "five",
+        "x_sharet_runs_human": "2",
+        "x_sharet_runs_exact": "2",
+        "x_sharet_runs_plant": "2",
+        "x_sharet_runs_corrupt": "2",
+        "x_sharet_runs_brevity": "4",
+        "x_sharet_pref_human": "100%",
+        "x_sharet_pref_exact": "86%",  # 431 of 500
+        "x_sharet_pref_plant": "85%",  # 427 of 500
+        "x_sharet_pref_corrupt": "100%",
+        "x_sharet_pref_brevity": "100%",
+        "x_sharet_start_human": "2.8%",
+        "x_sharet_start_exact": "3.2%",
+        "x_sharet_start_plant": "0.9%",
+        "x_sharet_start_corrupt": "2.2%",
+        "x_sharet_start_brevity": "0.8%",
+        "x_sharet_end_human": "65%",
+        "x_sharet_end_exact": "72%",
+        "x_sharet_end_plant": "46%",
+        "x_sharet_end_corrupt": "31%",
+        "x_sharet_end_brevity": "94%",
+        "x_share_plant": "46%",
+        "x_share_corrupt": "31%",
+        "x_share_under_half": "two",
+    }
+
+
+def test_a_share_file_that_does_not_fit_stops_the_share_s_numbers(tmp_path):
+    for rel in ("protocol/v2/lock.json", report_v2.SHARE):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_bytes((report_v2.ROOT / rel).read_bytes())
+    kept = json.loads((tmp_path / report_v2.SHARE).read_text())
+    for changed in (
+        {**kept, "task": "hotel"},
+        {**kept, "code": "0" * 16},
+        {**kept, "rewards": {**kept["rewards"], "exact": {**kept["rewards"]["exact"], "updates": {}}}},
+    ):
+        (tmp_path / report_v2.SHARE).write_text(json.dumps(changed))
+        with pytest.raises(SystemExit, match="share"):
+            report_v2.share_numbers(tmp_path)
+
+
+def test_the_forms_of_percents():
+    assert [report_v2.percent(x) for x in (0.459, 0.4549, 0.0051, 1.0)] == ["46%", "45%", "1%", "100%"]
+    assert [report_v2.percent(x, 1) for x in (0.0094, 0.03248, 0.0286)] == ["0.9%", "3.2%", "2.9%"]
