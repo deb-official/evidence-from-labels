@@ -234,3 +234,28 @@ def test_a_family_stops_at_its_first_failure_and_family_a_reads_runs():
     take = {k: dict.fromkeys(range(5), 100.0 / (j + 1)) for j, k in enumerate((1, 4, 16, 64))}
     tests = regime.family_a_tests(quote, take)
     assert all(t["rejects"] for t in tests) and tests[0]["p"] == pytest.approx(1 / 24**5)
+
+
+def test_h4_finds_a_designed_reversal_and_not_noise():
+    from evidence import regime
+
+    rng = np.random.default_rng(1)
+    rewards = [f"r{i}" for i in range(8)]
+
+    def cells(signal: bool) -> dict:
+        out = {}
+        for s in ("TS-Qwen", "TS-Llama"):
+            out[s] = {}
+            for i, r in enumerate(rewards):
+                early, late = (-i, i) if signal else (0, 0)  # P favours high i late; F favours low i early
+                out[s][r] = {
+                    seed: {25: early + rng.normal(0, 0.5), 150: late + rng.normal(0, 0.5)} for seed in range(3)
+                }
+        return out
+
+    designed = [(f"r{i}", f"r{j}") for i in range(8) for j in range(8) if i - j >= 4]
+    pairs = dict.fromkeys(("TS-Qwen", "TS-Llama"), designed)
+    got = regime.h4(cells(True), pairs, [["TS-Qwen", "TS-Llama"]], draws=2000)
+    assert got["T_late"] > 0.9 and got["p_late"] < 0.05 and got["tests"][1]["run"]
+    null = regime.h4(cells(False), pairs, [["TS-Qwen", "TS-Llama"]], draws=2000)
+    assert null["p_late"] > 0.05

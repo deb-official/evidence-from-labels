@@ -367,6 +367,64 @@ def family_a_tests(
     )
 
 
+# -- H4: the replication on v2's natural pairs -----------------------------------------------------------------------
+
+H4_DRAWS = 100_000
+H4_SEED = "v3/h4"
+
+
+def dominance(a: dict[int, dict[int, float]], b: dict[int, dict[int, float]], update: int) -> float:
+    """A_p(w): over every pair of a seed of a and a seed of b, the share with a's run above b's after `update` updates,
+    less the share below."""
+    va = [r[update] for r in a.values()]
+    vb = [r[update] for r in b.values()]
+    return float(np.mean([np.sign(x - y) for x in va for y in vb]))
+
+
+def h4(
+    cells: dict,
+    pairs: dict,
+    blocks: Sequence[Sequence[str]],
+    windows: tuple[int, int] = (25, 150),
+    draws: int = H4_DRAWS,
+) -> dict:
+    """cells[setting][reward][seed] = {update: dev quote F1}; pairs[setting] = the regime pairs (a, b), a the reward
+    that P calls better. T_late is the mean over all pairs of A_p(late); T_early minus the mean of A_p(early). The null
+    permutes reward names over their bundles of runs within each block of settings (one permutation for the block's
+    settings), draws seeded H4_SEED; one-sided p for each, late first."""
+    early_w, late_w = windows
+
+    def stats(c: dict) -> tuple[float, float]:
+        late, early = [], []
+        for s, ps in pairs.items():
+            for a, b in ps:
+                late.append(dominance(c[s][a], c[s][b], late_w))
+                early.append(-dominance(c[s][a], c[s][b], early_w))
+        return float(np.mean(late)), float(np.mean(early))
+
+    obs = stats(cells)
+    rng = np.random.default_rng(int.from_bytes(hashlib.sha256(H4_SEED.encode()).digest()[:8], "little"))
+    names = {tuple(bl): sorted(set.intersection(*(set(cells[s]) for s in bl))) for bl in blocks}
+    hits = [0, 0]
+    for _ in range(draws):
+        c = {s: dict(cells[s]) for s in cells}
+        for bl, rs in names.items():
+            perm = rng.permutation(len(rs))
+            for s in bl:
+                c[s] = {**cells[s], **{rs[i]: cells[s][rs[j]] for i, j in enumerate(perm)}}
+        got = stats(c)
+        hits[0] += got[0] >= obs[0] - 1e-12
+        hits[1] += got[1] >= obs[1] - 1e-12
+    p_late, p_early = ((h + 1) / (draws + 1) for h in hits)
+    return {
+        "T_late": obs[0],
+        "T_early": obs[1],
+        "p_late": p_late,
+        "p_early": p_early,
+        "tests": in_order([("H4 late", p_late), ("H4 early", p_early)]),
+    }
+
+
 # -- the runs ----------------------------------------------------------------------------------------------------------
 
 
