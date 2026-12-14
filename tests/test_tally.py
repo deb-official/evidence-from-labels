@@ -54,7 +54,9 @@ def test_a4b_ratio_of_quarters_and_its_form():
     gaps = {f"i{j}": float(j) for j in range(16)}
     u = {s: {f"i{j}": 10.0 + 10.0 * (j >= 4) for j in range(16)} for s in (1, 2, 3)}  # the second quarter at twice
     assert tally.quarter_ratio(gaps, u[1]) == pytest.approx(2.0)
-    got = tally.a4b({4: u}, {4: gaps}, {4: {"log": 1.9, "linear": INF, "count": 1.0}})
+    times = {"log": {f"i{j}": 1.0 + 0.1 * j for j in range(16)}, "linear": {f"i{j}": 10.0**j for j in range(16)}}
+    got = tally.a4b({4: u}, {4: gaps}, {4: times})
+    assert got[4]["predicted"]["log"] == pytest.approx(1.55 / 1.15)  # the commit's times on the test items
     assert got[4]["value"] == pytest.approx(2.0) and got[4]["chosen"] == "log"
     assert tally.quarter_ratio(dict(list(gaps.items())[:7]), u[1]) is None  # too few test items
     late = {f"i{j}": (INF if j >= 4 else 10.0) for j in range(16)}
@@ -86,12 +88,18 @@ def curves(level: float, seeds=(1, 2, 3), updates=(5, 10, 15, 20, 25, 140, 145, 
 
 
 def test_family_d_and_o4_compare_cells_with_intervals():
-    f1 = {"V": curves(0.3), "label": curves(0.5), "mix": curves(0.6)}
+    f1 = {
+        "V": curves(0.3),
+        "label": curves(0.5, updates=(5, 10, 15, 20, 25, 140, 145, 150, 400, 425, 450)),
+        "mix": curves(0.6),
+    }
     got = tally.family_d(f1, control="label", reference="V")
     assert set(got) == {"mix"}
     assert got["mix"]["early_vs_reference"]["difference"] == pytest.approx(0.3)
     lo, hi = got["mix"]["late_vs_control"]["interval"]
-    assert lo <= 0.1 <= hi
+    assert lo <= 0.1 <= hi and got["mix"]["late_window_ends"] == 150  # the control read to the mixture's horizon
+    shifted = dict(f1, label={s: {**r, 400: 9.0, 425: 9.0, 450: 9.0} for s, r in f1["label"].items()})
+    assert tally.family_d(shifted, "label", "V")["mix"]["late_vs_control"]["difference"] == pytest.approx(0.1)
     o = tally.o4({"V": curves(0.3), "answer": curves(0.5), "random": curves(0.3)}, reference="V")
     assert o["answer"]["call"] == 1 and o["answer"]["reading"] and o["random"]["call"] == 0
     assert o["random"]["reading"] is None

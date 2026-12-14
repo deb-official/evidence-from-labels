@@ -174,17 +174,24 @@ def quarter_ratio(gaps: Mapping[str, float], times: Mapping[str, float]) -> floa
 def a4b(
     u: Mapping[int, Mapping[int, Mapping[str, float]]],
     gaps: Mapping[int, Mapping[str, float]],
-    predicted: Mapping[int, Mapping[str, float | None]],
+    item_times: Mapping[int, Mapping[str, Mapping[str, float]]],
 ) -> dict:
     """A4b, per level: the seed median of each run's quarter ratio (u[level][seed][item] = the item's first update at
-    which its greedy quote is paid and stays paid, inf if never, over the test items), and the form (log, linear,
-    count) nearest it on the log scale. A censored or missing median makes no choice."""
+    which its greedy quote is paid and stays paid, inf if never, over the test items), and the form nearest it on the
+    log scale. Each form's prediction is the same quarter ratio of the commit's per-item times (item_times[level][form],
+    the log and linear forms) on the same test items; the count's is 1 (the items flip together). A censored or
+    missing median makes no choice."""
     out = {}
     for k in sorted(u):
+        test = {i for s in u[k] for i in u[k][s]}
+        pred = {
+            f: quarter_ratio({i: gaps[k][i] for i in test}, {i: t[i] for i in test}) for f, t in item_times[k].items()
+        }
+        pred["count"] = 1.0
         per_seed = [quarter_ratio(gaps[k], u[k][s]) for s in sorted(u[k])]
         value = None if any(r is None for r in per_seed) else median(per_seed)
-        choice = nearest([value], {n: [p] for n, p in predicted[k].items()})
-        out[k] = {"per_seed": per_seed, "value": value, **choice}
+        choice = nearest([value], {n: [p] for n, p in pred.items()})
+        out[k] = {"per_seed": per_seed, "value": value, "predicted": pred, **choice}
     return out
 
 
@@ -246,17 +253,24 @@ def family_d(quote_f1: Mapping[str, Mapping[int, Mapping[int, float]]], control:
     control's (the label reward's), each a difference of seed means with its interval."""
     from evidence.regime import early, late
 
+    def upto(runs: Mapping[int, Mapping[int, float]], last: int) -> list[dict[int, float]]:
+        return [{u: v for u, v in r.items() if u <= last} for r in runs.values()]
+
     out = {}
     for arm, runs in quote_f1.items():
         if arm in (control, reference):
             continue
+        last = min(max(r) for r in runs.values())  # the arm's own horizon: the control is read to the same update
         out[arm] = {
             "early_vs_reference": difference(
                 [early(r) for r in runs.values()], [early(r) for r in quote_f1[reference].values()], f"v3/d/{arm}/early"
             ),
             "late_vs_control": difference(
-                [late(r) for r in runs.values()], [late(r) for r in quote_f1[control].values()], f"v3/d/{arm}/late"
+                [late(r) for r in upto(runs, last)],
+                [late(r) for r in upto(quote_f1[control], last)],
+                f"v3/d/{arm}/late",
             ),
+            "late_window_ends": last,
         }
     return out
 

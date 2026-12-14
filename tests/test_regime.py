@@ -236,8 +236,12 @@ def test_a_family_stops_at_its_first_failure_and_family_a_reads_runs():
         for j, k in enumerate((1, 4, 16, 64))
     }
     take = {k: dict.fromkeys(range(5), 100.0 / (j + 1)) for j, k in enumerate((1, 4, 16, 64))}
-    tests = regime.family_a_tests(quote, take)
-    assert all(t["rejects"] for t in tests) and tests[0]["p"] == pytest.approx(1 / 24**5)
+    tests = regime.family_a_tests(quote, take, a4_p=0.01)
+    assert all(t["rejects"] for t in tests) and tests[0]["p"] == pytest.approx(1 / 24**5) and len(tests) == 4
+    assert regime.family_a_tests(quote, take)[3]["rejects"] is False  # no A4 p: the family stops there
+    fallback = regime.family_a_tests(quote, take, a4_p=0.01, a3_test=False)
+    assert [t["test"][:2] for t in fallback] == ["A1", "A2", "A3", "A4"] and not fallback[2]["run"]
+    assert fallback[3]["run"] and fallback[3]["rejects"]  # A4 follows A2 when A3 is a description
 
 
 def test_h4_finds_a_designed_reversal_and_not_noise():

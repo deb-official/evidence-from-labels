@@ -444,13 +444,23 @@ def chance_rates(
             obs = np.log(med / med[-1]) if finite else None
             if (ranks * np.arange(1, n + 1)).sum() >= L and finite:
                 met += bool(np.all(np.abs(obs - target) <= math.log(factor)))
-            if finite and scored:
-                err = {f: float(((obs[:-1] - v[:-1]) ** 2).sum()) for f, v in scored.items()}
-                picks[min(err, key=err.get)] += 1
+            if scored and math.isfinite(med[-1]):  # D2c as tally.nearest scores it: a censored median a lower bound
+                lower = ~np.isfinite(med[:-1])
+                o = np.log(np.where(lower, horizon, med[:-1]) / med[-1])
+                err = {}
+                for f, v in scored.items():
+                    gap = o - v[:-1]
+                    err[f] = float(
+                        np.where(lower, np.maximum(gap, 0.0), gap) @ np.where(lower, np.maximum(gap, 0.0), gap)
+                    )
+                best = min(err.values())
+                winners = [f for f, e in err.items() if e <= best + 1e-12]
+                if len(winners) == 1:
+                    picks[winners[0]] += 1
         out[name] = {
             "d2a": met / sims,
             "censored": censored / sims,
-            "d2c": {f: c / sims for f, c in picks.items()},  # the rest of the draws: no choice (a censored median)
+            "d2c": {f: c / sims for f, c in picks.items()},  # the rest: no choice (the densest censored, or a tie)
         }
     return out
 

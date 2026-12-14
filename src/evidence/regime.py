@@ -355,22 +355,30 @@ def early(at: dict[int, float]) -> float:
 
 
 def family_a_tests(
-    quote_f1: dict[int, dict[int, dict[int, float]]], take_off: dict[int, dict[int, float]]
+    quote_f1: dict[int, dict[int, dict[int, float]]],
+    take_off: dict[int, dict[int, float]],
+    a4_p: float | None = None,
+    a3_test: bool = True,
 ) -> list[dict]:
-    """A1-A3 from the dial's runs: quote_f1[level][seed] = {update: dev quote F1}, take_off[level][seed] = the paid
-    share's take-off (inf if censored); levels in increasing k, seeds the blocks (only seeds that every level has)."""
+    """Family A's tests in their fixed order, A1, A2, A3 (a test only when the level rule's check held: a3_test), A4,
+    from the dial's runs: quote_f1[level][seed] = {update: dev quote F1}, take_off[level][seed] = the paid share's
+    take-off (inf if censored), a4_p = per_item's p; levels in increasing k, seeds the blocks (only seeds that every
+    level has). A3 as a description is reported with its p and run False, and A4 follows A2 then."""
     ks = sorted(quote_f1)
     seeds = sorted(set.intersection(*(set(quote_f1[k]) for k in ks)))
     a1 = page([[-late(quote_f1[k][s]) for k in ks] for s in seeds])["p"]
     a2 = page([[-take_off[k][s] for k in ks] for s in seeds])["p"] if take_off else None
     a3 = page([[early(quote_f1[k][s]) for k in ks] for s in seeds])["p"]
-    return in_order(
-        [
-            ("A1 late quote F1 falls with k", a1),
-            ("A2 take-off falls with k", a2),
-            ("A3 early quote F1 rises with k", a3),
-        ]
-    )
+    order = [("A1 late quote F1 falls with k", a1), ("A2 take-off falls with k", a2)]
+    if a3_test:
+        order.append(("A3 early quote F1 rises with k", a3))
+    order.append(("A4 the gap orders which items are paid first", a4_p))
+    out = in_order(order)
+    if not a3_test:
+        out.insert(
+            2, {"test": "A3 early quote F1 rises with k (a description)", "p": a3, "run": False, "rejects": False}
+        )
+    return out
 
 
 # -- H4: the replication on v2's natural pairs -----------------------------------------------------------------------
