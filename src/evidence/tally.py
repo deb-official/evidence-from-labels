@@ -888,6 +888,7 @@ def v3(
     fc: Mapping | None = None,
     fd: Mapping | None = None,
     noise: Mapping | None = None,
+    scope: Mapping | None = None,
 ) -> dict:
     """Every v3 tally from the finished runs, against the predictions commit (fa, fc, fd: clock.family_a, family_c,
     family_d). Family A: per level and seed the dev quote F1 and the paid share's take-off; A1 to A4 in their order
@@ -895,7 +896,8 @@ def v3(
     the take-offs at k_3 (G = 8 from family A), with each arm's share of mixed groups over updates 0 to 24. Family C:
     each run's trap share at its W and the same seed's control's at that W, the divergences, C1 (a test only if the
     commit says so) and D3-b. Family D and O4 on the dev quote F1. A cell with no finished run is left out of what
-    needs it."""
+    needs it. scope: R0 (velocity.scope_check, predictions/velocity.json): AdamW's replayed N forecast is BN-curve's
+    target, and an optimizer in its replay_forms gets the replay's ratios as a fourth N form."""
     from evidence import curve, regime
 
     got = finished(planned, runs, allowed)
@@ -1021,12 +1023,21 @@ def v3(
     g_adamw = g_forms | ({"noise": noise["g_noise"]} if noise and noise.get("g_noise") else {})  # AdamW's measured
     # noise across G (clock.noise_scale); not SGD's, whose step is not normalized
     last = {c: min((a.steps for _, a in r.values()), default=HORIZON) for c, r in runs_b.items()}  # a censored
+
     # median is bounded at its own runs' last update (N = 1024 runs 250)
+    def with_replay(opt: str) -> Mapping | None:  # R0's fourth N form, when it added one (PROTOCOL.md section 4)
+        forms = fb.get("n_forms")
+        if not forms or not scope or opt not in scope.get("replay_forms", ()):
+            return forms
+        rows = scope[opt]["ratios"]
+        key = "v_ratio" if opt == "adamw" else "ratio"
+        return {**forms, "replay": {k: r.get(key) for k, r in rows.items()}}
+
     dials = {
         "B1": ({g: took.get(f"b_g{g}", {}) for g in (2, 8, 16)}, g_adamw, B_BASE, "G", {}),
         "BN": (
             {64: took.get("b_n64", {}), 256: took["b_g8"], 1024: took.get("b_n1024", {})},
-            fb.get("n_forms"),
+            with_replay("adamw"),
             256,
             "N",
             {64: last.get("b_n64", HORIZON), 1024: last.get("b_n1024", HORIZON)},
@@ -1034,7 +1045,7 @@ def v3(
         "B1_sgd": ({g: took.get(f"b_sgd_g{g}", {}) for g in (2, 8, 16)}, g_forms, B_BASE, "G", {}),
         "BN_sgd": (  # N = 64 and, since round 5, 1024 (250 updates): the bigger batch under SGD
             {64: took.get("b_sgd_n64", {}), 256: took.get("b_sgd_g8", {}), 1024: took.get("b_sgd_n1024", {})},
-            fb.get("n_forms"),
+            with_replay("sgd"),
             256,
             "N",
             {64: last.get("b_sgd_n64", HORIZON), 1024: last.get("b_sgd_n1024", HORIZON)},
@@ -1048,21 +1059,27 @@ def v3(
         t = {size: v for size, v in t.items() if v}
         if forms and base in t and len(t) > 1:
             b_out[name] = b1(t, forms, base=base, key=key, horizon=horizon)
-    if noise and b_out.get("BN"):  # BN-curve: AdamW's N ratios against the curve the measured noise scale predicts
-        from evidence.clock import CURVE_FACTOR
+    forecast = ((scope or {}).get("adamw") or {}).get("n_forecast") or {}
+    replayed = bool(forecast) and None not in forecast.values()
+    if (noise or replayed) and b_out.get("BN"):  # BN-curve: AdamW's N ratios against its first-order forecast, the
+        # replay's L(256)/L(N) when R0 was read (round 7), else the curve the measured noise scale predicts
+        from evidence.clock import CURVE_FACTOR, curve_chances
 
         bn = b_out["BN"]
-        want = [noise["curve"][f"N{n}"] for n in bn["N"]]
+        target = forecast if replayed else noise["curve"]
+        want = [target[f"N{n}"] for n in bn["N"]]
         within = [
             o is not None and not o[1] and abs(math.log(o[0] / w)) <= math.log(CURVE_FACTOR)
             for o, w in zip(bn["observed"], want, strict=True)
         ]
         b_out["BN_curve"] = {
-            "b": noise["b"],
+            "target": "replay" if replayed else "b_curve",
+            "b": (noise or {}).get("b"),
+            "b_curve": [noise["curve"][f"N{n}"] for n in bn["N"]] if noise else None,
             "predicted": want,
             "within": within,
             "met": len(want) == 2 and all(within),
-            "chances": noise.get("curve_chances"),
+            "chances": curve_chances(forecast) if replayed else noise.get("curve_chances"),
         }
     if mu.get("b_g8"):
         b_out["flat_correction"] = {
@@ -1286,7 +1303,11 @@ def main(argv: list[str] | None = None) -> None:
     if (path := a.protocol / "predictions" / "noise_scale.json").exists():
         named["noise_scale"] = predict.check_named(lock, path)
         noise = json.loads(path.read_text())
-    got = v3(planned, a.runs, predict.allowed_codes(lock, a.codes), preds["a"], preds["c"], preds["d"], noise)
+    scope = None
+    if (path := a.protocol / "predictions" / "velocity.json").exists():  # R0's file (step 2d)
+        named["velocity"] = predict.check_named(lock, path)
+        scope = json.loads(path.read_text())
+    got = v3(planned, a.runs, predict.allowed_codes(lock, a.codes), preds["a"], preds["c"], preds["d"], noise, scope)
     got["inputs"] = named
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(json.dumps(got, indent=1, default=str) + "\n")

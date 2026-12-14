@@ -124,9 +124,14 @@ def test_r0_passes_no_drag_fails_a_drag_and_is_unresolved_when_noisy():
     dragged = sgd | {("sgd", 64): cell(1.0, 0.5, seed=64)}  # (1 − .05)/(1 − .5) = 1.9
     got = velocity.scope_check(dragged | adamw, b)
     assert got["sgd"]["ratios"]["N64"]["outcome"] == "failed" and got["outcome"] == "failed"
-    assert got["branch"] == "replay form"
+    assert got["branch"] == "replay form" and got["replay_forms"] == ["sgd"]
     noisy = {("sgd", n): cell(1.0, 0.2, spread=0.6, seed=n) for n in (64, 256, 1024)}
-    assert velocity.scope_check(noisy | adamw, b)["sgd"]["outcome"] == "unresolved"
+    got = velocity.scope_check(noisy | adamw, b)
+    assert got["sgd"]["outcome"] == "unresolved" and not got["sgd"]["replay_form"]
+    loose = sgd | {("sgd", 64): cell(1.0, 0.5, spread=1.0, seed=64)}  # a large drag read loosely: still a large drag
+    got = velocity.scope_check(loose | adamw, b)
+    assert got["sgd"]["outcome"] == "unresolved" and got["replay_forms"] == ["sgd"]
+    assert got["adamw"]["n_forecast"]["N64"] == pytest.approx(curve_["N64"])
     stalled = sgd | {("sgd", 64): cell(1.0, 1.1, seed=64)}
     got = velocity.scope_check(stalled | adamw, b)
     assert got["sgd"]["lower_rate"] and got["outcome"] == "lower the SGD rate"
@@ -228,3 +233,9 @@ def test_probe_items_are_the_clocks_items_with_a_positive_gap(corpus, tmp_path):
             want[k] += ins is not None and ins["gap"] > 0
     assert {k: len(v) for k, v in got.items()} == want and want[1] > 0
     assert all(x.paid and x.unpaid and x.prompt.startswith("P ") for v in got.values() for x in v)
+
+
+def test_m6_takes_v1_when_it_parts_from_the_b_forms():
+    assert velocity.m6({"G2": 1.2, "G16": 0.9}, {"G2": 1.0, "G16": 1.0})["target"] == "b_forms"
+    got = velocity.m6({"G2": 1.6, "G16": None}, {"G2": 1.0, "G16": 1.0})
+    assert got["parts"] and got["target"] == "V1" and got["log_gaps"]["G16"] is None

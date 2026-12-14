@@ -17,6 +17,7 @@ updates per unit is the one constant, fitted on development data, and only D2b's
 
 from __future__ import annotations
 
+import datetime
 import hashlib
 import math
 from collections.abc import Sequence
@@ -1249,10 +1250,12 @@ NOISE_BLOCKS = 8  # grpo.GradSums' blocks of updates: the jackknife's units
 JACK_Z = 1.895  # the noise scale's interval: 90%, on the log scale, Student's t with 7 degrees (8 blocks; round 6)
 
 
-def sgd_rate(run: object, family_a: dict, out=None) -> dict:
+def sgd_rate(run: object, family_a: dict, out=None, factor: float = 1.0, reason: str | None = None) -> dict:
     """Family B's SGD rate, one for every arm: from the measuring run (train --arm topk --top-k k_3 --k 8 --prompts 32
     --optimizer sgd --clip 0 --lr 0 --steps SGD_BATCHES, by this code), the geometric mean over its updates of the
-    rate that matches AdamW's first step (grpo.matched_rate, logged as matched_rate in steps.jsonl)."""
+    rate that matches AdamW's first step (grpo.matched_rate, logged as matched_rate in steps.jsonl), times factor:
+    the pilot's doubling or R0's halving (PROTOCOL.md section 4), each with its reason and its date. "rate" is the
+    rate in force, which v3_runs and velocity scope read; "matched" the geometric mean itself."""
     import json
     from pathlib import Path
 
@@ -1271,8 +1274,15 @@ def sgd_rate(run: object, family_a: dict, out=None) -> dict:
     rates = [r["matched_rate"] for r in rows if r.get("matched_rate")]
     if len(rates) != len(rows) or len(rows) != SGD_BATCHES:
         raise ValueError(f"{folder}: {len(rates)} rates over {len(rows)} updates, not {SGD_BATCHES}")
+    if factor <= 0 or (factor != 1.0 and not reason):
+        raise ValueError(f"a rate factor ({factor}) must be positive and, unless 1, carry its reason")
+    matched = float(np.exp(np.mean(np.log(rates))))
     result = {
-        "rate": float(np.exp(np.mean(np.log(rates)))),
+        "rate": matched * factor,
+        "matched": matched,
+        "factor": factor,
+        "reason": reason,
+        "dated": datetime.date.today().isoformat() if factor != 1.0 else None,
         "rates": rates,
         "log_sd": float(np.std(np.log(rates), ddof=1)),
         "provenance": provenance([folder / "config.json", folder / "steps.jsonl"]),
@@ -1539,6 +1549,8 @@ def main(argv: list[str] | None = None) -> None:
     r.add_argument("--run", required=True, help="the measuring run's folder")
     r.add_argument("--family-a", required=True, help="the family_a predictions file")
     r.add_argument("--out", required=True)
+    r.add_argument("--factor", type=float, default=1.0, help="times the matched rate: the pilot's 2, R0's 1/2 or 1/4")
+    r.add_argument("--reason", help="why the factor (required unless it is 1); written with its date")
     q = sub.add_parser("noise-scale", help="AdamW's predicted N curve, from the three measuring runs")
     q.add_argument("--runs", required=True, nargs="+", help="the measuring runs' folders (clock.noise_cells)")
     q.add_argument("--family-a", required=True, help="the family_a predictions file")
@@ -1555,8 +1567,8 @@ def main(argv: list[str] | None = None) -> None:
         import json
         from pathlib import Path
 
-        got = sgd_rate(a.run, json.loads(Path(a.family_a).read_text()), a.out)
-        print(f"SGD rate {got['rate']:.4g} (log-SD over batches {got['log_sd']:.3f})")
+        got = sgd_rate(a.run, json.loads(Path(a.family_a).read_text()), a.out, a.factor, a.reason)
+        print(f"SGD rate {got['rate']:.4g} = {got['factor']:g} x matched (log-SD over batches {got['log_sd']:.3f})")
         return
     files = curve.matching(a.files)
     if not files:

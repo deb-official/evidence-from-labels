@@ -324,6 +324,14 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
     noise |= {"dial_clock": [4.0, 3.0, 2.0, 1.0]}
     fb_n = tally.v3(planned, runs, ["c1"], fa, fc, None, noise)["family_b"]
     assert fb_n["BM"]["chosen"] is None and fb_n["BM"]["description"] is True  # forms within 1.5: no choice
+    assert fb_n["BN_curve"]["target"] == "b_curve" and fb_n["BN_curve"]["predicted"] == [1.5]
+    rows = {"N64": {"ratio": 1.9, "v_ratio": 2.6}, "N1024": {"ratio": 0.9, "v_ratio": 0.6}}
+    scope = {"replay_forms": ["sgd"], "sgd": {"ratios": rows}, "adamw": {"ratios": rows}}
+    scope["adamw"]["n_forecast"] = {"N64": 1.8, "N1024": 0.7}
+    fb_s = tally.v3(planned, runs, ["c1"], fa, fc, None, noise, scope)["family_b"]
+    assert fb_s["BN_curve"]["target"] == "replay" and fb_s["BN_curve"]["predicted"] == [1.8]
+    assert fb_s["BN_curve"]["b_curve"] == [1.5] and set(fb_s["BN_curve"]["chances"]) >= {"flat", "root", "curve"}
+    assert "replay" in fb_s["BN_sgd"]["errors"] and "replay" not in fb_s["BN"]["errors"]  # R0 added SGD's form only
     c = got["family_c"]
     assert c["divergence"]["r2"][1] <= 10 or c["divergence"]["r2"][1] == INF
     assert "C1" not in c and c["C1_description"]["runs"] == 1 and "family_d" not in got

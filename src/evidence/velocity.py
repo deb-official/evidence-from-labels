@@ -404,21 +404,26 @@ def ratio_row(point: float | None, se: float | None, form: float) -> dict:
 def scope_check(cells: dict, b: float) -> dict:
     """R0 (PROTOCOL.md section 4), with no model. cells: {(optimizer, N): replay_cell's numbers} for level k_3, G = 8
     and the base rate, both optimizers at N = 64, 256 and 1024 (raises otherwise). Every cell is read at 64 updates.
-    SGD: L pooled over the three cells (weights N; the first-order velocity does not depend on N), ρ_N = (L − D_256)/
-    (L − D_N), its interval from the same block dropped in every cell at once; form 1. AdamW: ρ_N = V(256)/V(N) is
-    reported as two factors, L(256)/L(N) against noise_curve(b)·√((1 − q0(256))/(1 − q0(N))) (a miss is "the b-curve's
-    premise fails at the start", not a drag), and (1 − D_256/L_256)/(1 − D_N/L_N) against 1, which R0 reads; the
-    cells' errors in quadrature. Outcomes per classify; an optimizer fails if any N fails, passes if both pass, else is
-    unresolved. Under SGD, L − D_64 not above 0 in every replicate asks for a lower rate. Also the noise drag's check
-    (D_64 − D_256)/(D_256 − D_1024), 4 if the drag goes as 1/N."""
-    from evidence.clock import N_SIZES, noise_curve
+    SGD: L pooled over the three cells (weights 1 : 1 : 4, the replies replayed: N = 64 holds four replays of 64; the
+    first-order velocity does not depend on N), ρ_N = (L − D_256)/(L − D_N), its interval from the same block dropped
+    in every cell at once; form 1. AdamW: ρ_N = V(256)/V(N) as two factors. L(256)/L(N) is AdamW's first-order N
+    forecast read from the replay (it holds the division by coordinate, the skipped updates, the clip and the first
+    steps); BN-curve's target, with the b-curve noise_curve(b)·√((1 − q0(256))/(1 − q0(N))) beside it. (1 − D_256/
+    L_256)/(1 − D_N/L_N) against 1 is what R0 reads; AdamW's drag per update does not fall with N while L does, so a
+    "failed" here forecasts an N curve steeper than the first-order one, not a defect. The cells' errors in
+    quadrature. Outcomes per classify; an optimizer fails if any N fails, passes if both pass, else is unresolved. An
+    optimizer's replay form is added when it fails, and also when it is unresolved with a point beyond SCOPE_FACTOR of
+    the form at some N (a large drag read loosely is still a large drag). Under SGD, L − D_64 at or below 0 at the
+    point or at its interval's lower end asks for a lower rate. Also the noise drag's check (D_64 − D_256)/(D_256 −
+    D_1024), 4 if the drag goes as 1/N."""
+    from evidence.clock import JACK_Z, N_SIZES, noise_curve
 
     need = [(o, n) for o in ("sgd", "adamw") for n in (64, 256, 1024)]
     if missing := [c for c in need if c not in cells]:
         raise ValueError(f"R0 needs a replay at every N under both optimizers; missing {missing}")
     out: dict = {"factor": SCOPE_FACTOR, "interval_factor": INTERVAL_FACTOR, "b": b}
     sgd = {n: cells[("sgd", n)] for n in (64, 256, 1024)}
-    weights = {n: float(n) for n in sgd}
+    weights = {64: 1.0, 256: 1.0, 1024: 4.0}  # replies x updates replayed (four replays of 64 at N = 64)
     total = sum(weights.values())
     pooled = sum(weights[n] * sgd[n]["L"] for n in sgd) / total
     blocks = len(sgd[256]["L_jack"])
@@ -434,8 +439,10 @@ def scope_check(cells: dict, b: float) -> dict:
         reps = [rho(pooled_j[j], sgd[256]["D_jack"][j], sgd[n]["D_jack"][j]) for j in range(blocks)]
         se = jack_se(reps) if None not in reps else None
         rows[f"N{n}"] = ratio_row(point, se, 1.0)
-    low = [pooled - sgd[64]["D"]] + [pooled_j[j] - sgd[64]["D_jack"][j] for j in range(blocks)]
-    out["sgd"] = {"pooled_L": pooled, "ratios": rows, "lower_rate": any(v <= 0 for v in low)}
+    low = pooled - sgd[64]["D"]
+    low_se = jack_se([pooled_j[j] - sgd[64]["D_jack"][j] for j in range(blocks)])
+    low_end = low - JACK_Z * low_se if low_se is not None else low
+    out["sgd"] = {"pooled_L": pooled, "ratios": rows, "net_64": [low, low_end], "lower_rate": low <= 0 or low_end <= 0}
     span = sgd[256]["D"] - sgd[1024]["D"]
     out["sgd"]["drag_check"] = {"observed": (sgd[64]["D"] - sgd[256]["D"]) / span if span else None, "if_1_over_N": 4.0}
     adam = {n: cells[("adamw", n)] for n in (64, 256, 1024)}
@@ -446,7 +453,7 @@ def scope_check(cells: dict, b: float) -> dict:
         f1 = base["L"] / c["L"] if c["L"] and base["L"] > 0 and c["L"] > 0 else None
         want1 = curve[f"N{n}"] * math.sqrt((1 - base["q0"]) / (1 - c["q0"]))
         se1 = math.hypot(jack_se(base["L_jack"]) or math.nan, jack_se(c["L_jack"]) or math.nan)
-        premise[f"N{n}"] = ratio_row(f1, se1 if math.isfinite(se1) else None, want1)
+        premise[f"N{n}"] = ratio_row(f1, se1 if math.isfinite(se1) else None, want1) | {"b_curve": curve[f"N{n}"]}
 
         def kept(x: dict) -> tuple[float | None, list[float | None]]:
             s0 = 1 - x["D"] / x["L"] if x["L"] else None
@@ -460,11 +467,17 @@ def scope_check(cells: dict, b: float) -> dict:
         rows[f"N{n}"] = ratio_row(f2, se2, 1.0)
         rows[f"N{n}"]["v_ratio"] = base["v_roll"] / c["v_roll"] if base["v_roll"] > 0 and c["v_roll"] > 0 else None
     out["adamw"] = {"ratios": rows, "b_curve_premise": premise}
+    out["adamw"]["n_forecast"] = {k: v["ratio"] for k, v in premise.items()}  # BN-curve's target (round 7)
     for opt in ("sgd", "adamw"):
         got = [r["outcome"] for r in out[opt]["ratios"].values()]
         out[opt]["outcome"] = (
             "failed" if "failed" in got else "passed" if all(g == "passed" for g in got) else "unresolved"
         )
+        far = [
+            r["ratio"] is not None and abs(math.log(r["ratio"] / r["form"])) > math.log(SCOPE_FACTOR)
+            for r in out[opt]["ratios"].values()
+        ]
+        out[opt]["replay_form"] = out[opt]["outcome"] == "failed" or (out[opt]["outcome"] == "unresolved" and any(far))
     outcomes = {out[o]["outcome"] for o in ("sgd", "adamw")}
     out["outcome"] = (
         "lower the SGD rate"
@@ -475,6 +488,7 @@ def scope_check(cells: dict, b: float) -> dict:
         if outcomes == {"passed"}
         else "unresolved"
     )
+    out["replay_forms"] = [o for o in ("sgd", "adamw") if out[o]["replay_form"]]
     out["branch"] = {
         "passed": "second-order check passed",
         "failed": "replay form",
@@ -482,6 +496,21 @@ def scope_check(cells: dict, b: float) -> dict:
         "lower the SGD rate": "halve the SGD rate (at most twice), then read again",
     }[out["outcome"]]
     return out
+
+
+M6_FACTOR = 1.5  # V1's ratios and the b-forms part when they differ by more than this at any level (round 7)
+
+
+def m6(v1: dict[str, float | None], b_forms: dict[str, float | None]) -> dict:
+    """M6, fixed before the runs: V1's ratios in the rewarded direction (across the dial or G, keyed as the b-forms
+    are) against the b-forms'. If they part by more than M6_FACTOR at any key, V1's are D2a's target and B1's noise
+    form; otherwise the b-forms stay. A key missing on either side cannot part."""
+    gaps = {
+        k: abs(math.log(v1[k] / b_forms[k])) if v1.get(k) and b_forms.get(k) and v1[k] > 0 and b_forms[k] > 0 else None
+        for k in b_forms
+    }
+    parts = any(g is not None and g > math.log(M6_FACTOR) for g in gaps.values())
+    return {"factor": M6_FACTOR, "log_gaps": gaps, "parts": parts, "target": "V1" if parts else "b_forms"}
 
 
 def drag(change: float, linear: float) -> float | None:
@@ -535,7 +564,8 @@ def main(argv: list[str] | None = None) -> None:
                 raise ValueError(f"{f}: a second replay for {key}")
             cells[key] = r
         noise = json.loads(Path(a.noise).read_text())
-        Path(a.out).write_text(json.dumps(scope_check(cells, noise["b"]), indent=1) + "\n")
+        got = scope_check(cells, noise["b"]) | {"sgd_rate": rates["sgd"]}
+        Path(a.out).write_text(json.dumps(got, indent=1) + "\n")
         return
     from evidence.lm import Policy
     from evidence.models import resolve

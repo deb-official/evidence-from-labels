@@ -452,6 +452,10 @@ def test_sgd_rate_is_the_geometric_mean_of_the_measuring_run_s_rates(tmp_path):
     )
     got = clock.sgd_rate(tmp_path, fa)
     assert got["rate"] == pytest.approx(1.0) and got["rates"] == rates
+    half = clock.sgd_rate(tmp_path, fa, factor=0.5, reason="R0: L - D_64 not above 0")
+    assert half["rate"] == pytest.approx(0.5) and half["matched"] == pytest.approx(1.0) and half["dated"]
+    with pytest.raises(ValueError, match="reason"):
+        clock.sgd_rate(tmp_path, fa, factor=2.0)
     (tmp_path / "config.json").write_text(json.dumps(config | {"lr": 5e-5}))
     with pytest.raises(ValueError, match="not the measuring run"):
         clock.sgd_rate(tmp_path, fa)

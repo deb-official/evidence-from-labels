@@ -386,41 +386,55 @@ SGD); the rate cross reads half the rate alone.
     (a measuring run is never resumed: GradSums refuses to write over saved gradients).
   - **R0, the scope check** (velocity.scope_check; level k_3, G = 8, the base rate, both optimizers at N = 64, 256 and
     1024; it refuses if one is missing).
-    - **SGD.** L is pooled over the three cells, weights in proportion to N (the first-order velocity does not depend
-      on N). ρ_N = (L − D_256)/(L − D_N), N = 64 and 1024, against 1. Its 90% interval: block j dropped in every
+    - **SGD.** L is pooled over the three cells, weights 1 : 1 : 4, the replies replayed (N = 64 holds four replays
+      of 64; the first-order velocity does not depend on N). ρ_N = (L − D_256)/(L − D_N), N = 64 and 1024, against 1. Its 90% interval: block j dropped in every
       replay of every cell at once, 8 replicates, on the log scale (Student's t, 7 degrees).
-    - **AdamW.** ρ_N = V_roll(256)/V_roll(N), as two factors: L(256)/L(N), against noise_curve(b)·√((1 − q0(256))/
-      (1 − q0(N))), and (1 − D_256/L_256)/(1 − D_N/L_N), against 1; the cells' errors in quadrature. R0 reads the
-      second. A miss of the first is recorded as "the b-curve's premise fails at the start", never as a drag, and adds
-      no form.
+    - **AdamW.** ρ_N = V_roll(256)/V_roll(N), as two factors; the cells' errors in quadrature. L(256)/L(N) is
+      AdamW's first-order N forecast, read from the replay: it holds the division by coordinate, the updates AdamW
+      skips, the clip and the first steps, with no premise of one noise ratio. It is BN-curve's target (below), with
+      the b-curve noise_curve(b)·√((1 − q0(256))/(1 − q0(N))) printed beside it. (1 − D_256/L_256)/(1 − D_N/L_N),
+      against 1, is what R0 reads. AdamW's drag per update does not fall with N while L does, so a "failed" here is a
+      forecast that AdamW's N curve is steeper than its first-order one, not a defect.
     - **Passed:** the point within 1.25 of the form and its interval within 1.5 of it, at both N. **Failed:** an
       interval wholly beyond 1.25 of the form; then the replay's ratios become that optimizer's fourth N form,
       "replay", read by BN or BN-SGD as flat and root are, its chance table added, and the claim is reworded before
       the runs: "the batch does not enter the mean step; its noise delays take-off by what the replayed steps say".
       **Unresolved** otherwise: that optimizer's N cells' measuring runs are doubled once and R0 read again; if still
-      unresolved, the forms stand, this file records "second-order check unresolved" with the intervals, and the claim
-      says "to first order in the rate; on the starting model the drag lies between x and y".
+      unresolved, this file records "second-order check unresolved" with the intervals, and the claim says "to first
+      order in the rate; on the starting model the drag lies between x and y". If, unresolved, a point lies beyond
+      1.25 of its form at either N, the replay form is added as under "failed" (a large drag read loosely is still a
+      large drag); otherwise the forms stand. velocity.scope_check's replay_forms names the optimizers that get it,
+      and tally reads it from predictions/velocity.json.
     - **The premise.** ρ_N forecasts T(N)/T(256) if the drag's share stays what it is over the first 64 updates. The
       share at updates 16, 32 and 64 is printed, and the mean path's own share (the replay of the cell's mean
       gradient, no noise). At second order the noise's drag is a drift per update whose share does not grow with t;
       the path's own curvature does, at every N alike. Nothing is extrapolated to the take-off.
-    - **The noise drag's check.** Under SGD, (D_64 − D_256)/(D_256 − D_1024) should be 4 (a drag of the form a + c/N);
-      and the twins, N = 64 at a quarter of the rate over 256 updates, N = 256 at the rate over 64 and N = 1024 at four
-      times the rate over 16, should give the same change (rate/N held fixed; velocity replay --horizon). If not, the
-      replay is reading something else, and the paper says so.
-    - **The rate.** If L − D_64 under SGD is not above 0 in every replicate, the SGD rate is halved (at most twice),
-      R0 is read again at the new rate, and the change is dated here.
+    - **The noise drag's check.** Under SGD, (D_64 − D_256)/(D_256 − D_1024) should be 4 (a drag of the form a + c/N).
+      The twins (N = 64 at a quarter of the rate over 256 updates, N = 256 at the rate over 64, N = 1024 at four times
+      the rate over 16; velocity replay --horizon) agree by construction under frozen gradients, up to non-Gaussian
+      terms: they check the replay's arithmetic only. The test of rate/N in training is the linear-rule arm,
+      b_sgd_n64_quarter.
+    - **The rate.** If L − D_64 under SGD is at or below 0 at the point or at its 90% interval's lower end, the SGD
+      rate is halved (at most twice), R0 is read again at the new rate, and the change is dated here: `python -m
+      evidence.clock sgd-rate ... --factor 0.5 --reason "..."` writes the rate in force into sgd_rate.json with the
+      matched rate, the factor, the reason and the date, and v3_runs and velocity scope read it. Halving the rate
+      also halves the drag's share at every N, and it leaves the rate no longer matched to AdamW's first step; the
+      paper says both. At a quarter of the matched rate the linear-rule arm runs at a sixteenth, and its horizon is
+      checked against its forecast take-off before the runs.
     - **Checks printed with it.** The pruning: on 32 items, the change at the first replay's last shadow over the kept
       candidates against all of them (the kept sets are fixed at the start; a long walk returns mass to dropped
       candidates, which understates the drag). The rounding: in the development dry run, marks 8 and 64 read once with
       the model in float32 as well (the probe reads B through the adapter in bfloat16, and `linear` is exact).
-  - V1's ratios in the rewarded direction across the dial and G are reported beside the b-forms; if they part from
-    the b-forms by more than 1.5 at any level, the paper says which the data follow.
+  - V1's ratios in the rewarded direction across the dial and G are reported beside the b-forms (velocity.m6). If they
+    part from the b-forms by more than 1.5 at any level, V1's ratios are D2a's target and B1's noise form; otherwise
+    the b-forms stay. Fixed here, before the runs.
   - Absolute take-off times from the replay (the nats to close over the replay's velocity, with no fitted constant)
     are not part of this lock; if they are forecast, it is in a dated addendum before the first training run.
 - **BN-curve**, a criterion: met if both of AdamW's observed N ratios lie within a factor of 1.5 of the curve's (a
-  censored median is not met). Its chance when flat, root, the count or the curve itself is the truth (5 seeds at
-  N = 64 and 256, 3 at 1024, per-run log-SD .3) is in noise_scale.json (clock.curve_chances). It puts the claim "from
+  censored median is not met). The curve is the replay's first-order forecast L(256)/L(N) (R0, above) once
+  predictions/velocity.json exists, with the b-curve beside it; the b-curve alone otherwise. Its chance when flat,
+  root, the count or the curve itself is the truth (5 seeds at N = 64 and 256, 3 at 1024, per-run log-SD .3) is
+  clock.curve_chances on that curve (in noise_scale.json for the b-curve). It puts the claim "from
   the starting model alone" on the N dial's form, not only on the dial's ratios.
 - **B1** (AdamW's G dial), **BN** (AdamW's N dial), **B1-SGD** and **BN-SGD**: each the form with the smallest sum of
   squared log errors over its observed ratios (tally.b1). A censored median is a lower bound at its own runs' last
