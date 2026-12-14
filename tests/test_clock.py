@@ -204,3 +204,23 @@ def test_the_paid_sets_are_the_dial_s(corpus):
             assert np.array_equal(sets[k], want), k
             seen += bool(want.any())
     assert seen
+
+
+def test_family_c_reads_the_sampled_replies(corpus, tmp_path, monkeypatch):
+    import gzip
+    import json
+
+    from evidence import curve
+
+    monkeypatch.setattr(clock, "WS", (1, 2, 3, 4))
+    path = tmp_path / "pass.jsonl.gz"
+    with gzip.open(path, "wt", encoding="utf-8") as f:
+        for x in curve.chosen("dev", "probe", "codiesp"):
+            ws = x.note.text.split()
+            samples = [' "' + " ".join(ws[: 1 + j % 4]) + '"' for j in range(8)]
+            f.write(
+                json.dumps({"note": x.note.id, "label": x.label, "spans": [], "logp": [], "samples": samples}) + "\n"
+            )
+    got = clock.family_c("codiesp", [path], steps=20, dt=0.1, out=tmp_path / "c.json")
+    assert got["replies"] > 0 and len(got["mass"]) == 4 and got["mass"] == sorted(got["mass"], reverse=True)
+    assert len(got["levels"]) == 4 and set(got["divergence"]) == {"b1.0_grpo", "b1.0_raw", "b4.0_grpo", "b4.0_raw"}

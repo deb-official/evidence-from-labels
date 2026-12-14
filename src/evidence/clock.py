@@ -465,3 +465,126 @@ def family_a(task: str, files: Sequence, L: int, gate: float, out=None) -> dict:
 
         Path(out).write_text(json.dumps(result, indent=1) + "\n")
     return result
+
+
+# -- the predictions commit: family C from a setting's passes ----------------------------------------------------------
+
+WS = tuple(range(4, 65, 2))  # the trap lengths read
+GAP = 0.10  # divergence: the trap share above the control's by this much
+
+
+def _divergence(
+    rewards: list[np.ndarray],
+    control: list[np.ndarray],
+    long: list[np.ndarray],
+    raw: bool,
+    steps: int,
+    dt: float,
+    seed: str,
+) -> float:
+    """The first time at which the mean over items of the trap set's mass, on paths over each item's sampled replies
+    (each of weight 1/n at the start), under the trap reward exceeds that under the control reward by GAP."""
+    shares = []
+    for which in (rewards, control):
+        total = np.zeros(steps + 1)
+        for i, (v, m) in enumerate(zip(which, long, strict=True)):
+            pi0 = np.full(len(v), 1 / len(v))
+            got = path(v, pi0, np.zeros(len(v)), {"long": m}, steps, rng_of(seed, i), dt=dt, draws=256, raw=raw)
+            total += got["long"]
+        shares.append(total / len(which))
+    t = reaches(np.arange(steps + 1) * dt, shares[0] - shares[1], GAP)
+    return math.inf if t is None else t
+
+
+def family_c(task: str, files: Sequence, bonus: float = 1.0, steps: int = 200, dt: float = 0.05, out=None) -> dict:
+    """Family C's levels and predictions from the setting's passes, on their sampled replies begun as yes: m(W), the
+    trap reward's length pull at each W, m*, the four levels, and at the level just above m* the divergence times
+    under b = bonus and b = 4 bonus, with group-standardized advantages and with raw rewards (rho_G, rho_R)."""
+    import gzip
+    import json
+
+    from evidence import curve, dials, score
+    from evidence.plant import words
+    from evidence.prompt import STARTED, parse
+
+    xs = {(x.note.id, x.label): x for x in curve.chosen("dev", "probe", task)}
+    replies = []  # per item: (item, texts, lengths, passed)
+    for f in files:
+        with gzip.open(f, "rt", encoding="utf-8") as fh:
+            for line in fh:
+                d = json.loads(line)
+                x = xs[d["note"], d.get("label", d.get("code"))]
+                texts = [STARTED + t for t in d.get("samples", [])]
+                if not texts:
+                    continue
+                parsed = [parse(t) for t in texts]
+                n = np.array([sum(len(words(q)) for q in r.quotes) for r in parsed], dtype=float)
+                ok = np.array([score.gate(r, x) for r in parsed])
+                replies.append((x, texts, n, ok))
+    total = sum(len(t) for _, t, _, _ in replies)
+    rng = rng_of("family_c", task)
+    masses, pulls = [], []
+    for w in WS:
+        masses.append(sum(int(((n >= w) & ok).sum()) for _, _, n, ok in replies) / total)
+        setting = {"trap_words": w, "trap_bonus": bonus}
+        r = [
+            np.array([score.reward("trap", x, t, dials.weights(x), setting=setting) for t in ts])
+            for x, ts, _, _ in replies
+        ]
+        pulls.append(
+            float(
+                np.mean(
+                    [length_pull(v[None, :], n[None, :], rng, 256) for v, (_, _, n, _) in zip(r, replies, strict=True)]
+                )
+            )
+        )
+    m_star = threshold(WS, pulls, masses)
+
+    def nearest(goal: float) -> int:
+        return min(WS, key=lambda w: abs(math.log(max(masses[WS.index(w)], 1e-9)) - math.log(goal)))
+
+    if m_star is not None and m_star > 0:
+        chosen = [nearest(m_star * f) for f in (10, 3, 1 / 3, 1 / 10)]  # from the most mass to the least
+        fallback = False
+    else:
+        chosen = [next((w for w in WS if masses[WS.index(w)] <= g), WS[-1]) for g in (0.10, 0.03, 0.01, 0.001)]
+        fallback = True
+    result = {
+        "task": task,
+        "bonus": bonus,
+        "replies": total,
+        "W": list(WS),
+        "mass": masses,
+        "pull": pulls,
+        "m_star": m_star,
+        "levels": chosen,
+        "fallback": fallback,
+    }
+    above = next((w for w in chosen if m_star is not None and masses[WS.index(w)] >= m_star), chosen[0])
+    long = [(n >= above) & ok for _, _, n, ok in replies]
+    control = [np.array([score.reward("plant", x, t, dials.weights(x)) for t in ts]) for x, ts, _, _ in replies]
+    times = {}
+    for b in (bonus, 4 * bonus):
+        setting = {"trap_words": above, "trap_bonus": b}
+        trap_r = [
+            np.array([score.reward("trap", x, t, dials.weights(x), setting=setting) for t in ts])
+            for x, ts, _, _ in replies
+        ]
+        for raw in (False, True):
+            times[b, raw] = _divergence(trap_r, control, long, raw, steps, dt, f"c/{b}/{raw}")
+
+    def ratio(raw: bool) -> float | None:
+        a, b = times[4 * bonus, raw], times[bonus, raw]
+        return a / b if 0 < b < math.inf and a < math.inf else None
+
+    result |= {
+        "rho_level": above,
+        "divergence": {f"b{b}_{'raw' if raw else 'grpo'}": v for (b, raw), v in times.items()},
+        "rho_G": ratio(False),
+        "rho_R": ratio(True),
+    }
+    if out is not None:
+        from pathlib import Path
+
+        Path(out).write_text(json.dumps(result, indent=1) + "\n")
+    return result
