@@ -11,6 +11,7 @@ import sys
 from fractions import Fraction
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from evidence import predict
@@ -471,6 +472,50 @@ def test_figure_1_s_right_half(made):
     assert (one["right"], one["higher"]) == ("agreement", "recall")
 
 
+def test_figure_1_s_segments_are_checked_pair_by_pair(made):
+    """The segments are computed from the predictions and the outcomes, and the tally must record each pair as they
+    give it: a pair record with a pair reversed, or with two pairs' settings swapped, stops the figure even though the
+    totals are unchanged; so do disagreement pairs that are not the segments."""
+    preds, tally, _, _, _ = made
+    outcomes, planned = runs_of()
+    record = tally["pair_record"]
+
+    def with_record(changed):
+        return {**tally, "pair_record": changed}
+
+    i = next(i for i, p in enumerate(record) if p["outcome"] != 0)
+    p = record[i]
+    a, b = p["pair"].split("|")
+    reversed_pair = {
+        **p,
+        "pair": f"{b}|{a}",
+        "outcome": -p["outcome"],
+        "calls": {m: None if c is None else -c for m, c in p["calls"].items()},
+    }
+    # two records of one pair in two settings that differ in outcome or calls, their settings swapped
+    k, m = next(
+        (k, m)
+        for k, q in enumerate(record)
+        for m, r in enumerate(record)
+        if q["pair"] == r["pair"]
+        and q["setting"] < r["setting"]
+        and (q["outcome"], q["calls"]) != (r["outcome"], r["calls"])
+    )
+    swapped = [dict(q) for q in record]
+    swapped[k]["setting"], swapped[m]["setting"] = record[m]["setting"], record[k]["setting"]
+    for changed in ([*record[:i], reversed_pair, *record[i + 1 :]], swapped):
+        with pytest.raises(SystemExit, match="the tally's pair record is not what the predictions and outcomes give"):
+            report_v2.figure_order(with_record(changed), preds, outcomes, planned)
+    v = tally["methods"]["correlation"]["against_score"]
+    others = {**v, "disagreement_pairs": [*v["disagreement_pairs"][1:], "toxicspans-Qwen3-4B:codes|plant"]}
+    changed = {
+        **tally,
+        "methods": {**tally["methods"], "correlation": {**tally["methods"]["correlation"], "against_score": others}},
+    }
+    with pytest.raises(SystemExit, match="the figure's contested pairs are not those of the tally's record"):
+        report_v2.figure_order(changed, preds, outcomes, planned)
+
+
 def test_figure_1_without_a_setting_that_dropped_out_and_with_seeds_the_tally_did_not_use():
     preds, tally, _ = build(short=(TL, "plant"))
     outcomes, planned = runs_of(short=(TL, "plant"))
@@ -485,6 +530,13 @@ def test_the_forms_of_numbers():
     # halves round away from zero: a share of counts exactly, a float as written (.285 is .28499999... in binary)
     assert [report_v2.decimals(x) for x in (Fraction(5, 8), 0.625, 0.285, -0.125)] == [".63", ".63", ".29", "−.13"]
     assert report_v2.decimals(0.2279275895682586, 3) == ".228"
+    # numpy's floats as Python's; a value that rounds to zero has no sign
+    assert report_v2.decimals(np.float64(0.285)) == ".29" and report_v2.percent(np.float64(0.285)) == "29%"
+    assert [report_v2.decimals(x, 3) for x in (-0.0004, -0.0005, 0.0004)] == [".000", "−.001", ".000"]
+    # a mean and a difference of values as written, exactly: (.285 + .286) / 2 = .2855 rounds up to .286
+    assert report_v2.average([0.285, 0.286]) == Fraction(2855, 10000)
+    assert report_v2.decimals(report_v2.average([0.285, 0.286]), 3) == ".286"
+    assert report_v2.written(0.3) - report_v2.written(0.1) == Fraction(1, 5)
     assert report_v2.word(4) == "four"
     with pytest.raises(SystemExit, match="a count of 0"):
         report_v2.word(0)
@@ -750,11 +802,14 @@ def test_the_share_s_numbers_from_the_committed_file():
         "x_share_plant": "46%",
         "x_share_corrupt": "31%",
         "x_share_plant_mean": ".691",  # plant750_s1-2 at update 150: (.6367 + .7458) / 2
-        # half-corrupted marks on the 252 of 500 examples whose marks its rule moves, its two runs pooled
+        # half-corrupted marks on the 252 of 500 validation examples whose marks its rule moves (marks its runs never
+        # paid for), its two runs pooled
         "x_moved_examples": "252",
+        "x_moved_of": "500",
         "x_moved_human": ".738",
         "x_moved_marks": ".015",
         "x_moved_human_start": ".207",
+        "x_moved_marks_start": ".013",
     }
 
 
@@ -771,10 +826,14 @@ def test_a_share_file_that_does_not_fit_stops_the_share_s_numbers(tmp_path):
 
     plant = kept["rewards"]["plant"]["updates"]["150"]
 
-    def with_moved(data, run, human):
-        """The share with one run's quote quality against the human marks, where the marks are moved, changed."""
+    def with_moved(data, run=None, of=None, **values):
+        """The share with one run's quote quality where the marks are moved (against the human marks, the moved ones)
+        after 150 updates changed, or the examples they are of."""
         moved = json.loads(json.dumps(data["rewards"]["corrupt50"]["moved"]))
-        moved["updates"]["150"]["runs"][run]["human"] = human
+        if run is not None:
+            moved["updates"]["150"]["runs"][run].update(values)
+        if of is not None:
+            moved["of"] = of
         return {**data, "rewards": {**data["rewards"], "corrupt50": {**data["rewards"]["corrupt50"], "moved": moved}}}
 
     for changed, match in (
@@ -809,7 +868,14 @@ def test_a_share_file_that_does_not_fit_stops_the_share_s_numbers(tmp_path):
             },
             "no quote quality of half-corrupted marks where its marks are moved",
         ),
-        (with_moved(kept, "corrupt50_s1", human=0.01), "the trained quotes match the human marks, not the moved ones"),
+        (with_moved(kept, "corrupt50_s1", human=0.01), "training took the quotes to the human marks instead"),
+        # above the moved marks, but it gained less against the human marks (.207 to .30) than against those (.013 to
+        # .29)
+        (
+            with_moved(kept, "corrupt50_s1", human=0.3, moved=0.29),
+            "training took the quotes to the human marks instead",
+        ),
+        (with_moved(kept, of=499), "are of 499, not the 500 examples of"),
     ):
         (root / report_v2.SHARE).write_text(json.dumps(changed))
         with pytest.raises(SystemExit, match=match):
@@ -817,6 +883,15 @@ def test_a_share_file_that_does_not_fit_stops_the_share_s_numbers(tmp_path):
     (root / report_v2.SHARE).write_text(json.dumps(kept))
     set_eval(root, "plant750_s1", predict.STEPS, 0.9)  # the label reward's long runs now average above its runs
     with pytest.raises(SystemExit, match="average below its runs in Table 2"):
+        report_v2.share_numbers(root)
+    root = explore_tree(tmp_path)
+    set_eval(root, "plant750_s1", 50, 0.9)  # at update 50, the label reward's mean above the human-marks reward's
+    with pytest.raises(SystemExit, match="label reward's mean stayed below the human-marks reward's after update 0"):
+        report_v2.share_numbers(root)
+    root = explore_tree(tmp_path)
+    config = report_v2.run_folder(root, "plant750_s2") / "config.json"
+    config.write_text(json.dumps({**json.loads(config.read_text()), "steps": 150}))  # not a run of 750 updates
+    with pytest.raises(SystemExit, match="their two runs of 750 updates"):
         report_v2.share_numbers(root)
 
 
@@ -832,10 +907,31 @@ def test_the_paper_s_sentences_on_the_exploratory_study_are_checked(tmp_path):
 
     lacking = {**kept, "methods": {m: v for m, v in kept["methods"].items() if m != "bar"}}
     plant = kept["pass_fail"]["score"]["plant"]
+    # a bar whose values (and so its numbers and calls) are lower than the starting model's quotes
+    idx = predict.draws(len(kept["items"]), f"{predict.SEED}/codiesp")
+    lower = {r: [None if v is None else v - 0.2 for v in vs] for r, vs in bar["values"].items()}
+    score = kept["methods"]["score"]
     for changed, match in (
         (lacking, "no bar or no pass/fail calls"),
         ({k: v for k, v in kept.items() if k != "pass_fail"}, "no bar or no pass/fail calls"),
-        ({**kept, "methods": {**kept["methods"], "bar": {**bar, "numbers": {"bar": 0.3}}}}, "starting level"),
+        (
+            {
+                **kept,
+                "methods": {**kept["methods"], "bar": {**bar, "values": lower, **predict.method_calls(lower, idx)}},
+            },
+            "starting level",
+        ),
+        (  # numbers that are not what the values give: the bar's, or one of the score's (Table 2 would print it)
+            {**kept, "methods": {**kept["methods"], "bar": {**bar, "numbers": {"bar": 0.3}}}},
+            "bar's numbers or calls are not what its values give",
+        ),
+        (
+            {
+                **kept,
+                "methods": {**kept["methods"], "score": {**score, "numbers": {**score["numbers"], "description": 0.3}}},
+            },
+            "score's numbers or calls are not what its values give",
+        ),
         (
             {
                 **kept,

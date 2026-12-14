@@ -129,13 +129,24 @@ def signed(s: str) -> str:
 
 
 def exact(x: float | Fraction | Decimal) -> Decimal:
-    """x as a decimal: a fraction of counts exactly (to 28 digits), a float by its shortest form, so that a value
+    """x as a decimal: a fraction exactly (to 28 digits), a float (numpy's too) by its shortest form, so that a value
     such as .285 rounds as written."""
     if isinstance(x, Decimal):
         return x
     if isinstance(x, Fraction):
         return Decimal(x.numerator) / Decimal(x.denominator)
-    return Decimal(repr(x))
+    return Decimal(repr(float(x)))
+
+
+def written(x: float) -> Fraction:
+    """A float as written, by its shortest form (.285 as 57/200), exactly: for means and differences of values."""
+    return Fraction(repr(float(x)))
+
+
+def average(values) -> Fraction:
+    """The mean of values as written (written), exactly, so that it rounds as the mean of the written values does."""
+    values = list(values)
+    return sum((written(v) for v in values), Fraction(0)) / len(values)
 
 
 def rounded(x: float | Fraction | Decimal, k: int) -> str:
@@ -144,8 +155,11 @@ def rounded(x: float | Fraction | Decimal, k: int) -> str:
 
 
 def decimals(x: float | Fraction, k: int = 2) -> str:
-    """k decimals, without a leading zero: .79, 1.00, −.05 (halves rounded away from zero, as in percent)."""
+    """k decimals, without a leading zero: .79, 1.00, −.05 (halves rounded away from zero, as in percent); a value
+    that rounds to zero has no sign."""
     s = rounded(x, k)
+    if s.startswith("-") and not s.strip("-0."):
+        s = s[1:]
     return signed(s.replace("0.", ".", 1) if s.lstrip("-").startswith("0.") else s)
 
 
@@ -543,9 +557,10 @@ def figure_order(tally: dict, preds: dict[str, dict], cells: predict.Cells, plan
     the values that the tally used, predict.seeds_used; its pass/fail call as the tally recorded it, none for the
     verdict-only reward; whether training separated it from the verdict-only reward), and the segments: the separated
     pairs that the score and agreement over all candidates order differently (a predicted tie is an order), each with
-    the measure that was right and the reward that agreement orders higher (none for its predicted tie). Checked
-    against the tally: the seeds it used, and its record of agreement against the score (Table 3's contested
-    columns)."""
+    the measure that was right and the reward that agreement orders higher (none for its predicted tie). The segments
+    are computed here, from the predictions' calls and the outcomes of the cells the tally used, and checked against
+    the tally: the seeds it used, each pair's outcome and calls in its pair record, and its record of agreement against
+    the score (the disagreement pairs, those of each setting, and the totals)."""
     lists = order_lists(tally)
     try:
         used, seeds = predict.seeds_used(cells, lists, planned)
@@ -554,8 +569,11 @@ def figure_order(tally: dict, preds: dict[str, dict], cells: predict.Cells, plan
     if any(seeds[s] != tally["seeds"].get(s) for s in lists):
         raise SystemExit("the outcomes and the run list do not give the seeds that the tally used")
     record = tally["pass_fail"]["settings"]
+    paired = {(p["setting"], *p["pair"].split("|")): p for p in tally["pair_record"]}
     out: dict[str, dict] = {}
     right = {"score": 0, "agreement": 0, "neither": 0}
+    each: dict[str, dict[str, int]] = {}  # per setting: the segments, and those the score and agreement were right on
+    keys = []  # the segments as the tally names its disagreement pairs, setting:a|b
     for s, rewards in lists.items():
         if not seeds[s]["in_tally"]:
             continue  # a setting that dropped out has no panel
@@ -578,15 +596,26 @@ def figure_order(tally: dict, preds: dict[str, dict], cells: predict.Cells, plan
                 }
             )
         segments = []
-        for pair in tally["pair_record"]:
-            by_score, by_measure = pair["calls"]["score"], pair["calls"][FIGURE_MEASURE]
-            if pair["setting"] != s or pair["outcome"] == 0 or None in (by_score, by_measure) or by_score == by_measure:
+        each[s] = {"pairs": 0, "score_right": 0, "method_right": 0}
+        for a, b in itertools.combinations(rewards, 2):
+            o = predict.outcome(list(used[s, a].values()), list(used[s, b].values()), RULE)
+            by_score = predict.pair_call(methods["score"]["pairs"], a, b)
+            by_measure = predict.pair_call(methods[FIGURE_MEASURE]["pairs"], a, b)
+            pair = paired.get((s, a, b))
+            if pair is None or (pair["outcome"], pair["calls"]["score"], pair["calls"][FIGURE_MEASURE]) != (
+                o,
+                by_score,
+                by_measure,
+            ):
+                raise SystemExit(f"{s}: {a}|{b}: the tally's pair record is not what the predictions and outcomes give")
+            if o == 0 or None in (by_score, by_measure) or by_score == by_measure:
                 continue
-            a, b = pair["pair"].split("|")
-            who = (
-                "score" if by_score == pair["outcome"] else "agreement" if by_measure == pair["outcome"] else "neither"
-            )
+            who = "score" if by_score == o else "agreement" if by_measure == o else "neither"
             right[who] += 1
+            each[s]["pairs"] += 1
+            each[s]["score_right"] += who == "score"
+            each[s]["method_right"] += who == "agreement"
+            keys.append(f"{s}:{a}|{b}")
             segments.append({"a": a, "b": b, "right": who, "higher": {1: a, -1: b, 0: None}[by_measure]})
         base = used[s, predict.BASELINE]
         out[s] = {
@@ -597,10 +626,14 @@ def figure_order(tally: dict, preds: dict[str, dict], cells: predict.Cells, plan
             "segments": segments,
         }
     v = (tally["methods"].get(FIGURE_MEASURE) or {}).get("against_score")
-    if v is not None and (sum(right.values()), right["score"], right["agreement"]) != (
-        v["pairs"],
-        v["score_right"],
-        v["method_right"],
+    if v is not None and (
+        (sum(right.values()), right["score"], right["agreement"]) != (v["pairs"], v["score_right"], v["method_right"])
+        or sorted(keys) != sorted(v["disagreement_pairs"])
+        or any(
+            each.get(s, {"pairs": 0, "score_right": 0, "method_right": 0})
+            != {k: mine[k] for k in ("pairs", "score_right", "method_right")}
+            for s, mine in v.get("per_setting", {}).items()
+        )
     ):
         raise SystemExit("the figure's contested pairs are not those of the tally's record of agreement")
     return out
@@ -744,6 +777,18 @@ def run_eval(root: Path, run: str, step: int) -> dict:
     return at[0]
 
 
+def dev_curve(root: Path, run: str) -> dict[int, float]:
+    """A run's dev quote quality at each update it was evaluated at, from its committed log."""
+    rows = [json.loads(x) for x in (run_folder(root, run) / "evals.jsonl").read_text().splitlines() if x.strip()]
+    out: dict[int, float] = {}
+    for e in rows:
+        if e.get("split") == "dev":
+            if e["step"] in out:
+                raise SystemExit(f"{run}: two dev evaluations at update {e['step']}")
+            out[e["step"]] = e["quote_f1"]
+    return out
+
+
 def development(root: Path, lock: dict) -> tuple[dict[str, dict[int, float]], dict[tuple[str, int], str]]:
     """The development order's values (DEVELOPMENT, checked against lock.json): each reward's value by seed, and the
     run of each reward and seed."""
@@ -781,7 +826,7 @@ def exploratory(root: Path = ROOT) -> dict[str, str]:
         raise SystemExit(f"the development runs start at {len(starts)} levels, not one")
     start = starts.pop()
     vals = {r: list(cells[r].values()) for r in cells}
-    mean = {r: sum(v) / len(v) for r, v in vals.items()}
+    mean = {r: average(v) for r, v in vals.items()}
     pairs = list(itertools.combinations(TABLE2, 2))
     out = {k: predict.outcome(vals[k[0]], vals[k[1]]) for k in pairs}
     separated = [k for k in pairs if out[k] != 0]
@@ -815,6 +860,14 @@ def exploratory(root: Path = ROOT) -> dict[str, str]:
             f"{EXPLORE}: made at code id {pred['provenance']['code']}, not the lock's {lock['code']} {COVERS}"
         )
     methods = pred["methods"]
+    # each method's numbers and calls, computed again from its values with the predictions' own draws
+    idx = predict.draws(len(pred["items"]), f"{predict.SEED}/{predict.task_of(pred)}")
+    for m in ("score", "correlation", "agreement", "rerank16", "bar"):
+        if m in methods:  # (without the bar the pass/fail calls below stop the report)
+            stored = {"numbers": methods[m]["numbers"], "pairs": methods[m]["pairs"]}
+            now = predict.method_calls(methods[m]["values"], idx)
+            if json.dumps(now, sort_keys=True) != json.dumps(stored, sort_keys=True):
+                raise SystemExit(f"{EXPLORE}: {m}'s numbers or calls are not what its values give")
 
     def record(m: str) -> tuple[int, int, int]:
         """Of the pairs: those m can order; of the separated, those it can order and those it orders right."""
@@ -876,9 +929,9 @@ def exploratory(root: Path = ROOT) -> dict[str, str]:
     against = {r: predict.outcome(vals[r], vals[predict.BASELINE]) for r in calls}
     if any(against[r] not in (0, c) for r, c in calls.items()):
         raise SystemExit("a pass/fail call on a reward that training separated is wrong: Section 3 says all were right")
-    n["x_pf_cases"] = WORDS[sum(o != 0 for o in against.values())]
-    n["x_fail_below_brevity"] = decimals(score[predict.BASELINE] - score["brevity"], 3)
-    n["x_fail_below_start"] = decimals(start - score["brevity"], 2)
+    n["x_pf_cases"] = word(sum(o != 0 for o in against.values()))
+    n["x_fail_below_brevity"] = decimals(written(score[predict.BASELINE]) - written(score["brevity"]), 3)
+    n["x_fail_below_start"] = decimals(written(start) - written(score["brevity"]), 2)
     # the trial run: each reward's lowest-seed run at TRIAL_STEP, which orders every pair (no ties among these values)
     trial = {r: run_eval(root, runs[r, min(cells[r])], predict.TRIAL_STEP)["quote_f1"] for r in TABLE2}
     if len(set(trial.values())) != len(trial):
@@ -926,6 +979,9 @@ def exploratory(root: Path = ROOT) -> dict[str, str]:
                 len(welch) < len(separated) and all("brevity" in k for k in welch)
             ),
             "Section 3: verdict-only training ends above the starting level": mean[predict.BASELINE] > start,
+            "Section 3: brevity is the one reward that training separated below the verdict-only reward": (
+                [r for r in calls if against[r] == -1] == ["brevity"]
+            ),
             "Section 3: brevity scores below the verdict-only reward and the starting level": (
                 score["brevity"] < min(score[predict.BASELINE], start)
             ),
@@ -947,8 +1003,10 @@ def share_numbers(root: Path = ROOT) -> dict[str, str]:
     """The share's numbers (x_share_, x_sharet_ and x_moved_ keys; exploratory, CodiEsp with Qwen3-4B), from
     evidence.share's output (SHARE): per reward, its runs, the share of examples where it has a preference, and the
     share of those whose greedy quote is one of its preferred passages at updates 0 and predict.STEPS (its runs
-    pooled); where half-corrupted marks' rule moves the marks, its replies' quote quality against the human marks and
-    the moved ones; the label reward's runs of the share at predict.STEPS, from their logs."""
+    pooled); on the validation examples where half-corrupted marks' rule moves the marks (marks its runs never paid
+    for: they moved marks on training notes), its replies' quote quality against the human marks and the moved ones;
+    from the logs of the human-marks and label rewards' runs of 750 updates, the label reward's mean at predict.STEPS
+    and the two rewards' means at every evaluation."""
     data = json.loads((root / SHARE).read_text())
     lock = json.loads((root / "protocol" / "v2" / "lock.json").read_text())
     if data["task"] != "codiesp":
@@ -974,20 +1032,34 @@ def share_numbers(root: Path = ROOT) -> dict[str, str]:
     n["x_share_plant"], n["x_share_corrupt"] = n["x_sharet_end_plant"], n["x_sharet_end_corrupt"]
     # the human-marks and label rewards' runs are of 750 updates, read at update STEPS: the label reward's mean there
     runs = {r: sorted(v["updates"][end]["runs"]) for r, v in data["rewards"].items()}
-    steps = {run: json.loads((run_folder(root, run) / "config.json").read_text())["steps"] for run in runs["plant"]}
+    steps = {
+        run: json.loads((run_folder(root, run) / "config.json").read_text())["steps"]
+        for r in ("human", "plant")
+        for run in runs[r]
+    }
     long = [run_eval(root, run, predict.STEPS)["quote_f1"] for run in runs["plant"]]
-    n["x_share_plant_mean"] = decimals(sum(long) / len(long), 3)
+    n["x_share_plant_mean"] = decimals(average(long), 3)
     plant = development(root, lock)[0]["plant"].values()
+    # Section 3: in these longer runs the label reward's mean stays below the human-marks reward's after update 0
+    curves = {run: dev_curve(root, run) for r in ("human", "plant") for run in runs[r]}
+    shared_steps = sorted(set.intersection(*(set(c) for c in curves.values())) - {0})
+    means = {r: {u: average(curves[run][u] for run in runs[r]) for u in shared_steps} for r in ("human", "plant")}
     # half-corrupted marks, where their rule moves the marks: its replies against the human marks and the moved ones
     moved = data["rewards"]["corrupt50"].get("moved")
     if moved is None or set(moved["updates"]) != {"0", end}:
         raise SystemExit(f"{SHARE}: no quote quality of half-corrupted marks where its marks are moved, at 0 and {end}")
     if any(set(u["runs"]) != set(runs["corrupt50"]) for u in moved["updates"].values()):
         raise SystemExit(f"{SHARE}: half-corrupted marks' moved examples are not read on its runs of the share")
-    after = moved["updates"][end]
-    n["x_moved_examples"] = str(moved["examples_moved"])
+    after, before = moved["updates"][end], moved["updates"]["0"]
+    examples = len(json.loads((root / EXPLORE).read_text())["items"])
+    if moved["of"] != examples:
+        raise SystemExit(
+            f"{SHARE}: half-corrupted marks' moved examples are of {moved['of']}, not the {examples} "
+            f"examples of {EXPLORE}"
+        )
+    n["x_moved_examples"], n["x_moved_of"] = str(moved["examples_moved"]), str(moved["of"])
     n["x_moved_human"], n["x_moved_marks"] = decimals(after["human"], 3), decimals(after["moved"], 3)
-    n["x_moved_human_start"] = decimals(moved["updates"]["0"]["human"], 3)
+    n["x_moved_human_start"], n["x_moved_marks_start"] = decimals(before["human"], 3), decimals(before["moved"], 3)
     least = sorted(ends, key=ends.get)
     hold(
         {
@@ -997,18 +1069,24 @@ def share_numbers(root: Path = ROOT) -> dict[str, str]:
             == {"plant", "corrupt50"},
             "Section 5: half-corrupted marks end in their preferred quotes least": least[0] == "corrupt50"
             and ends[least[0]] < ends[least[1]],
-            "Section 5: where its marks are moved, the trained quotes match the human marks, not the moved ones": all(
-                v["human"] > v["moved"] for v in after["runs"].values()
+            "Section 5: where its rule moves the marks, training took the quotes to the human marks instead: in each "
+            "run, quote quality against the human marks rose, above that against the moved marks, and by more": all(
+                after["runs"][run]["human"] > max(before["runs"][run]["human"], after["runs"][run]["moved"])
+                and after["runs"][run]["moved"] - before["runs"][run]["moved"]
+                < after["runs"][run]["human"] - before["runs"][run]["human"]
+                for run in runs["corrupt50"]
             ),
             "Appendix, the share's table: its rewards are the human-marks, exact-match and label rewards, "
             "half-corrupted marks and brevity": set(runs) == {"human", "exact", "plant", "corrupt50", "brevity"},
             "Appendix, the share's table: the human-marks and label rewards' runs are their two runs of 750 updates": (
-                all(len(runs[r]) == 2 for r in ("human", "plant"))
-                and runs["human"] == ["human750_s1", "human750_s2"]
+                runs["human"] == ["human750_s1", "human750_s2"]
+                and runs["plant"] == ["plant750_s1", "plant750_s2"]
                 and set(steps.values()) == {750}
             ),
+            "Section 3: in the longer runs the label reward's mean stayed below the human-marks reward's after update "
+            "0": bool(shared_steps) and all(means["plant"][u] < means["human"][u] for u in shared_steps),
             "Appendix, the share's table: the label reward's runs there average below its runs in Table 2": (
-                sum(long) / len(long) < sum(plant) / len(plant)
+                average(long) < average(plant)
             ),
             "Appendix, the share's table: brevity's runs are its seeds 3 to 6": (
                 runs["brevity"] == [f"brevity_s{k}" for k in range(3, 7)]
@@ -1045,6 +1123,11 @@ def main(argv: list[str] | None = None) -> None:
         if twice := sorted(numbers.keys() & more.keys()):
             raise SystemExit(f"keys given twice: {', '.join(twice)}")
         numbers.update(more)
+    if numbers["x_moved_of"] != numbers["lk_examples_codiesp"]:  # the appendix's "252 of the 500 examples"
+        raise SystemExit(
+            f"{SHARE}: the moved marks are of {numbers['x_moved_of']} examples, not the exploratory "
+            f"study's {numbers['lk_examples_codiesp']}"
+        )
     figures = {"order": figure_order(tally, preds, predict.read_outcomes(a.outcomes), predict.planned_runs(a.planned))}
     files = {
         a.out / "numbers.json": dump(dict(sorted(numbers.items()))),
