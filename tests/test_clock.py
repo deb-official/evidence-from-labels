@@ -160,3 +160,31 @@ def test_the_length_pull_and_the_threshold():
 def test_chance_rates_are_low_without_the_dial_and_high_for_the_clock():
     got = clock.chance_rates([4.0, 2.7, 1.8, 1.0], sims=2000)
     assert got["no_dependence"] < 0.01 and got["the_clock"] > 0.5 and got["order_only"] < got["the_clock"]
+
+
+def test_family_a_reads_passes_and_predicts_every_form(corpus, tmp_path):
+    import gzip
+    import json
+
+    from evidence import curve
+
+    path = tmp_path / "pass.jsonl.gz"
+    with gzip.open(path, "wt", encoding="utf-8") as f:
+        for x in curve.chosen("dev", "probe", "codiesp"):
+            found = curve.candidates(x.note.text, 4)
+            logp = [-1.0 - 0.5 * i for i in range(len(found))]
+            row = {"note": x.note.id, "label": x.label, "spans": [[a, b] for a, b, _ in found], "logp": logp}
+            f.write(json.dumps(row) + "\n")
+    got = clock.family_a("codiesp", [path], 4, gate=0.9, out=tmp_path / "pred.json")
+    assert got["items"] > 0 and len(got["levels"]) == 4
+    assert set(got["F"]) == set(clock_grid()) and json.loads((tmp_path / "pred.json").read_text())["L"] == 4
+    for k in got["levels"]:
+        level = got["per_level"][str(k)] if isinstance(next(iter(got["per_level"])), str) else got["per_level"][k]
+        assert 0 < level["s_max"] <= 1 and level["tau_log"] >= 0
+    assert got["ratios_tau_log"][-1] in (1.0, None)
+
+
+def clock_grid():
+    from evidence import regime
+
+    return regime.GRID

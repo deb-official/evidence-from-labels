@@ -355,3 +355,98 @@ def chance_rates(
     for name, draw in nulls.items():
         out[name] = float(np.mean([met(draw()) for _ in range(sims)]))
     return out
+
+
+# -- the predictions commit: family A from a setting's passes ----------------------------------------------------------
+
+COUNT = 35.0  # winning groups for even odds of take-off (arXiv 2611.26084's abstract)
+YES_GROUPS = 16.0  # groups per update on yes items: half of the 32 items of an update
+
+
+def item_inputs(lp: np.ndarray, paid: np.ndarray) -> dict[str, float] | None:
+    """One item's inputs to the per-item clocks, for a paid set of candidates: the gap (log pi_0 of the most probable
+    unpaid candidate less the most probable paid one's), the paid set's log-odds among the candidates, the collision
+    probabilities inside and outside it, and the chance that a group of K samples from pi_0 holds a paid candidate (on
+    the model's own, unnormalized, mass). None if every candidate or none is paid."""
+    if paid.all() or not paid.any():
+        return None
+    p = np.exp(lp - lp.max())
+    p /= p.sum()
+    P = float(p[paid].sum())
+    inside, outside = p[paid] / P, p[~paid] / (1 - P)
+    m = min(float(np.exp(lp)[paid].sum()), 1.0)
+    return {
+        "gap": float(lp[~paid].max() - lp[paid].max()),
+        "logit": math.log(P / (1 - P)),
+        "collisions": float(inside @ inside + outside @ outside),
+        "win": 1 - (1 - m) ** K,
+    }
+
+
+def family_a(task: str, files: Sequence, L: int, gate: float, out=None) -> dict:
+    """Family A's levels and predictions from the setting's passes: each grid k's mean first-order term and score
+    (regime.levels' inputs, the topk arm scored by dials as training pays it), the levels, and per level the log clock's
+    take-off tau (gate rate held at `gate`), the linear clock's and the pooled count's, with their ratios to the densest
+    level's and the chance rates of D2a."""
+    import gzip
+    import json
+
+    from evidence import curve, dials, regime
+
+    extra = {f"topk{k}": dials.topk(f"{k},{L}") for k in regime.GRID}
+    xs = {(x.note.id, x.label): x for x in curve.chosen("dev", "probe", task)}
+    cand = curve.Rewards(task, "dev", extra)
+    per_k: dict[int, dict[str, list]] = {k: {"F": [], "Q": [], "inputs": []} for k in regime.GRID}
+    n_items = 0
+    for f in files:
+        with gzip.open(f, "rt", encoding="utf-8") as fh:
+            for line in fh:
+                d = json.loads(line)
+                got = regime.read_candidates(d, xs[d["note"], d.get("label", d.get("code"))], cand)
+                if got is None:
+                    continue
+                n_items += 1
+                lp, scored = got
+                s = scored["human"][0]
+                for k in regime.GRID:
+                    v = scored[f"topk{k}"][0]
+                    paid = v >= 1 - 1e-12
+                    per_k[k]["F"].append(curve.curve(lp, v, s, (0.0,)).slope)
+                    p = np.exp(lp - lp.max())
+                    p /= p.sum()
+                    per_k[k]["Q"].append(float(p[paid] @ s[paid] / p[paid].sum()) if paid.any() else float(p @ s))
+                    per_k[k]["inputs"].append(item_inputs(lp, paid) if paid.any() else "uncut")
+    F = {k: float(np.mean(v["F"])) for k, v in per_k.items()}
+    Q = {k: float(np.mean(v["Q"])) for k, v in per_k.items()}
+    chosen = regime.levels(F, Q)
+    result: dict = {"task": task, "L": L, "gate": gate, "items": n_items, "F": F, "Q": Q, **chosen, "per_level": {}}
+    for k in chosen["levels"]:
+        rows = per_k[k]["inputs"]
+        cut = [r for r in rows if r != "uncut"]
+        s_max = len(cut) / len(rows)
+        ins = [r for r in cut if r is not None]
+        paid0 = len(cut) - len(ins)  # every candidate paid: paid from the start
+        gap = np.array([r["gap"] for r in ins] + [0.0] * paid0)
+        logit = np.array([r["logit"] for r in ins] + [10.0] * paid0)
+        coll = np.array([r["collisions"] for r in ins] + [1.0] * paid0)
+        t_log = log_times(gap, logit, gate=lambda t: gate)
+        t_lin = linear_times(gap, logit, coll)
+        result["per_level"][k] = {
+            "s_max": s_max,
+            "tau_log": share_take_off(t_log, s_max),
+            "tau_linear": share_take_off(t_lin, s_max),
+            "count_updates": count_take_off(np.array([r["win"] for r in ins] or [0.0]), YES_GROUPS, COUNT),
+            "item_times_log": t_log.tolist(),
+        }
+    dense = result["per_level"][chosen["levels"][-1]]
+    for form in ("tau_log", "tau_linear", "count_updates"):
+        base = dense[form]
+        ok = 0 < base < math.inf
+        result[f"ratios_{form}"] = [result["per_level"][k][form] / base if ok else None for k in chosen["levels"]]
+    finite = all(r is not None and math.isfinite(r) for r in result["ratios_tau_log"])
+    result["chance_rates"] = chance_rates(result["ratios_tau_log"]) if finite else None
+    if out is not None:
+        from pathlib import Path
+
+        Path(out).write_text(json.dumps(result, indent=1) + "\n")
+    return result
