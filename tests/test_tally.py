@@ -155,9 +155,19 @@ def test_divergence_needs_a_held_lead():
     assert tally.divergence({0: 0.1, 10: 0.1, 20: 0.1, 30: 0.25, 40: 0.3}, control) == INF  # too few evaluations left
 
 
-def test_c1_counts_sign_consistent_runs_against_an_exact_null():
-    row = {"control": 0.2, "S1": 0.1, "S2": 0.15, "R1": 0.5, "R2": 0.4}
-    got = tally.c1({1: row, 2: row, 3: row}, ["S1", "S2"], ["R1", "R2"])
-    assert got["count"] == 12 and got["runs"] == 12 and got["p"] < 0.05 and got["critical"] <= 12
-    null = {s: {"control": 0.3, "S1": 0.4, "S2": 0.1, "R1": 0.2, "R2": 0.5} for s in (1, 2, 3)}
-    assert tally.c1(null, ["S1", "S2"], ["R1", "R2"])["p"] > 0.2
+def test_c1_pairs_each_level_with_the_control_at_its_own_w_and_holds_its_size_without_an_effect():
+    import numpy as np
+
+    down, up = ["S1", "S2"], ["R1", "R2"]
+    good = {(s, lv): ((0.01, 0.02) if lv in down else (0.5, 0.3)) for s in (1, 2, 3) for lv in down + up}
+    got = tally.c1(good, down, up)
+    assert (
+        got["count"] == 12 and got["runs"] == 12 and got["p"] == pytest.approx(0.5**12) and got["critical"] == 10
+    )  # P(>= 10) = .019, P(>= 9) = .073
+    rng = np.random.default_rng(0)
+    rejects = 0
+    for _ in range(400):  # no effect: each level's share and the control's at the same W drawn alike
+        base = {"S1": 0.01, "S2": 0.005, "R1": 0.4, "R2": 0.2}
+        pairs = {(s, lv): tuple(base[lv] * np.exp(rng.normal(0, 0.3, 2))) for s in (1, 2, 3) for lv in down + up}
+        rejects += tally.c1(pairs, down, up)["p"] <= 0.05
+    assert rejects / 400 < 0.06
