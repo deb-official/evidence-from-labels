@@ -145,3 +145,19 @@ def test_ratio_intervals_cover_the_ratio_and_reach_inf_when_censored():
     t[1][5] = t[1][4] = t[1][3] = INF  # three of five censored: the median is censored
     (lo, hi), _ = tally.ratio_intervals(t, [1, 64], 64, "t", draws=2000)
     assert hi == INF
+
+
+def test_divergence_needs_a_held_lead():
+    control = {0: 0.1, 10: 0.1, 20: 0.1, 30: 0.1, 40: 0.1}
+    # the lead is .05 at 10 and .2 from 20 on: held from 20, crossing .10 at 10 + (.05/.15)·10
+    assert tally.divergence({0: 0.1, 10: 0.15, 20: 0.3, 30: 0.3, 40: 0.3}, control) == pytest.approx(40 / 3)
+    assert tally.divergence({0: 0.1, 10: 0.3, 20: 0.1, 30: 0.3, 40: 0.3}, control) == INF  # not held
+    assert tally.divergence({0: 0.1, 10: 0.1, 20: 0.1, 30: 0.25, 40: 0.3}, control) == INF  # too few evaluations left
+
+
+def test_c1_counts_sign_consistent_runs_against_an_exact_null():
+    row = {"control": 0.2, "S1": 0.1, "S2": 0.15, "R1": 0.5, "R2": 0.4}
+    got = tally.c1({1: row, 2: row, 3: row}, ["S1", "S2"], ["R1", "R2"])
+    assert got["count"] == 12 and got["runs"] == 12 and got["p"] < 0.05 and got["critical"] <= 12
+    null = {s: {"control": 0.3, "S1": 0.4, "S2": 0.1, "R1": 0.2, "R2": 0.5} for s in (1, 2, 3)}
+    assert tally.c1(null, ["S1", "S2"], ["R1", "R2"])["p"] > 0.2

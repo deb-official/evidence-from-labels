@@ -343,3 +343,51 @@ def a4_inputs(
             "v_flipped": sorted(flipped & set(predicted[k])),
         }
     return out
+
+
+# -- family C: divergence and C1 ---------------------------------------------------------------------------------------
+
+LEAD, HOLD = 0.10, 3  # divergence: a lead over the control of at least LEAD, held at HOLD evaluations in a row
+
+
+def divergence(trap: Mapping[int, float], control: Mapping[int, float], lead: float = LEAD, hold: int = HOLD) -> float:
+    """A run's divergence: the first update at which its trap share exceeds the same seed's control's by `lead` at that
+    evaluation and the next hold - 1, by linear interpolation of the lead from the evaluation before; inf if never
+    (the evaluations both runs have)."""
+    steps = sorted(set(trap) & set(control))
+    d = [trap[s] - control[s] for s in steps]
+    for i in range(len(steps) - hold + 1):
+        if all(v >= lead for v in d[i : i + hold]):
+            if i == 0 or d[i - 1] >= lead:
+                return float(steps[i])
+            a, b = d[i - 1], d[i]
+            return float(steps[i - 1] + (lead - a) / (b - a) * (steps[i] - steps[i - 1]))
+    return math.inf
+
+
+def c1(last: Mapping[int, Mapping[str, float]], down: Sequence[str], up: Sequence[str], alpha: float = ALPHA) -> dict:
+    """C1: last[seed] = {"control": share, level: share, ...}, the trap shares at the last evaluation. A run is sign-
+    consistent if a level in `down` (S1, S2) is at or below its seed's control and a level in `up` (R1, R2) above it.
+    The statistic is the count of sign-consistent runs. Its exact null permutes the run labels (the control's among
+    them) within each seed, every permutation equally likely, independently across seeds; p = P(count >= observed), and
+    the critical count is the smallest c with P(count >= c) <= alpha."""
+    import itertools
+
+    def count(row: Mapping[str, float]) -> int:
+        c = row["control"]
+        return sum(row[k] <= c for k in down) + sum(row[k] > c for k in up)
+
+    labels = ["control", *down, *up]
+    observed = sum(count(last[s]) for s in last)
+    dist = np.zeros(1)
+    dist[0] = 1.0
+    for s in last:
+        vals = [last[s][k] for k in labels]
+        per = np.zeros(len(labels))
+        perms = list(itertools.permutations(vals))
+        for p in perms:
+            per[count(dict(zip(labels, p, strict=True)))] += 1
+        dist = np.convolve(dist, per / len(perms))
+    tail = np.cumsum(dist[::-1])[::-1]  # tail[c] = P(count >= c)
+    critical = next((c for c in range(len(tail)) if tail[c] <= alpha), None)
+    return {"count": observed, "p": float(tail[observed]), "critical": critical, "runs": len(last) * (len(labels) - 1)}
