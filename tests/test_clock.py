@@ -95,3 +95,19 @@ def test_the_plain_form_is_damped_by_each_candidate_s_probability_and_slower_for
     assert plain["paid"][1] == pytest.approx(pi[paid].sum() / pi.sum())
     # the likelier member of the paid set gains on the other: pi_0's weights inside the set are not kept
     assert plain["quality"][-1] / plain["paid"][-1] < (0.001 * 1.0 + 0.009 * 0.8) / 0.01
+
+
+def test_class_advantages_are_grpo_s_by_enumeration_and_reduce_to_the_binary_form():
+    mass, values = [0.25, 0.7, 0.05], [0.0, 1.0, 2.0]
+    want = enumerated(np.array(values), np.array(mass), 4)
+    assert clock.class_advantages(mass, values, 4) == pytest.approx(want, abs=1e-12)
+    on, off = clock.binary_advantages(0.05)
+    assert clock.class_advantages([0.95, 0.05], [0.0, 1.0]) == pytest.approx([off, on], abs=1e-12)
+    assert clock.class_advantages([0.3, 0.7], [1.0, 1.0]) == pytest.approx([0, 0], abs=1e-12)
+
+
+def test_the_class_path_matches_the_binary_path_and_the_gate_slows_the_paid_class():
+    got = clock.class_path([0.99, 0.01], [0.0, 1.0], 30, dt=0.1)
+    assert got[:, 1] == pytest.approx(clock.binary_path(0.01, 30, dt=0.1), abs=1e-12)
+    gated = clock.class_path([0.25, 0.74, 0.01], [0.0, 1.0, 2.0], 30, dt=0.1)
+    assert gated[1, 2] - 0.01 < got[1, 1] - 0.01  # the gate's own variance dilutes a paid reply's advantage

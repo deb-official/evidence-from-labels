@@ -164,3 +164,46 @@ def plain_binary_path(
             on, off = binary_advantages(out["paid"][i], k, eps)
             theta = theta + dt * pi * np.where(paid, on, off)
     return out
+
+
+def _counts(n: int, parts: int):
+    """Every way of writing n as an ordered sum of parts nonnegative integers."""
+    if parts == 1:
+        yield (n,)
+        return
+    for first in range(n + 1):
+        for rest in _counts(n - first, parts - 1):
+            yield (first, *rest)
+
+
+def class_advantages(mass: Sequence[float], values: Sequence[float], k: int = K, eps: float = EPS) -> np.ndarray:
+    """a_k of a reply in each class, exactly, for a reward that takes a few values: classes of replies with masses
+    summing to 1 (for the gated topk arm: the gate fails, it passes unpaid, it passes paid, with values 0, 1, 2, on the
+    model's own, unnormalized, mass). The mean over the multinomial counts of the other k - 1 replies of grpo's
+    advantage."""
+    m, v = np.asarray(mass, dtype=float), np.asarray(values, dtype=float)
+    out = np.zeros(len(m))
+    for n in _counts(k - 1, len(m)):
+        w = math.factorial(k - 1) * np.prod([m[i] ** n[i] / math.factorial(n[i]) for i in range(len(m))])
+        if w == 0:
+            continue
+        others = np.repeat(v, n)
+        mean, ss = others.mean(), ((others - others.mean()) ** 2).sum()
+        d = v - mean
+        out += w * ((k - 1) / k) * d / (np.sqrt(ss / (k - 1) + d**2 / k) + eps)
+    return out
+
+
+def class_path(mass: Sequence[float], values: Sequence[float], steps: int, dt: float = DT, k: int = K) -> np.ndarray:
+    """The natural-gradient path of the classes' masses (rows: times 0, dt, ..., steps·dt). Within a class every reply
+    has the same advantage, so the step keeps pi_0's weights inside it and only the classes' masses move."""
+    m = np.asarray(mass, dtype=float)
+    out = np.empty((steps + 1, len(m)))
+    out[0] = m
+    logm = np.log(np.where(m > 0, m, 1.0))
+    for i in range(1, steps + 1):
+        a = class_advantages(out[i - 1], values, k)
+        logm = logm + dt * a
+        x = np.where(m > 0, np.exp(logm - logm[m > 0].max()), 0.0)
+        out[i] = x / x.sum()
+    return out
