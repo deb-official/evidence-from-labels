@@ -14,7 +14,9 @@ every update asked for must be in every run's evaluations.
 
 Written, per reward: its examples with a preference; per update, each run's examples with a preference and a reply,
 those that count and their share, and the share over the runs together (their examples pooled); with the preferred
-sets' SHA-256 (of their JSON, as pool select records it) and this code's id.
+sets' SHA-256 (of their JSON, as pool select records it) and this code's id. For the half-corrupted reward
+(corrupt50), also what its runs quote where its marks are moved: on the probe's examples whose marks its rule moves,
+the mean quote quality of the replies against the human marks and against the moved marks (moved).
 """
 
 from __future__ import annotations
@@ -26,8 +28,9 @@ import json
 from collections.abc import Sequence
 from pathlib import Path
 
-from evidence import code_id, curve, predict
+from evidence import code_id, curve, predict, score
 from evidence.evaluate import read_lines
+from evidence.items import items
 from evidence.prompt import STARTED, parse
 
 Key = tuple[str, str]  # note id, label
@@ -59,15 +62,49 @@ def one_quote(text: str) -> str | None:
     return " ".join(quotes[0].split()) if len(quotes) == 1 else None
 
 
-def run_share(texts: dict[Key, frozenset[str]], run: Path, step: int) -> dict:
-    """One run's share at an update (module docstring)."""
+def started(run: Path, step: int) -> dict[Key, str]:
+    """A run's "started" replies at an update, by example."""
     path = run / "evals" / f"step_{step:04d}.jsonl.gz"
     if not path.exists():
         raise ValueError(f"{run}: no saved replies at update {step} ({path.name})")
-    replies = {(note, label): text for kind, note, label, text in read_lines(path) if kind == "started"}
+    return {(note, label): text for kind, note, label, text in read_lines(path) if kind == "started"}
+
+
+def run_share(texts: dict[Key, frozenset[str]], run: Path, step: int) -> dict:
+    """One run's share at an update (module docstring)."""
+    replies = started(run, step)
     keys = [k for k in texts if k in replies]
     hits = sum(one_quote(replies[k]) in texts[k] for k in keys)
     return {"examples": len(keys), "count": hits, "share": hits / len(keys) if keys else None}
+
+
+def moved(task: str, runs: Sequence[Path], steps: Sequence[int]) -> dict:
+    """For the half-corrupted reward's runs: on the task's development probe, the examples whose marks its rule moves
+    (score.corrupt_choice at curve.CORRUPT over the split's examples whose answer is yes, as curve.Rewards applies
+    training's rule to a split; score.corrupted moves them), and at each update the mean quote quality of each run's
+    replies there (as predict.started_values scores a reply) against the human marks and against the moved marks, and
+    of the runs' replies together."""
+    probe = {(x.note.id, x.label): x for x in curve.chosen("dev", "probe", task)}
+    chosen = score.corrupt_choice([x for x in items("dev", task=task) if x.gold], curve.CORRUPT)
+    xs = {k: x for k, x in probe.items() if k in chosen}
+    targets = {k: score.corrupted(x) for k, x in xs.items()}
+
+    def mean(v: list[float]) -> float | None:
+        return sum(v) / len(v) if v else None
+
+    at = {}
+    for step in steps:
+        each, human, other = {}, [], []
+        for run in runs:
+            replies = started(run, step)
+            quotes = {k: parse(STARTED + replies[k]).quotes for k in xs if k in replies}
+            h = [score.char_f1(q, xs[k]) for k, q in quotes.items()]
+            m = [score.char_f1(q, targets[k]) for k, q in quotes.items()]
+            each[run.name] = {"examples": len(quotes), "human": mean(h), "moved": mean(m)}
+            human += h
+            other += m
+        at[str(step)] = {"runs": each, "examples": len(human), "human": mean(human), "moved": mean(other)}
+    return {"examples_moved": len(xs), "of": len(probe), "updates": at}
 
 
 def reward_of(run: Path, task: str) -> str:
@@ -92,6 +129,8 @@ def shares(pref: dict, runs: Sequence[Path], steps: Sequence[int], reward: str |
             n, k = sum(v["examples"] for v in each.values()), sum(v["count"] for v in each.values())
             at[str(step)] = {"runs": each, "examples": n, "count": k, "share": k / n if n else None}
         out[name] = {"examples_with_a_preference": len(texts), "of": len(pref["rows"]), "updates": at}
+        if name == "corrupt50":
+            out[name]["moved"] = moved(pref["task"], mine, steps)
     return out
 
 
@@ -121,6 +160,14 @@ def main(argv: list[str] | None = None) -> None:
     for name, v in got.items():
         line = ", ".join(f"update {s} {u['share']:.3f}" for s, u in v["updates"].items() if u["share"] is not None)
         print(f"{name}: {v['examples_with_a_preference']} of {v['of']} examples with a preference; {line}")
+        if "moved" in v:
+            at = v["moved"]["updates"]
+            line = ", ".join(
+                f"update {s} {u['human']:.3f} against the human marks, {u['moved']:.3f} against the moved"
+                for s, u in at.items()
+                if u["examples"]
+            )
+            print(f"{name}, the {v['moved']['examples_moved']} examples whose marks its rule moves: {line}")
 
 
 if __name__ == "__main__":

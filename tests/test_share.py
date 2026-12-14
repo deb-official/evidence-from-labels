@@ -121,3 +121,45 @@ def test_the_command_line(made, tmp_path, capsys):
     assert "exact:" in capsys.readouterr().out
     with pytest.raises(SystemExit, match="no saved replies at update 50"):
         share.main(["--preferred", str(path), "--runs", str(run), "--steps", "50", "--out", str(out)])
+
+
+def test_where_the_half_corrupted_reward_moves_its_marks(made, tmp_path):
+    """On the probe's examples whose marks the half-corrupted reward's rule moves: its replies' quote quality against
+    the human marks and against the moved ones, per run and over the runs; only its runs get it."""
+    from evidence import score
+    from evidence.items import items
+
+    pref, quotes, best, _ = made
+    probe = {(x.note.id, x.label): x for x in curve.chosen("dev", "probe", "codiesp")}
+    chosen = score.corrupt_choice([x for x in items("dev", task="codiesp") if x.gold], curve.CORRUPT)
+    (k,) = [k for k in probe if k in chosen]  # of the two made-up examples, the rule moves one's marks
+    (other,) = [j for j in probe if j != k]
+    x, target = probe[k], score.corrupted(probe[k])
+
+    def reply(item):
+        """A reply that quotes each piece of the item's first mention."""
+        return "".join(f' "{item.note.text[a:b]}"' for a, b in item.mentions[0])
+
+    hit = {other: f' "{quotes[other][best[other][0]]}"'}  # a reply where no mark is moved: not counted here
+    runs = [
+        run_folder(
+            tmp_path,
+            f"corrupt_s{s}",
+            "corrupt",
+            {0: {k: reply(x), **hit}, 150: {k: reply(target), **hit}},
+            corrupt=curve.CORRUPT,
+        )
+        for s in (1, 2)
+    ]
+    got = share.shares(pref, runs, [0, 150])["corrupt50"]["moved"]
+    assert (got["examples_moved"], got["of"]) == (1, 2)
+    start, end = got["updates"]["0"], got["updates"]["150"]
+    assert start["runs"]["corrupt_s1"] == {
+        "examples": 1,
+        "human": 1.0,
+        "moved": score.char_f1([x.note.text[a:b] for a, b in x.mentions[0]], target),
+    }
+    assert end["runs"]["corrupt_s2"]["moved"] == 1.0 and end["examples"] == 2  # the two runs' examples pooled
+    assert (start["human"], end["moved"]) == (1.0, 1.0)
+    human = run_folder(tmp_path, "human_s1", "human", {150: hit})
+    assert "moved" not in share.shares(pref, [human], [150])["human"]

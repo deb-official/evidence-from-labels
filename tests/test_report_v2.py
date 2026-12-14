@@ -677,6 +677,11 @@ def test_the_share_s_numbers_from_the_committed_file():
         "x_share_plant": "46%",
         "x_share_corrupt": "31%",
         "x_share_plant_mean": ".691",  # plant750_s1-2 at update 150: (.6367 + .7458) / 2
+        # half-corrupted marks on the 252 of 500 examples whose marks its rule moves, its two runs pooled
+        "x_moved_examples": "252",
+        "x_moved_human": ".738",
+        "x_moved_marks": ".015",
+        "x_moved_human_start": ".207",
     }
 
 
@@ -692,6 +697,13 @@ def test_a_share_file_that_does_not_fit_stops_the_share_s_numbers(tmp_path):
         return {**kept, "rewards": {**kept["rewards"], reward: {**v, "updates": {**v["updates"], "150": end}}}}
 
     plant = kept["rewards"]["plant"]["updates"]["150"]
+
+    def with_moved(data, run, human):
+        """The share with one run's quote quality against the human marks, where the marks are moved, changed."""
+        moved = json.loads(json.dumps(data["rewards"]["corrupt50"]["moved"]))
+        moved["updates"]["150"]["runs"][run]["human"] = human
+        return {**data, "rewards": {**data["rewards"], "corrupt50": {**data["rewards"]["corrupt50"], "moved": moved}}}
+
     for changed, match in (
         ({**kept, "task": "hotel"}, "not CodiEsp's share"),
         ({**kept, "code": "0" * 16}, "made at code id 0000000000000000, not the lock's"),
@@ -714,6 +726,17 @@ def test_a_share_file_that_does_not_fit_stops_the_share_s_numbers(tmp_path):
         ),
         (at_end("plant", plant["examples"] // 2 + 1), "only the label reward and half-corrupted marks"),
         (at_end("brevity", 1), "half-corrupted marks end in their preferred quotes least"),
+        (
+            {
+                **kept,
+                "rewards": {
+                    **kept["rewards"],
+                    "corrupt50": {k: v for k, v in kept["rewards"]["corrupt50"].items() if k != "moved"},
+                },
+            },
+            "no quote quality of half-corrupted marks where its marks are moved",
+        ),
+        (with_moved(kept, "corrupt50_s1", human=0.01), "the trained quotes match the human marks, not the moved ones"),
     ):
         (root / report_v2.SHARE).write_text(json.dumps(changed))
         with pytest.raises(SystemExit, match=match):

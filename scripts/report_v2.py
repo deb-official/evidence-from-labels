@@ -864,9 +864,11 @@ def exploratory(root: Path = ROOT) -> dict[str, str]:
 
 
 def share_numbers(root: Path = ROOT) -> dict[str, str]:
-    """The share's numbers (x_share_ and x_sharet_ keys; exploratory, CodiEsp with Qwen3-4B), from evidence.share's
-    output (SHARE): per reward, its runs, the share of examples where it has a preference, and the share of those whose
-    greedy quote is one of its preferred passages at updates 0 and predict.STEPS (its runs pooled)."""
+    """The share's numbers (x_share_, x_sharet_ and x_moved_ keys; exploratory, CodiEsp with Qwen3-4B), from
+    evidence.share's output (SHARE): per reward, its runs, the share of examples where it has a preference, and the
+    share of those whose greedy quote is one of its preferred passages at updates 0 and predict.STEPS (its runs
+    pooled); where half-corrupted marks' rule moves the marks, its replies' quote quality against the human marks and
+    the moved ones; the label reward's runs of the share at predict.STEPS, from their logs."""
     data = json.loads((root / SHARE).read_text())
     lock = json.loads((root / "protocol" / "v2" / "lock.json").read_text())
     if data["task"] != "codiesp":
@@ -896,6 +898,16 @@ def share_numbers(root: Path = ROOT) -> dict[str, str]:
     long = [run_eval(root, run, predict.STEPS)["quote_f1"] for run in runs["plant"]]
     n["x_share_plant_mean"] = decimals(sum(long) / len(long), 3)
     plant = development(root, lock)[0]["plant"].values()
+    # half-corrupted marks, where their rule moves the marks: its replies against the human marks and the moved ones
+    moved = data["rewards"]["corrupt50"].get("moved")
+    if moved is None or set(moved["updates"]) != {"0", end}:
+        raise SystemExit(f"{SHARE}: no quote quality of half-corrupted marks where its marks are moved, at 0 and {end}")
+    if any(set(u["runs"]) != set(runs["corrupt50"]) for u in moved["updates"].values()):
+        raise SystemExit(f"{SHARE}: half-corrupted marks' moved examples are not read on its runs of the share")
+    after = moved["updates"][end]
+    n["x_moved_examples"] = str(moved["examples_moved"])
+    n["x_moved_human"], n["x_moved_marks"] = decimals(after["human"], 3), decimals(after["moved"], 3)
+    n["x_moved_human_start"] = decimals(moved["updates"]["0"]["human"], 3)
     least = sorted(ends, key=ends.get)
     hold(
         {
@@ -905,6 +917,9 @@ def share_numbers(root: Path = ROOT) -> dict[str, str]:
             == {"plant", "corrupt50"},
             "Section 5: half-corrupted marks end in their preferred quotes least": least[0] == "corrupt50"
             and ends[least[0]] < ends[least[1]],
+            "Section 5: where its marks are moved, the trained quotes match the human marks, not the moved ones": all(
+                v["human"] > v["moved"] for v in after["runs"].values()
+            ),
             "Appendix, the share's table: its rewards are the human-marks, exact-match and label rewards, "
             "half-corrupted marks and brevity": set(runs) == {"human", "exact", "plant", "corrupt50", "brevity"},
             "Appendix, the share's table: the human-marks and label rewards' runs are their two runs of 750 updates": (

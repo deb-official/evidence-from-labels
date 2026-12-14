@@ -14,7 +14,7 @@ v1's 20 runs in [runs/](../runs/), their dev quote F1 after 150 updates is proto
 Every file below records code id `fd10f2a47b846423`, the lock's. A code id covers only the files that decide the runs
 and their evaluation (`evidence.code_id`), not the analysis code (`predict.py`, `curve.py`, `pool.py`, `share.py`), so
 each step names its commit. No file in `src/` changed between `0edf83b` and the lock, `87d9673`; since the lock, the
-only change in `src/` is `share.py`, added in `a68a3e2`.
+only file in `src/` that changed is `share.py`, which `a68a3e2` added (`git log -- src/evidence/share.py`).
 
 ## CodiEsp's predictions
 
@@ -66,8 +66,9 @@ others on these examples without a model: the human-marks and label rewards (the
 `human750_s1-2` and `plant750_s1-2`, read at update 150), the exact-match reward and half-corrupted marks
 (`exact_s1-2`, `corrupt50_s1-2`) and brevity (`brevity_s3-6`). The runs with 50 annotated notes (`annotated50_s1-2`)
 kept their replies too, but on these examples their reward is the gate alone, which pays every quote the same; the
-frozen-copy reward's preferred quotes would need its model. `scripts/report_v2.py` reads the file. It was made at
-`a68a3e2`:
+frozen-copy reward's preferred quotes would need its model. For half-corrupted marks the file also holds, on the 252
+examples of the 500 whose marks its rule moves, its replies' quote quality against the human marks and against the
+moved marks. `scripts/report_v2.py` reads the file. It was made by the last commit that changed `share.py`:
 
     python -m evidence.pool preferred --task codiesp --L 24 --out preferred_codiesp.json.gz
     python -m evidence.share --preferred preferred_codiesp.json.gz --runs <the twelve run folders> --steps 0,150 \
