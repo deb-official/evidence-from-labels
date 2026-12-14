@@ -100,6 +100,12 @@ def common(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--steps", type=int, default=150)
     ap.add_argument("--prompts", type=int, default=32, help="items per update")
     ap.add_argument("--lr", type=float, default=5e-5)
+    ap.add_argument(
+        "--optimizer",
+        choices=("adamw", "sgd"),
+        default="adamw",
+        help="sgd: plain SGD, its rate set at the first step to match AdamW's first step (grpo.match_first_step)",
+    )
     ap.add_argument("--max-new", type=int, default=128, help="most tokens in a reply")
     when = ap.add_mutually_exclusive_group()
     when.add_argument("--eval-at", type=numbers, help="the steps to evaluate at, joined by commas")
@@ -251,7 +257,12 @@ class Run:
         if a.checkpointing:
             self.policy.model.gradient_checkpointing_enable({"use_reentrant": False})
         self.params = [p.requires_grad_(True) for p in self.policy.add_lora(seed=a.seed)]
-        self.optimizer = torch.optim.AdamW(self.params, lr=a.lr, weight_decay=0.0)
+        if a.optimizer == "sgd":
+            self.optimizer = torch.optim.SGD(self.params, lr=a.lr)
+            self.before_step = grpo.match_first_step(self.optimizer, a.lr)
+        else:
+            self.optimizer = torch.optim.AdamW(self.params, lr=a.lr, weight_decay=0.0)
+            self.before_step = None
         self.task = tasks.get(a.task)
         self.notes = self.task.load("train")
         self.gain = self.task.statistic()  # for every evaluation, and for the plant arm
@@ -605,7 +616,9 @@ def main(argv: list[str] | None = None) -> None:
             )
         scored = time.time()
         keep = verdict_lines(policy.tok, replies.reply, replies.reply_mask) if a.loss_on == "verdict" else None
-        info = grpo.update(policy, run.optimizer, run.params, replies, rewards, budget=a.budget, keep=keep)
+        info = grpo.update(
+            policy, run.optimizer, run.params, replies, rewards, budget=a.budget, keep=keep, before_step=run.before_step
+        )
         updated = time.time()
         flat = [(x, r) for x, rs in zip(batch, parsed, strict=True) for r in rs]
         right = [(x, r) for x, r in flat if x.gold and gate(r, x)]

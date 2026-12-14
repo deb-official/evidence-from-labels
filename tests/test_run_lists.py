@@ -145,4 +145,4 @@ def test_v3_s_run_template_parses_filled_with_and_without_c1_s_levels(tmp_path):
             _, *argv = args.split()
             ap = train.arguments()
             train.checked(ap, ap.parse_args([*argv, "--out", str(tmp_path / name)]))
-    assert counts == [62, 68]
+    assert counts == [71, 77]

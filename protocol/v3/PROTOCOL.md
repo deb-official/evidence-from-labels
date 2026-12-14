@@ -40,7 +40,8 @@ meets D2a about as often), and the paper says so.
 
 The two families can refute the claim in three directions: (count, scale), (log, scale), and (linear, anything).
 
-**Scope.** One task (ToxicSpans), one model (Qwen3-4B), thinking off, one optimizer setting (v2's). The paper says so.
+**Scope.** One task (ToxicSpans), one model (Qwen3-4B), thinking off, one optimizer setting (v2's AdamW), with plain
+SGD only as family B's positive control. The paper says so.
 
 **Families and error rates.** Families A, C and H are each tested at .05, with their tests in a fixed order, a later
 test run only if every earlier one rejected (regime.in_order). D2a, D2c, A4b, B1 and D3-b are criteria and choices,
@@ -193,6 +194,14 @@ item is read twice; every probe item is read; every item has the same number of 
 - **B1:** the form with the smallest sum of squared log errors over the two observed ratios (tally.b1). A censored
   median makes no choice. The predictions commit records the chance of each choice under each form, with per-run
   log-SD .3 and 5 seeds (clock.b_chances).
+- **The positive control: plain SGD** (3 seeds, 450 updates; 9 runs). Groups of 4, 8 and 16 at k_3, as above, with
+  --optimizer sgd: its rate is set once, at the first step with a gradient, so that the step's norm equals AdamW's
+  first step at 5e-5 (each parameter with a gradient moved by the rate: 5e-5·√n/|g|, the gradient clipped), and is then
+  fixed (grpo.match_first_step; logged as sgd_lr). Nothing divides SGD's step by the gradient's scale, so the clock
+  predicts the group-size factor here. **B1-SGD:** B1's choice on these runs, with G = 8 the SGD arm's own (tally.v3).
+  The flat call on AdamW reads as the optimizer's only if B1-SGD chooses the clock; if it chooses flat too, the paper
+  says that family B cannot tell the optimizer's cancellation from a group size that does not matter at all. Its chance
+  table is B1's at 3 seeds.
 - Reported: μ_G, each arm's seed-mean share of mixed groups over updates 0 to 24 (grpo's mixed_groups in steps.jsonl),
   and the flat form's correction from it, √(μ_G·(G − 1)·8/(μ_8·7·G)) (tally.v3).
 
@@ -319,7 +328,8 @@ The paper prints the rates beside each result.
    its line of runs.tsv and the lock's code id (predict.checked_config), and computes every criterion above from the
    runs' saved replies and evaluations (tally.v3). Runs not finished and runs that failed are listed and left out.
 
-If compute runs short, the cuts, in order: b = 4 at R2 and one trap level; family B; family A to 4 seeds. A cut is
+If compute runs short, the cuts, in order: O4; family D; b = 4 at R2 and one trap level; the SGD control; family B;
+family A to 4 seeds. A cut is
 written under "Changes after the lock" before the runs it removes would have started.
 
 ## Changes after the lock

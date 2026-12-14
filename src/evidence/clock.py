@@ -711,6 +711,7 @@ def family_a(task: str, files: Sequence, L: int, out=None) -> dict:
                 "G": [K, *SIZES],
                 **forms,
                 "chances": {"seeds": 5, "sd": B_SD, "table": b_chances(listed) if ok else None},
+                "chances_sgd": {"seeds": 3, "sd": B_SD, "table": b_chances(listed, seeds=3) if ok else None},
             }
     for k in chosen["levels"]:  # A4b's chance table per level: its scored forms (finite, positive ratios), 5 seeds
         a = result["per_level"][k]["a4b"]

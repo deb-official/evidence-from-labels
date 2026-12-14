@@ -63,6 +63,10 @@ def template() -> str:
         for g, items in ((4, 64), (16, 16)):
             arm = topk.replace("{k}", "{k_3}") + f" --k {g} --prompts {items}"
             lines.append(run(f"v3_b_g{g}_s{seed}", arm, seed))
+    for seed in range(1, 4):  # family B's positive control: plain SGD, its rate matched to AdamW's first step
+        for g, items in ((4, 64), (8, 32), (16, 16)):
+            arm = topk.replace("{k}", "{k_3}") + f" --k {g} --prompts {items} --optimizer sgd"
+            lines.append(run(f"v3_b_sgd_g{g}_s{seed}", arm, seed))
     for seed in range(1, 4):  # family C: the control, the levels, b = 4 at R2
         lines.append(run(f"v3_c_control_s{seed}", "--arm plant", seed))
         for w in ("R1", "R2", "S1", "S2"):

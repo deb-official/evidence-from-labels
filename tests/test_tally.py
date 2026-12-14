@@ -212,6 +212,8 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
         for j, k in enumerate(levels, 1)
         for s in (1, 2)
     ]
+    sgd = f"--arm topk --top-k 3 --top-words {L} --optimizer sgd --seed 1"
+    lines += [f"v3_b_sgd_g{g}_s1\ttrain {common} {sgd} --k {g} --prompts {32 * 8 // g}" for g in (4, 8, 16)]
     lines += [f"v3_c_control_s1\ttrain {common} --arm plant --seed 1"]
     lines += [f"v3_c_r2_s1\ttrain {common} --arm trap --trap-words 2 --trap-bonus 1 --seed 1"]
     lines += [f"v3_o4_answer_s{s}\ttrain {common} --arm answer --seed {s}" for s in (1, 2)]
@@ -237,7 +239,7 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
         (folder / "done").write_text("")
 
     switch = {"v": 99, "c_control": 99, "c_r2": 10, "o4_answer": 0, "o4_gate": 99}
-    switch |= {f"a_k{j}": 50 - 10 * j for j in levels}
+    switch |= {f"a_k{j}": 50 - 10 * j for j in levels} | {"b_sgd_g4": 30, "b_sgd_g8": 20, "b_sgd_g16": 10}
     for name, a in predict.listed_runs(planned):
         made(name, a, switch[tally.NAME.fullmatch(name)["cell"]])
     (runs / "v3_o4_gate_s1" / "done").unlink()  # not finished
@@ -283,6 +285,7 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
     assert all(r is not None and r > 1 for r in a["D2a"]["ratios"][:-1])
     assert {"D2a", "D2b", "c_dial", "D2c", "A4b"} <= set(a)
     assert "B1" not in got["family_b"]  # no G = 4 or 16 runs
+    assert got["family_b"]["B1_sgd"]["observed"][0][0] > 1 > got["family_b"]["B1_sgd"]["observed"][1][0]
     assert got["family_b"]["mu"][8] == 0.5 and got["family_b"]["flat_correction"] == {4: None, 16: None}
     c = got["family_c"]
     assert c["divergence"]["r2"][1] <= 10 or c["divergence"]["r2"][1] == INF

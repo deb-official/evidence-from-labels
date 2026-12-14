@@ -219,7 +219,7 @@ def test_family_a_reads_passes_and_predicts_every_form(corpus, tmp_path, sampled
         b = got["family_b"]
         assert b["G"] == [8, 4, 16] and b["flat"] == {"G4": 1.0, "G16": 1.0}
         if b["count"]["G4"] is not None and b["clock"]["G4"] is not None:
-            assert set(b["chances"]["table"]) == {"clock", "count", "flat"}
+            assert set(b["chances"]["table"]) == {"clock", "count", "flat"} == set(b["chances_sgd"]["table"])
     else:
         assert got["per_level"][got["levels"][0]]["count_updates"] is None and got["family_b"]["count"] is None
     assert set(got["F"]) == set(clock_grid()) and json.loads((tmp_path / "pred.json").read_text())["L"] == 4

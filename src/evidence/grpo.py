@@ -11,6 +11,9 @@ two give slightly different log-probabilities. The update reports the mean gap p
 
 from __future__ import annotations
 
+import math
+from collections.abc import Callable
+
 import torch
 from torch import nn
 
@@ -32,10 +35,13 @@ def update(
     max_norm: float = 1.0,
     budget: int = 16000,
     keep: torch.Tensor | None = None,
+    before_step: Callable[[list[nn.Parameter]], dict[str, float]] | None = None,
 ) -> dict[str, float]:
     """One optimizer step on one batch. `budget` bounds the tokens (with padding) in each forward pass, not the
     gradient. keep: if given, a mask of the reply tokens that the loss reads (protocol v3b's --loss-on verdict); the
-    mean is still over every reply token, so a reply's weight does not grow when fewer of its tokens are kept."""
+    mean is still over every reply token, so a reply's weight does not grow when fewer of its tokens are kept.
+    before_step: if given, called on the clipped gradient just before the step (match_first_step); what it gives is
+    logged."""
     adv = advantages(rewards).flatten().to(policy.device)
     mixed = (rewards.amax(1) > rewards.amin(1)).repeat_interleave(rewards.shape[1]).to(policy.device)
     info = {"mixed_groups": float(mixed.float().mean()), "grad_norm": 0.0}
@@ -61,5 +67,27 @@ def update(
         policy.model.eval()
     info["gap"] = gap / seen
     info["grad_norm"] = float(nn.utils.clip_grad_norm_(params, max_norm))
+    if before_step is not None:
+        info |= before_step(params)
     optimizer.step()
     return info
+
+
+def match_first_step(optimizer: torch.optim.Optimizer, lr: float) -> Callable[[list[nn.Parameter]], dict[str, float]]:
+    """Protocol v3's SGD arm: at the first step with a gradient, sets plain SGD's learning rate so that the step's norm
+    is AdamW's first step's at lr (each parameter with a gradient moved by lr, so lr times the root of their number),
+    lr * sqrt(n) / |g|, the gradient clipped; the rate is then fixed. It is kept in the optimizer's state ("matched"),
+    so a resumed run keeps it. Gives the rate in use, logged as "sgd_lr"."""
+
+    def hook(params: list[nn.Parameter]) -> dict[str, float]:
+        group = optimizer.param_groups[0]
+        if not group.get("matched"):
+            grads = [p.grad for p in params if p.grad is not None]
+            n = sum(int((g != 0).sum()) for g in grads)
+            norm = math.sqrt(sum(float(g.float().pow(2).sum()) for g in grads))
+            if n and norm > 0:
+                for g in optimizer.param_groups:
+                    g["lr"], g["matched"] = lr * math.sqrt(n) / norm, True
+        return {"sgd_lr": float(group["lr"])}
+
+    return hook

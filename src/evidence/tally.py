@@ -437,7 +437,9 @@ def c1(
 
 # -- the driver: the finished runs' folders to every criterion above ---------------------------------------------------
 
-NAME = re.compile(r"v3_(?P<cell>v|a_k[1-4]|b_g(?:4|16)|c_(?:control|r1|r2|s1|s2|b4)|d_mix|o4_[a-z_]+)_s(?P<seed>\d+)")
+NAME = re.compile(
+    r"v3_(?P<cell>v|a_k[1-4]|b_g(?:4|16)|b_sgd_g(?:4|8|16)|c_(?:control|r1|r2|s1|s2|b4)|d_mix|o4_[a-z_]+)_s(?P<seed>\d+)"
+)
 B_BASE = 8  # family B's G = 8 arm is family A's k_3 cell
 O4_AT = 150  # O4's update, its runs' last
 
@@ -620,12 +622,13 @@ def v3(planned: object, runs: object, allowed: Sequence[str], fa: Mapping, fc: M
     # family B
     fb = fa["family_b"]
     k3 = fb["level"]
+    s_max3 = per_level(fa, k3)["s_max"]
     b_take = {B_BASE: take.get(k3, {})}
     mixed = {B_BASE: {s: mixed_early(folder) for s, folder in level_runs.get(k3, {}).items()}}
     for g in (4, 16):
         runs_ = cells.get(f"b_g{g}", {})
         for s, (_, a) in runs_.items():
-            if (a.k, a.top_k) != (g, k3):
+            if (a.k, a.top_k, a.optimizer) != (g, k3, "adamw"):
                 raise ValueError(f"family B's G = {g} arm, seed {s}: ran groups of {a.k} at top-k {a.top_k}")
         b_take[g] = {
             s: take_off(paid_shares(paid_by_step(f, xs, k3, L, cuts), keys), per_level(fa, k3)["s_max"])
@@ -634,6 +637,18 @@ def v3(planned: object, runs: object, allowed: Sequence[str], fa: Mapping, fc: M
         mixed[g] = {s: mixed_early(f) for s, (f, _) in runs_.items()}
     mu = {g: float(np.mean(list(v.values()))) if v and None not in v.values() else None for g, v in mixed.items()}
     b_out: dict = {"take_off": b_take, "mixed_groups_0_24": mixed, "mu": mu}
+    sgd: dict = {}
+    for g in (4, B_BASE, 16):
+        runs_ = cells.get(f"b_sgd_g{g}", {})
+        for s, (_, a) in runs_.items():
+            if (a.k, a.top_k, a.optimizer) != (g, k3, "sgd"):
+                raise ValueError(f"family B's SGD arm at G = {g}, seed {s}: ran {a.optimizer}, {a.k}, top-k {a.top_k}")
+        sgd[g] = {
+            s: take_off(paid_shares(paid_by_step(f, xs, k3, L, cuts), keys), s_max3) for s, (f, _) in runs_.items()
+        }
+    b_out["sgd_take_off"] = sgd
+    if all(sgd.values()):  # the positive control: plain SGD should not cancel G, so B1 should choose the clock
+        b_out["B1_sgd"] = b1(sgd, {n: fb[n] for n in ("clock", "count", "flat")}, base=B_BASE)
     if mu.get(B_BASE):
         b_out["flat_correction"] = {
             g: math.sqrt(mu[g] * (g - 1) * B_BASE / (mu[B_BASE] * (B_BASE - 1) * g)) if mu.get(g) else None
