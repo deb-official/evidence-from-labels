@@ -329,9 +329,15 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
     scope = {"replay_forms": ["sgd"], "sgd": {"ratios": rows}, "adamw": {"ratios": rows}}
     scope["adamw"]["n_forecast"] = {"N64": 1.8, "N1024": 0.7}
     fb_s = tally.v3(planned, runs, ["c1"], fa, fc, None, noise, scope)["family_b"]
+    scope["adamw"]["n_forecast_tight"] = True
+    fb_s = tally.v3(planned, runs, ["c1"], fa, fc, None, noise, scope)["family_b"]
     assert fb_s["BN_curve"]["target"] == "replay" and fb_s["BN_curve"]["predicted"] == [1.8]
     assert fb_s["BN_curve"]["b_curve"] == [1.5] and set(fb_s["BN_curve"]["chances"]) >= {"flat", "root", "curve"}
     assert "replay" in fb_s["BN_sgd"]["errors"] and "replay" not in fb_s["BN"]["errors"]  # R0 added SGD's form only
+    assert "curve" in fb_s["BN"]["errors"]  # AdamW's replayed first-order curve: always a BN form
+    assert fb_s["BM_sgd"]["chosen"] is None and fb_s["BM_sgd"]["description"]  # a drag would read as exposure
+    scope["adamw"]["n_forecast_tight"] = False
+    assert tally.v3(planned, runs, ["c1"], fa, fc, None, noise, scope)["family_b"]["BN_curve"]["target"] == "b_curve"
     c = got["family_c"]
     assert c["divergence"]["r2"][1] <= 10 or c["divergence"]["r2"][1] == INF
     assert "C1" not in c and c["C1_description"]["runs"] == 1 and "family_d" not in got
@@ -374,6 +380,9 @@ def test_the_three_calls_follow_section_1():
     assert c(True, "log", None, "flat", None, "count", "flat")["N"]["row"] == "adamw_exposure"
     assert c(True, "log", None, "flat", None, "flat", "count")["N"]["row"] == "sgd_exposure"
     assert c(True, "log", None, "flat", None, "flat", None)["N"]["row"] == "adamw_only"
+    assert c(True, "log", None, "flat", None, "curve", "replay")["N"]["row"] == "supported_reworded"  # R0's wording
+    assert c(True, "log", None, "flat", None, "count", "replay")["N"]["row"] == "adamw_exposure_reworded"
+    assert c(True, "log", None, "flat", None, "curve", "flat")["N"]["row"] == "supported"  # AdamW as its replay says
     assert c(True, "log", None, "clock", None, None, None)["G"]["row"] == "adamw_scales"
     assert c(True, "np", None, "count", None, None, None)["dial"]["row"] == "steep"  # not an N·p law: N is not read
     assert c(False, "root", None, None, None, None, None)["dial"]["row"] == "ratios_off"

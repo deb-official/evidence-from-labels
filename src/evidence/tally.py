@@ -786,7 +786,11 @@ def clipped_share(folder: object, upto: float, clip: float = 1.0) -> float | Non
 CALLS = {  # section 1's three calls, each on its own evidence
     "N": {
         "supported": "at a fixed rate, the replies per update do not set the take-off as exposure would: SGD ignores "
-        "them and AdamW feels them through a root at most",
+        "them, and AdamW feels them less steeply than N·p (flat, a root, or as its replay says)",
+        "supported_reworded": "at a fixed rate the batch does not enter SGD's mean step; its noise delays take-off by "
+        "what the replayed steps say, and AdamW feels the batch less steeply than N·p",
+        "adamw_exposure_reworded": "AdamW follows N·p (the count); under SGD the batch's noise delays take-off by what "
+        "the replayed steps say",
         "adamw_exposure": "AdamW follows N·p (the count), SGD does not",
         "adamw_exposure_only": "AdamW follows N·p (the count); the SGD arm makes no call",
         "sgd_exposure": "the take-off follows N·p even under plain SGD: refuted",
@@ -842,6 +846,8 @@ def calls(
         n = "sgd_exposure"
     elif bn_sgd == "root":
         n = "sgd_root"
+    elif bn_sgd == "replay":  # R0 added SGD's replay form and BN-SGD chose it: the claim as reworded before the runs
+        n = "adamw_exposure_reworded" if bn_form == "count" else "supported_reworded"
     elif bn_form == "count":
         n = "adamw_exposure" if bn_sgd == "flat" else "adamw_exposure_only"
     else:
@@ -1033,11 +1039,18 @@ def v3(
         key = "v_ratio" if opt == "adamw" else "ratio"
         return {**forms, "replay": {k: r.get(key) for k, r in rows.items()}}
 
+    def bn_forms() -> Mapping | None:  # AdamW's first-order curve, read by the replay, is always one of BN's forms
+        forms = with_replay("adamw")
+        curve = ((scope or {}).get("adamw") or {}).get("n_forecast") or {}
+        if forms and curve and None not in curve.values():
+            forms = {**forms, "curve": curve}
+        return forms
+
     dials = {
         "B1": ({g: took.get(f"b_g{g}", {}) for g in (2, 8, 16)}, g_adamw, B_BASE, "G", {}),
         "BN": (
             {64: took.get("b_n64", {}), 256: took["b_g8"], 1024: took.get("b_n1024", {})},
-            with_replay("adamw"),
+            bn_forms(),
             256,
             "N",
             {64: last.get("b_n64", HORIZON), 1024: last.get("b_n1024", HORIZON)},
@@ -1060,7 +1073,7 @@ def v3(
         if forms and base in t and len(t) > 1:
             b_out[name] = b1(t, forms, base=base, key=key, horizon=horizon)
     forecast = ((scope or {}).get("adamw") or {}).get("n_forecast") or {}
-    replayed = bool(forecast) and None not in forecast.values()
+    replayed = bool(forecast) and None not in forecast.values() and bool(scope["adamw"].get("n_forecast_tight"))
     if (noise or replayed) and b_out.get("BN"):  # BN-curve: AdamW's N ratios against its first-order forecast, the
         # replay's L(256)/L(N) when R0 was read (round 7), else the curve the measured noise scale predicts
         from evidence.clock import CURVE_FACTOR, curve_chances
@@ -1079,7 +1092,7 @@ def v3(
             "predicted": want,
             "within": within,
             "met": len(want) == 2 and all(within),
-            "chances": curve_chances(forecast) if replayed else noise.get("curve_chances"),
+            "chances": curve_chances(forecast) if replayed else (noise or {}).get("curve_chances"),
         }
     if mu.get("b_g8"):
         b_out["flat_correction"] = {
@@ -1169,6 +1182,11 @@ def v3(
                 )
     if b_out.get("BM") and ((noise or {}).get("bm") or {}).get("description"):  # BM's two forms within 1.5: no choice
         for key in ("BM", "BM_onset"):
+            if b_out.get(key):
+                b_out[key] = b_out[key] | {"chosen": None, "description": True}
+    if "sgd" in (scope or {}).get("replay_forms", ()):  # round 8: a drag at N = 64 would read as exposure in BM-SGD,
+        # whose clock form has no drag factor; with SGD's replay form added, BM-SGD is a description
+        for key in ("BM_sgd", "BM_sgd_onset"):
             if b_out.get(key):
                 b_out[key] = b_out[key] | {"chosen": None, "description": True}
     if took.get("b_sgd_m") and took.get("b_sgd_g8"):  # SGD's own dial ratio, k_m over k_3 at N = 256 (reported)

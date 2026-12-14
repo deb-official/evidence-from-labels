@@ -239,3 +239,20 @@ def test_m6_takes_v1_when_it_parts_from_the_b_forms():
     assert velocity.m6({"G2": 1.2, "G16": 0.9}, {"G2": 1.0, "G16": 1.0})["target"] == "b_forms"
     got = velocity.m6({"G2": 1.6, "G16": None}, {"G2": 1.0, "G16": 1.0})
     assert got["parts"] and got["target"] == "V1" and got["log_gaps"]["G16"] is None
+
+
+def test_r0_s_lower_rate_trigger_reads_nats_per_update_not_the_log_s_error():
+    from evidence import clock
+
+    b = 512.0
+    curve_ = clock.noise_curve(b)
+    adamw = {("adamw", n): cell(0.14 / curve_.get(f"N{n}", 1.0), 0.0, spread=0.02, seed=n) for n in (64, 256, 1024)}
+    # about .14 nats per update (development's scale); both-sign curvature netting to about 0; relative error about .25
+    sgd = {("sgd", n): cell(0.14, 0.005, spread=0.1, seed=n) for n in (64, 256, 1024)}
+    got = velocity.scope_check(sgd | adamw, b)
+    assert not got["sgd"]["lower_rate"] and got["outcome"] != "lower the SGD rate"
+    assert got["sgd"]["net_64"][1] > 0 and set(got["sgd"]["cell_L"]) == {"N64", "N256", "N1024"}
+    assert set(got["chances"]) == {"BN", "BN_sgd"} and "curve" in got["chances"]["BN"]["0.3"]
+    assert got["adamw"]["n_forecast_tight"]
+    stalled = sgd | {("sgd", 64): cell(0.14, 0.13, spread=0.1, seed=64)}  # L − D_64 about .01: not clearly above 0
+    assert velocity.scope_check(stalled | adamw, b)["sgd"]["lower_rate"]

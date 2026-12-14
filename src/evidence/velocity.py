@@ -357,6 +357,14 @@ def jack_se(values: Sequence[float]) -> float | None:
     return math.sqrt((n - 1) / n * float(((logs - logs.mean()) ** 2).sum()))
 
 
+def lin_se(values: Sequence[float]) -> float:
+    """The leave-one-block-out jackknife's standard error on the values' own scale (for a quantity that may be at or
+    below 0, such as L − D_64)."""
+    x = np.asarray(values, dtype=float)
+    n = len(x)
+    return math.sqrt((n - 1) / n * float(((x - x.mean()) ** 2).sum()))
+
+
 def jackknife(values: Sequence[float], full: float) -> dict:
     """The jackknife of a positive estimate on the log scale: se_log, a 90% interval (Student's t with blocks − 1
     degrees, clock.JACK_Z), and whether every replicate is positive."""
@@ -439,10 +447,10 @@ def scope_check(cells: dict, b: float) -> dict:
         reps = [rho(pooled_j[j], sgd[256]["D_jack"][j], sgd[n]["D_jack"][j]) for j in range(blocks)]
         se = jack_se(reps) if None not in reps else None
         rows[f"N{n}"] = ratio_row(point, se, 1.0)
-    low = pooled - sgd[64]["D"]
-    low_se = jack_se([pooled_j[j] - sgd[64]["D_jack"][j] for j in range(blocks)])
-    low_end = low - JACK_Z * low_se if low_se is not None else low
-    out["sgd"] = {"pooled_L": pooled, "ratios": rows, "net_64": [low, low_end], "lower_rate": low <= 0 or low_end <= 0}
+    low = pooled - sgd[64]["D"]  # nats per update; its error on its own scale (round 8: never the log's)
+    low_end = low - JACK_Z * lin_se([pooled_j[j] - sgd[64]["D_jack"][j] for j in range(blocks)])
+    out["sgd"] = {"pooled_L": pooled, "cell_L": {f"N{n}": sgd[n]["L"] for n in sgd}, "ratios": rows}
+    out["sgd"] |= {"net_64": [low, low_end], "lower_rate": low <= 0 or low_end <= 0}
     span = sgd[256]["D"] - sgd[1024]["D"]
     out["sgd"]["drag_check"] = {"observed": (sgd[64]["D"] - sgd[256]["D"]) / span if span else None, "if_1_over_N": 4.0}
     adam = {n: cells[("adamw", n)] for n in (64, 256, 1024)}
@@ -467,7 +475,13 @@ def scope_check(cells: dict, b: float) -> dict:
         rows[f"N{n}"] = ratio_row(f2, se2, 1.0)
         rows[f"N{n}"]["v_ratio"] = base["v_roll"] / c["v_roll"] if base["v_roll"] > 0 and c["v_roll"] > 0 else None
     out["adamw"] = {"ratios": rows, "b_curve_premise": premise}
-    out["adamw"]["n_forecast"] = {k: v["ratio"] for k, v in premise.items()}  # BN-curve's target (round 7)
+    out["adamw"]["n_forecast"] = {k: v["ratio"] for k, v in premise.items()}  # BN's "curve" form (rounds 7-8)
+    out["adamw"]["n_forecast_tight"] = all(  # BN-curve's target only if every interval is within 1.25 of its point
+        v["interval"] is not None
+        and v["interval"][0] >= v["ratio"] / SCOPE_FACTOR
+        and v["interval"][1] <= v["ratio"] * SCOPE_FACTOR
+        for v in premise.values()
+    )
     for opt in ("sgd", "adamw"):
         got = [r["outcome"] for r in out[opt]["ratios"].values()]
         out[opt]["outcome"] = (
@@ -489,6 +503,7 @@ def scope_check(cells: dict, b: float) -> dict:
         else "unresolved"
     )
     out["replay_forms"] = [o for o in ("sgd", "adamw") if out[o]["replay_form"]]
+    out["chances"] = form_chances(out)
     out["branch"] = {
         "passed": "second-order check passed",
         "failed": "replay form",
@@ -511,6 +526,26 @@ def m6(v1: dict[str, float | None], b_forms: dict[str, float | None]) -> dict:
     }
     parts = any(g is not None and g > math.log(M6_FACTOR) for g in gaps.values())
     return {"factor": M6_FACTOR, "log_gaps": gaps, "parts": parts, "target": "V1" if parts else "b_forms"}
+
+
+def form_chances(scope: dict) -> dict:
+    """The N choices' chance tables with R0's forms added (clock.b_chances, 3 seeds, log-SD .3 and .45): BN with the
+    replay's first-order curve ("curve") always, and with "replay" when R0 adds it; BN-SGD with "replay" when added."""
+    from evidence.clock import B_SD, N_SIZES, WIDE_SD, b_chances, n_forms
+
+    def row(forms: dict) -> dict[str, list[float]]:
+        return {f: [v[f"N{n}"] for n in N_SIZES] for f, v in forms.items()}
+
+    adamw = n_forms() | {"curve": scope["adamw"]["n_forecast"]}
+    sgd = n_forms()
+    if "adamw" in scope["replay_forms"]:
+        adamw["replay"] = {k: r["v_ratio"] for k, r in scope["adamw"]["ratios"].items()}
+    if "sgd" in scope["replay_forms"]:
+        sgd["replay"] = {k: r["ratio"] for k, r in scope["sgd"]["ratios"].items()}
+    return {
+        name: {str(sd): b_chances(row(forms), seeds=3, sd=sd) for sd in (B_SD, WIDE_SD)}
+        for name, forms in (("BN", adamw), ("BN_sgd", sgd))
+    }
 
 
 def drag(change: float, linear: float) -> float | None:
@@ -564,7 +599,10 @@ def main(argv: list[str] | None = None) -> None:
                 raise ValueError(f"{f}: a second replay for {key}")
             cells[key] = r
         noise = json.loads(Path(a.noise).read_text())
-        got = scope_check(cells, noise["b"]) | {"sgd_rate": rates["sgd"]}
+        from evidence.clock import provenance
+
+        inputs = [Path(f) for f in (*a.replays, a.noise, a.family_a, a.sgd_rate)]
+        got = scope_check(cells, noise["b"]) | {"sgd_rate": rates["sgd"], "provenance": provenance(inputs)}
         Path(a.out).write_text(json.dumps(got, indent=1) + "\n")
         return
     from evidence.lm import Policy

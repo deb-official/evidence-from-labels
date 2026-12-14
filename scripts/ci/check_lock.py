@@ -54,7 +54,7 @@ PROTOCOLS = {  # version -> its folder, where its runs' results are committed, t
         "protocol/v3",
         "results/v3/runs",
         ("runs.tsv",),
-        ("clock.py", "regime.py", "tally.py", "dials.py", "curve.py", "predict.py", "__init__.py"),
+        ("clock.py", "regime.py", "tally.py", "dials.py", "curve.py", "predict.py", "__init__.py", "velocity.py"),
     ),
 }
 AMENDABLE = ("v2",)  # the protocols that take amendments (codes.tsv, amended.tsv)
@@ -63,7 +63,7 @@ AMENDED = b"\n## Changes after the lock\n"
 MADE = ("predictions", "selection")  # folders of a protocol's folder whose JSON files its lock names: the predictions,
 # and the selection rule's outcome for each setting (evidence.pool)
 # what v3's predictions record of themselves (clock.provenance)
-ANALYSIS = ("clock.py", "regime.py", "tally.py", "dials.py", "curve.py", "predict.py", "__init__.py")
+ANALYSIS = ("clock.py", "regime.py", "tally.py", "dials.py", "curve.py", "predict.py", "__init__.py", "velocity.py")
 FILLED = {"v3": "scripts/v3_runs.py"}  # a protocol whose runs.tsv a locked script fills from its predictions
 PREVIEW = "count_preview.json"  # agreement's count made before the lock, if any: a preview, which the lock names
 

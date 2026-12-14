@@ -397,9 +397,12 @@ SGD); the rate cross reads half the rate alone.
       forecast that AdamW's N curve is steeper than its first-order one, not a defect.
     - **Passed:** the point within 1.25 of the form and its interval within 1.5 of it, at both N. **Failed:** an
       interval wholly beyond 1.25 of the form; then the replay's ratios become that optimizer's fourth N form,
-      "replay", read by BN or BN-SGD as flat and root are, its chance table added, and the claim is reworded before
-      the runs: "the batch does not enter the mean step; its noise delays take-off by what the replayed steps say".
-      **Unresolved** otherwise: that optimizer's N cells' measuring runs are doubled once and R0 read again; if still
+      "replay", read by BN or BN-SGD as flat and root are, its chance table added (velocity.json's chances, 3 seeds,
+      log-SD .3 and .45), and the claim is reworded before the runs: "the batch does not enter the mean step; its
+      noise delays take-off by what the replayed steps say". BN-SGD choosing "replay" calls N "supported, reworded"
+      (tally.CALLS). **Unresolved** otherwise: each of that optimizer's three N cells gets one measuring run of twice
+      the updates at seed 0 (a run at another seed is refused by the probe; replay_cell splits the run into replays
+      of 64, so the weights stay 1 : 1 : 4), and R0 is read again; if still
       unresolved, this file records "second-order check unresolved" with the intervals, and the claim says "to first
       order in the rate; on the starting model the drag lies between x and y". If, unresolved, a point lies beyond
       1.25 of its form at either N, the replay form is added as under "failed" (a large drag read loosely is still a
@@ -414,10 +417,13 @@ SGD); the rate cross reads half the rate alone.
       the rate over 16; velocity replay --horizon) agree by construction under frozen gradients, up to non-Gaussian
       terms: they check the replay's arithmetic only. The test of rate/N in training is the linear-rule arm,
       b_sgd_n64_quarter.
-    - **The rate.** If L − D_64 under SGD is at or below 0 at the point or at its 90% interval's lower end, the SGD
-      rate is halved (at most twice), R0 is read again at the new rate, and the change is dated here: `python -m
-      evidence.clock sgd-rate ... --factor 0.5 --reason "..."` writes the rate in force into sgd_rate.json with the
-      matched rate, the factor, the reason and the date, and v3_runs and velocity scope read it. Halving the rate
+    - **The rate.** If L − D_64 under SGD is at or below 0 at the point or at its 90% interval's lower end (the
+      jackknife's error of L − D_64 on its own scale, nats per update), the SGD rate is halved (at most twice), R0 is
+      read again at the new rate, and the change is dated here: `python -m evidence.clock sgd-rate ... --factor 0.5
+      "<reason>" <date>` (every factor in force, repeated, in order) writes the rate in force into sgd_rate.json with
+      the matched rate and the list of factors, reasons and dates, and v3_runs and velocity scope read it. After two
+      halvings, if R0 still asks for less, SGD's cells run at a quarter of the matched rate and the SGD leg is
+      reported as run there, with R0's reading. Halving the rate
       also halves the drag's share at every N, and it leaves the rate no longer matched to AdamW's first step; the
       paper says both. At a quarter of the matched rate the linear-rule arm runs at a sixteenth, and its horizon is
       checked against its forecast take-off before the runs.
@@ -436,8 +442,10 @@ SGD); the rate cross reads half the rate alone.
   - Absolute take-off times from the replay (the nats to close over the replay's velocity, with no fitted constant)
     are not part of this lock; if they are forecast, it is in a dated addendum before the first training run.
 - **BN-curve**, a criterion: met if both of AdamW's observed N ratios lie within a factor of 1.5 of the curve's (a
-  censored median is not met). The curve is the replay's first-order forecast L(256)/L(N) (R0, above) once
-  predictions/velocity.json exists, with the b-curve beside it; the b-curve alone otherwise. Its chance when flat,
+  censored median is not met). The curve is the replay's first-order forecast L(256)/L(N) (R0, above) if each of
+  its 90% intervals lies within 1.25 of its point (n_forecast_tight), with the b-curve beside it; the b-curve
+  otherwise. The replay's curve is also one of BN's forms, "curve", always once velocity.json exists; BN choosing
+  it calls N as "supported" (AdamW feels the batch as its replay says). Its chance when flat,
   root, the count or the curve itself is the truth (5 seeds at N = 64 and 256, 3 at 1024, per-run log-SD .3) is
   clock.curve_chances on that curve (in noise_scale.json for the b-curve). It puts the claim "from
   the starting model alone" on the N dial's form, not only on the dial's ratios.
@@ -463,7 +471,9 @@ SGD); the rate cross reads half the rate alone.
   and part only under SGD". BM-SGD and BN-SGD share b_sgd_n64: BM-SGD is not a second confirmation of the N call; it
   gives SGD a second level of the dial. Reported beside them: T(b_sgd_m)/T(b_sgd_g8), SGD's own dial ratio
   (tally's sgd_dial_ratio); BM and BM-SGD on onsets too (BM_onset, BM_sgd_onset); and the paid replies per update
-  each matched cell logged over its first 10 updates (paid_early). Lyu et al.'s law, its dial ratios and the matched
+  each matched cell logged over its first 10 updates (paid_early). **BM-SGD is a description, not a choice, when R0
+  adds SGD's replay form**: a drag at N = 64 lengthens b_sgd_n64 by 1/(1 − 4f) and would read as exposure, and the
+  clock's form carries no drag factor. Lyu et al.'s law, its dial ratios and the matched
   ratio read the sampled share (paid_share; the candidates' versions beside them).
 - **The rate cross, B-lr.** T(rate)/T(5e-5) at k_3, N = 256 under AdamW, at half the rate: the clock's time is in
   units of 1/rate (2), the published exposure laws carry no rate (1) (clock.LR_FORMS; its chance table at 3 seeds in
@@ -646,15 +656,16 @@ The paper prints the rates beside each result.
    halves; each at most once, then the pilot is run again. A change is written here, dated, before the lock.
    **The pilot also reads the N ratio** (round 6): G = 8 with 8 and with 32 items, 3 seeds each, under SGD at that
    rate and under AdamW at 5e-5, 250 updates. If SGD's seed-median T(64)/T(256) on development is above 1.5, the
-   second-order check's second branch applies (section 4) before the lock; the rate is not doubled again without
-   reading the ratio again.
+   development replay is read for the drag before the lock and the reading recorded here (R0 on ToxicSpans still
+   decides the forms); the rate is not doubled again without reading the ratio again.
 2d. The second-order check (section 4), after 2b and before 3: `python -m evidence.velocity probe` and `... replay`
    on the measuring runs' saved gradients (about 130 GB on the cluster's scratch; checked before 2b), written to
    predictions/velocity.json, with R0's outcome recorded here.
 3. The run list: `python scripts/v3_runs.py` fills its template's braces from the predictions into protocol/v3/runs.tsv
    (it refuses until family_a.json, sgd_rate.json and noise_scale.json all exist).
    A run that needs a value the predictions leave empty is not in it, and a --shadow that needs one is dropped.
-4. The lock: this file, the analysis code (clock.py, regime.py, tally.py, dials.py, curve.py, predict.py), v3's training
+4. The lock: this file, the analysis code (clock.py, regime.py, tally.py, dials.py, curve.py, predict.py, velocity.py),
+   v3's training
    code, scripts/v3_runs.py, the predictions and runs.tsv, in one commit (scripts/ci/check_lock.py --write v3).
    check_lock refuses predictions made by other code than the code it locks, and a runs.tsv that is not the template
    filled from them (v3_runs.resolved_text, as the locked script fills it), at the lock and at every check after. The lock comes before v2's first training run and before any of v2's evals.jsonl is
