@@ -528,6 +528,74 @@ def m6(v1: dict[str, float | None], b_forms: dict[str, float | None]) -> dict:
     return {"factor": M6_FACTOR, "log_gaps": gaps, "parts": parts, "target": "V1" if parts else "b_forms"}
 
 
+PATH_MARKS = (16, 32, 64)  # the trained runs keep their adapters after these updates (train --save-at)
+
+
+def observed_path(policy, items: Sequence[ProbeItem], run: object, marks=PATH_MARKS, rows: int = 32) -> dict:
+    """One trained run's path, read with the probe: Λ̄_k at the start (B = 0, so the adapter adds nothing whatever A
+    is) and at the adapters it kept after `marks` updates; change(t) = Λ̄_k(t) − Λ̄_k(0). The policy must hold an
+    adapter already (add_lora); each saved state replaces its A and B."""
+    import json
+    from pathlib import Path
+
+    folder = Path(run)
+    config = json.loads((folder / "config.json").read_text())
+    states = {m: torch.load(folder / "adapters" / f"{m:04d}.pt") for m in marks}
+    zero = {n: (torch.zeros_like(t) if n.endswith(".B") else t) for n, t in states[marks[0]].items()}
+    policy.set_lora(zero)
+    start = probe_scalar(policy, items, rows)
+    change = {}
+    for m in marks:
+        policy.set_lora(states[m])
+        change[str(m)] = probe_scalar(policy, items, rows) - start
+    return {
+        "run": folder.name,
+        "seed": config["seed"],
+        "optimizer": config.get("optimizer", "adamw"),
+        "n": config["k"] * config["prompts"],
+        "level": config.get("top_k"),
+        "start": start,
+        "change": change,
+    }
+
+
+def path_check(observed: Sequence[dict], cells: dict, marks=PATH_MARKS) -> dict:
+    """The replay against training (PROTOCOL.md section 4; reported, not a test). observed: observed_path's rows of
+    the trained N cells; cells: {(optimizer, N): replay_cell's numbers}. Per cell and mark: the seed median of the
+    observed change beside the replay's (the mean over its replays of 64), and their ratio; per optimizer and mark,
+    the N ratios change(256)/change(N) on each side (a ratio of velocities at the same t, so T(N)/T(256))."""
+    out: dict = {}
+    for key, cell in sorted(cells.items()):
+        opt, n = key
+        rows = [r for r in observed if (r["optimizer"], r["n"]) == key]
+        replayed = {}
+        for m in marks:
+            i = marks_of(SEGMENT).index(m)
+            replayed[str(m)] = float(np.mean([r["change"][i] for r in cell["replay"]]))
+        seen = {str(m): float(np.median([r["change"][str(m)] for r in rows])) if rows else None for m in marks}
+        out[f"{opt}_N{n}"] = {
+            "seeds": len(rows),
+            "observed": seen,
+            "replay": replayed,
+            "ratio": {m: (seen[m] / replayed[m] if seen[m] is not None and replayed[m] else None) for m in seen},
+        }
+
+    def n_ratio(side: str, opt: str, n: int, m: str) -> float | None:
+        base, other = out.get(f"{opt}_N256"), out.get(f"{opt}_N{n}")
+        if not base or not other or base[side][m] is None or not other[side][m]:
+            return None
+        return base[side][m] / other[side][m]
+
+    out["n_ratios"] = {
+        opt: {
+            f"N{n}": {str(m): {s: n_ratio(s, opt, n, str(m)) for s in ("observed", "replay")} for m in marks}
+            for n in (64, 1024)
+        }
+        for opt in ("sgd", "adamw")
+    }
+    return out
+
+
 def form_chances(scope: dict) -> dict:
     """The N choices' chance tables with R0's forms added (clock.b_chances, 3 seeds, log-SD .3 and .45): BN with the
     replay's first-order curve ("curve") always, and with "replay" when R0 adds it; BN-SGD with "replay" when added."""
@@ -558,7 +626,7 @@ def main(argv: list[str] | None = None) -> None:
 
     ap = argparse.ArgumentParser(prog="python -m evidence.velocity", description="protocol v3's second-order check")
     sub = ap.add_subparsers(dest="command", required=True)
-    for name in ("probe", "replay"):
+    for name in ("probe", "replay", "path"):
         p = sub.add_parser(name)
         p.add_argument("--task", required=True)
         p.add_argument("--files", required=True, help="the setting's pass files (a glob)")
@@ -579,6 +647,10 @@ def main(argv: list[str] | None = None) -> None:
     replay.add_argument("--clip", type=float, required=True)
     replay.add_argument("--horizon", type=int, default=0, help="also one replay over this many updates (the twins)")
     replay.add_argument("--pruning-items", type=int, default=32, help="items for the pruning check")
+    path = sub.choices["path"]
+    path.add_argument("--level", type=int, required=True)
+    path.add_argument("--runs", nargs="+", required=True, help="the trained N cells' run folders (adapters/ kept)")
+    path.add_argument("--replays", nargs="+", required=True, help="the same cells' replay files")
     scope = sub.add_parser("scope", help="R0 from the replays' files (no model)")
     scope.add_argument("--replays", nargs="+", required=True)
     scope.add_argument("--noise", required=True, help="noise_scale.json")
@@ -620,6 +692,17 @@ def main(argv: list[str] | None = None) -> None:
     def render(x) -> str:
         return policy.render(messages(x)) + STARTED
 
+    if a.command == "path":
+        items = probe_items(a.task, files, [a.level], render)[a.level]
+        policy.add_lora()  # its A and B are replaced by each saved state
+        observed = [observed_path(policy, items, run, rows=a.rows) for run in a.runs]
+        cells = {}
+        for f in a.replays:
+            r = json.loads(Path(f).read_text())
+            if r["level"] == a.level:
+                cells[(r["optimizer"], r["n"])] = r
+        (out / "path.json").write_text(json.dumps(path_check(observed, cells) | {"runs": observed}, indent=1) + "\n")
+        return
     if a.command == "probe":
         levels = [int(k) for k in a.levels.split(",")]
         params = policy.add_lora(seed=a.seed)

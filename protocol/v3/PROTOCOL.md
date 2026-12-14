@@ -434,7 +434,9 @@ SGD); the rate cross reads half the rate alone.
   - **The replay against training.** R0's trained N cells (k_3, G = 8, both optimizers at N = 64, 256 and 1024: a_k3,
     b_n64, b_n1024, b_sgd_g8, b_sgd_n64, b_sgd_n1024) keep their adapters after 16, 32 and 64 updates (train
     --save-at). Λ̄_k is read on them, and the observed change from the run's own start, its seed median, is printed beside
-    the replay's change(t) at the same marks. The trained runs start from their own seeds' A (the replay from seed 0's),
+    the replay's change(t) at the same marks (`python -m evidence.velocity path`: velocity.observed_path per run,
+    velocity.path_check per cell: the ratio of observed to replayed change, and the N ratios change(256)/change(N) on
+    each side, per optimizer and mark). The trained runs start from their own seeds' A (the replay from seed 0's),
     so this checks the replay's premise, frozen gradients over 64 updates, on the path; it is reported, not a test.
   - V1's ratios in the rewarded direction across the dial and G are reported beside the b-forms (velocity.m6). If they
     part from the b-forms by more than 1.5 at any level, V1's ratios are D2a's target and B1's noise form; otherwise

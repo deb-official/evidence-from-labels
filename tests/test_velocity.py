@@ -256,3 +256,41 @@ def test_r0_s_lower_rate_trigger_reads_nats_per_update_not_the_log_s_error():
     assert got["adamw"]["n_forecast_tight"]
     stalled = sgd | {("sgd", 64): cell(0.14, 0.13, spread=0.1, seed=64)}  # L − D_64 about .01: not clearly above 0
     assert velocity.scope_check(stalled | adamw, b)["sgd"]["lower_rate"]
+
+
+def test_path_check_sets_the_trained_change_beside_the_replay_s(tmp_path, monkeypatch):
+    import json
+
+    import torch
+
+    marks = velocity.marks_of(velocity.SEGMENT)
+
+    def replayed(v: float) -> dict:  # change(t) = v·t at every mark, in each of two replays
+        return {"replay": [{"change": [v * m for m in marks]} for _ in range(2)]}
+
+    cells = {("sgd", 64): replayed(0.1), ("sgd", 256): replayed(0.1), ("adamw", 256): replayed(0.2)}
+    cells[("adamw", 64)] = replayed(0.1)
+    observed = [
+        {"optimizer": o, "n": n, "change": {str(m): v * m for m in velocity.PATH_MARKS}}
+        for o, n, v in (("sgd", 64, 0.1), ("sgd", 64, 0.12), ("sgd", 256, 0.1), ("adamw", 256, 0.2), ("adamw", 64, 0.1))
+    ]
+    got = velocity.path_check(observed, cells)
+    assert got["sgd_N64"]["seeds"] == 2 and got["sgd_N64"]["ratio"]["64"] == pytest.approx(1.1)
+    assert got["n_ratios"]["adamw"]["N64"]["32"] == {"observed": pytest.approx(2.0), "replay": pytest.approx(2.0)}
+    assert got["n_ratios"]["sgd"]["N1024"]["16"] == {"observed": None, "replay": None}
+
+    class Fake:  # the probe reads the sum of B: B = 0 at the start
+        def __init__(self):
+            self.state = None
+
+        def set_lora(self, state):
+            self.state = state
+
+    monkeypatch.setattr(velocity, "probe_scalar", lambda policy, items, rows: float(policy.state["x.B"].sum()))
+    run = tmp_path / "run"
+    (run / "adapters").mkdir(parents=True)
+    (run / "config.json").write_text(json.dumps({"seed": 3, "optimizer": "sgd", "k": 8, "prompts": 8, "top_k": 16}))
+    for m in velocity.PATH_MARKS:
+        torch.save({"x.A": torch.ones(2), "x.B": torch.full((2,), m / 2)}, run / "adapters" / f"{m:04d}.pt")
+    got = velocity.observed_path(Fake(), [], run)
+    assert got["n"] == 64 and got["start"] == 0.0 and got["change"] == {"16": 16.0, "32": 32.0, "64": 64.0}
