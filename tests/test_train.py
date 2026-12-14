@@ -192,11 +192,11 @@ class Killed(Exception):
     pass
 
 
-@pytest.mark.parametrize("arm", ["plant", "frozen"])
+@pytest.mark.parametrize("arm", ["plant", "frozen", "topk --top-k 2 --top-words 4 --shadow trap:3,1 --eval-begun"])
 def test_a_resumed_run_ends_as_one_that_ran_through(corpus, tokenizer_dir, tmp_path, scripted, monkeypatch, arm):
     """A run killed in its fourth update, after its snapshot at step 2, and started again with the same command, ends
-    with the same adapter and the same logs as one that was never stopped."""
-    more = ["--arm", arm, "--steps", "5", "--snapshot-every", "2", "--save", "--save-replies"]
+    with the same adapter and the same logs as one that was never stopped (v3b's options too)."""
+    more = ["--arm", *arm.split(), "--steps", "5", "--snapshot-every", "2", "--save", "--save-replies"]
     whole, cut = tmp_path / "whole", tmp_path / "cut"
     train.main(tiny(tokenizer_dir, whole, *more))
     real, calls = grpo.update, []

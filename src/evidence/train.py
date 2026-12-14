@@ -112,6 +112,7 @@ def common(ap: argparse.ArgumentParser) -> None:
     ap.add_argument(
         "--eval-begun",
         action="store_true",
+        default=None,  # absent from the configs of runs made before it (v2's): None reads as off and matches them
         help="evaluations along the way decode only the dev subset's yes items, begun as a yes (quote F1 alone)",
     )
     ap.add_argument("--budget", type=int, default=16000, help="tokens per forward pass in the update (memory only)")
@@ -152,8 +153,8 @@ def arguments() -> argparse.ArgumentParser:
     ap.add_argument(
         "--shadow",
         action="append",
-        default=[],
-        type=shadow_spec,
+        default=None,  # as text, so that a snapshot's copy from JSON matches; parsed where it is used (shadow_spec)
+        type=checked_shadow,
         help="ARM:VALUES, a dial arm (topk:K,L, power:P, trap:W,B, mixw:S) whose rewards of the sampled replies to the"
         " yes items are logged at each update, training unchanged; may be given again",
     )
@@ -179,6 +180,12 @@ def shadow_spec(text: str) -> tuple[str, dict]:
     if min(got.values()) <= 0 or (arm == "mixw" and got["mix_share"] > 1):
         raise argparse.ArgumentTypeError(f"{text!r}: the values are above 0 (and a share at most 1)")
     return arm, got
+
+
+def checked_shadow(text: str) -> str:
+    """A --shadow value, checked by shadow_spec and kept as text."""
+    shadow_spec(text)
+    return text
 
 
 def evaluated_at(a: argparse.Namespace) -> set[int]:
@@ -545,7 +552,7 @@ def main(argv: list[str] | None = None) -> None:
         """The --shadow arms' rewards of the sampled replies to the batch's yes items (rows in the batch's order), the
         weights from the label statistic as the dial arms read them; and a hash of every sampled reply."""
         out: dict = {"replies_sha256": hashlib.sha256(json.dumps(texts).encode()).hexdigest()}
-        for n, (arm, values) in enumerate(a.shadow):
+        for n, (arm, values) in enumerate(map(shadow_spec, a.shadow or ())):
             rows = []
             for x, ts in zip(batch, texts, strict=True):
                 if not x.gold:

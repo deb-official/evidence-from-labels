@@ -430,17 +430,20 @@ def family_a(task: str, files: Sequence, L: int, gate: float, out=None) -> dict:
                     p = np.exp(lp - lp.max())
                     p /= p.sum()
                     per_k[k]["Q"].append(float(p[paid] @ s[paid] / p[paid].sum()) if paid.any() else float(p @ s))
-                    per_k[k]["inputs"].append(item_inputs(lp, paid) if paid.any() else "uncut")
+                    key = f"{d['note']}\t{d.get('label', d.get('code'))}"
+                    per_k[k]["inputs"].append((key, item_inputs(lp, paid) if paid.any() else "uncut"))
     F = {k: float(np.mean(v["F"])) for k, v in per_k.items()}
     Q = {k: float(np.mean(v["Q"])) for k, v in per_k.items()}
     chosen = regime.levels(F, Q)
     result: dict = {"task": task, "L": L, "gate": gate, "items": n_items, "F": F, "Q": Q, **chosen, "per_level": {}}
     for k in chosen["levels"]:
-        rows = per_k[k]["inputs"]
-        cut = [r for r in rows if r != "uncut"]
+        rows = [r for _, r in per_k[k]["inputs"]]
+        keyed = [(key, r) for key, r in per_k[k]["inputs"] if r != "uncut"]
+        cut = [r for _, r in keyed]
         s_max = len(cut) / len(rows)
         ins = [r for r in cut if r is not None]
         paid0 = len(cut) - len(ins)  # every candidate paid: paid from the start
+        keys = [key for key, r in keyed if r is not None] + [key for key, r in keyed if r is None]
         gap = np.array([r["gap"] for r in ins] + [0.0] * paid0)
         logit = np.array([r["logit"] for r in ins] + [10.0] * paid0)
         coll = np.array([r["collisions"] for r in ins] + [1.0] * paid0)
@@ -451,7 +454,7 @@ def family_a(task: str, files: Sequence, L: int, gate: float, out=None) -> dict:
             "tau_log": share_take_off(t_log, s_max),
             "tau_linear": share_take_off(t_lin, s_max),
             "count_updates": count_take_off(np.array([r["win"] for r in ins] or [0.0]), YES_GROUPS, COUNT),
-            "item_times_log": t_log.tolist(),
+            "item_times_log": dict(zip(keys, t_log.tolist(), strict=True)),
         }
         if k == chosen["levels"][2]:  # family B's level, k_3
             result["family_b"] = {"level": k, **group_ratios(gap, logit, s_max, gate)}
@@ -573,7 +576,8 @@ def family_c(task: str, files: Sequence, bonus: float = 1.0, steps: int = 200, d
         "levels": chosen,
         "fallback": fallback,
     }
-    above = next((w for w in chosen if m_star is not None and masses[WS.index(w)] >= m_star), chosen[0])
+    # the level just above m*: the longest W whose mass is still at least m* (chosen is in increasing W)
+    above = max((w for w in chosen if m_star is not None and masses[WS.index(w)] >= m_star), default=chosen[0])
     long = [(n >= above) & ok for _, _, n, ok in replies]
     control = [np.array([score.reward("plant", x, t, dials.weights(x)) for t in ts]) for x, ts, _, _ in replies]
     times = {}
