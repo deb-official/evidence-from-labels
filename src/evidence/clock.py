@@ -457,7 +457,8 @@ def chance_rates(
 
 # -- the predictions commit: family A from a setting's passes ----------------------------------------------------------
 
-COUNT = 35.0  # winning groups for even odds of take-off (arXiv 2611.26084's abstract)
+COUNT = 35.0  # winning groups for even odds of take-off (arXiv 2611.26084's abstract; its advantage is not divided)
+DIVIDED = 1.5  # its Sec. 4: "a KL penalty or a divided advantage, about one and a half times as many" (ours divides)
 YES_GROUPS = 16.0  # groups per update on yes items: half of the 32 items of an update
 
 
@@ -655,6 +656,9 @@ def family_a(task: str, files: Sequence, L: int, out=None) -> dict:
             # the count over every yes item read (one with no cut never wins), from the sampled replies training
             # pays; beside it, from pi_0's own mass on the paid candidates' strings
             "count_updates": count_take_off(np.array([win_from_samples(h, of)]), YES_GROUPS, COUNT) if of else None,
+            "count_updates_divided": (
+                count_take_off(np.array([win_from_samples(h, of)]), YES_GROUPS, DIVIDED * COUNT) if of else None
+            ),
             "count_updates_own_mass": count_take_off(
                 np.array([r["win"] for r in ins] + [0.0] * (len(rows) - len(ins))), YES_GROUPS, COUNT
             ),
