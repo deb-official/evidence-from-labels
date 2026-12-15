@@ -132,9 +132,14 @@ def class_logodds(policy, item: ProbeItem, rows: int = 32) -> float:
     return float(torch.logsumexp(s[:n], 0) - torch.logsumexp(s[n:], 0))
 
 
+def probe_values(policy, items: Sequence[ProbeItem], rows: int = 32) -> np.ndarray:
+    """Each item's log-odds, in the items' order, forward only."""
+    return np.array([class_logodds(policy, x, rows) for x in items])
+
+
 def probe_scalar(policy, items: Sequence[ProbeItem], rows: int = 32) -> float:
     """The level's mean log-odds over its items, forward only."""
-    return float(np.mean([class_logodds(policy, x, rows) for x in items]))
+    return float(np.mean(probe_values(policy, items, rows)))
 
 
 def probe_grad(policy, params: Sequence[torch.nn.Parameter], items: Sequence[ProbeItem], rows: int = 32):
@@ -194,7 +199,7 @@ def fetch(g: object) -> list[torch.Tensor]:
 
 
 def rollout(
-    read: Callable[[list[torch.Tensor]], float],
+    read: Callable[[list[torch.Tensor]], float | np.ndarray],
     shapes: Sequence[torch.Tensor],
     grads: Sequence,
     optimizer: str,
@@ -203,22 +208,24 @@ def rollout(
     q: Sequence[torch.Tensor],
     marks: Sequence[int] | None = None,
     skip: Sequence[int] = (),
-    start: float | None = None,
+    start: float | np.ndarray | None = None,
 ) -> dict:
     """The replay: the per-update gradients (grads: files or lists of tensors in the order of shapes) fed in order to
     the optimizer, built afresh, on a shadow of B that starts at 0; an update whose gradient is all zero (no mixed
     group) is skipped as grpo.update skips it, and still counts as an update. clip > 0 clips the gradient's norm as
     grpo.update does. skip: updates left out (the jackknife). At each mark (a count of updates replayed; all of them by
-    default) read(shadow) gives the probe at B = shadow; the linear part is q·shadow. Gives {"marks", "change",
-    "linear", "start", "steps_taken", "final"} (final: the shadow at the last update, not for JSON)."""
+    default) read(shadow) gives the probe at B = shadow, one value per item (or their mean alone); the change is the
+    mean over the items, and the linear part is q·shadow. Gives {"marks", "change", "linear", "start", "steps_taken",
+    "items", "final"} (items: each item's change at the last mark; final: the shadow at the last update, not for
+    JSON)."""
     dev = q[0].device
     shadow = [torch.nn.Parameter(torch.zeros_like(s, dtype=torch.float32, device=dev)) for s in shapes]
     opt = make_optimizer(shadow, optimizer, lr)
     dropped = set(skip)
     order = [t for t in range(len(grads)) if t not in dropped]
     marks = list(marks) if marks is not None else [len(order)]
-    start = read([torch.zeros_like(s) for s in shadow]) if start is None else start
-    out: dict = {"marks": marks, "change": [], "linear": [], "start": start, "steps_taken": 0}
+    at0 = np.atleast_1d(read([torch.zeros_like(s) for s in shadow]) if start is None else start)
+    out: dict = {"marks": marks, "change": [], "linear": [], "start": float(np.mean(at0)), "steps_taken": 0}
     for n, t in enumerate(order, 1):
         g = fetch(grads[t])
         if any(bool(x.any()) for x in g):
@@ -231,7 +238,9 @@ def rollout(
             out["steps_taken"] += 1
         if n in marks:
             now = [s.detach() for s in shadow]
-            out["change"].append(read(now) - start)
+            moved = np.atleast_1d(read(now)) - at0
+            out["change"].append(float(np.mean(moved)))
+            out["items"] = moved.tolist()
             out["linear"].append(float(sum((a * b).sum() for a, b in zip(q, now, strict=True))))
     out["final"] = [s.detach().clone() for s in shadow]
     return out
@@ -242,7 +251,7 @@ SHARE_MARKS = (16, 32, 64)  # the drag's share is printed at these counts (the p
 
 
 def replay_cell(
-    read: Callable[[list[torch.Tensor]], float],
+    read: Callable[[list[torch.Tensor]], float | np.ndarray],
     shapes: Sequence[torch.Tensor],
     grads: Sequence,
     optimizer: str,
@@ -255,8 +264,10 @@ def replay_cell(
     each replayed from B = 0 with a new optimizer, marks every SEGMENT/blocks. Per run L = linear(64)/64, C =
     change(64)/64, D = L − C (the drag); the cell's numbers are the runs' means. The jackknife's replicate j drops the
     j-th of `blocks` equal parts of every run and reads at the rest (56 of 64). Also the drag's share 1 − change/linear
-    at SHARE_MARKS, and q0, the share of updates with no gradient. Gives the numbers and "final" (the first run's last
-    shadow, for the pruning check)."""
+    at SHARE_MARKS, and q0, the share of updates with no gradient. v_items: each item's own change(64)/64, the runs'
+    mean (v_roll is their mean over the items), and v_items_jack its replicates (the per-item take-off
+    forecast). Gives the
+    numbers, "final" (the first run's last shadow, for the pruning check) and "start_items" (the reads at B = 0)."""
     if len(grads) % SEGMENT:
         raise ValueError(f"{len(grads)} updates do not split into runs of {SEGMENT}")
     runs = [grads[i : i + SEGMENT] for i in range(0, len(grads), SEGMENT)]
@@ -271,6 +282,9 @@ def replay_cell(
         for j in range(blocks)
     ]
     n_left = SEGMENT - per
+
+    def each(rolled: list[dict], updates: int) -> list[float]:
+        return (np.mean([r["items"] for r in rolled], axis=0) / updates).tolist()
 
     def mean(xs) -> float:
         return float(np.mean(xs))
@@ -294,23 +308,26 @@ def replay_cell(
         "L_jack": L_j,
         "D_jack": [a - b for a, b in zip(L_j, C_j, strict=True)],
         "v_roll_jack": C_j,
+        "v_items": each(full, SEGMENT),
+        "v_items_jack": [each(rep, n_left) for rep in reps],
         "shares": shares,
         "q0": 1 - taken / len(grads),
-        "start": start,
-        "replay": [{k: v for k, v in r.items() if k != "final"} for r in full],
+        "start": float(np.mean(start)),
+        "replay": [{k: v for k, v in r.items() if k not in ("final", "items")} for r in full],
         "final": full[0]["final"],
+        "start_items": start,
     }
 
 
 def model_reader(policy, b_params: Sequence[torch.nn.Parameter], items: Sequence[ProbeItem], rows: int = 32):
-    """read(shadow) for rollout: the probe with LoRA's B set to the shadow, B put back to 0 afterwards."""
+    """read(shadow) for rollout: each item's log-odds with LoRA's B set to the shadow, B put back to 0 afterwards."""
 
-    def read(shadow: list[torch.Tensor]) -> float:
+    def read(shadow: list[torch.Tensor]) -> np.ndarray:
         with torch.no_grad():
             for p, s in zip(b_params, shadow, strict=True):
                 p.copy_(s.to(p.dtype))
         try:
-            return probe_scalar(policy, items, rows)
+            return probe_values(policy, items, rows)
         finally:
             with torch.no_grad():
                 for p in b_params:
@@ -679,6 +696,33 @@ def in_updates(x: float | None, cell: dict | None) -> float | str | None:
     return x / cell["v_roll"] if cell["v_roll"] > 0 else "no take-off"
 
 
+def item_take_off(gaps: dict[str, float], cell: dict | None) -> dict | None:
+    """The per-item take-off forecast (PROTOCOL.md section 4): each item crosses at its own gap over its own replayed
+    velocity, gap_i/v_i, never if v_i <= 0; the forecast is the median crossing over the items not paid at the start
+    (gap > 0), the update at which half of them are paid, "no take-off" if half never cross (an even count's two
+    middle items: no finite mean, no take-off). With its jackknife replicates and the share of items whose velocity is
+    not positive. None if the replay kept no per-item velocities."""
+    if cell is None or cell.get("v_items") is None:
+        return None
+    want = sorted(k for k, g in gaps.items() if g > 0)
+    if sorted(cell["v_items"]) != want:
+        raise ValueError(f"the replay's {len(cell['v_items'])} items are not the {len(want)} with a positive gap")
+    gap = np.array([gaps[k] for k in want])
+
+    def half(velocity: dict) -> float | str:
+        v = np.array([velocity[k] for k in want])
+        at = np.full(len(v), np.inf)
+        np.divide(gap, v, out=at, where=v > 0)
+        mid = float(np.median(at))
+        return mid if math.isfinite(mid) else "no take-off"
+
+    return {
+        "updates": half(cell["v_items"]),
+        "jackknife": [half(v) for v in cell.get("v_items_jack") or []],
+        "not_rising": float(np.mean([cell["v_items"][k] <= 0 for k in want])),
+    }
+
+
 def forecasts(
     replays: Sequence[dict],
     level: int,
@@ -688,6 +732,7 @@ def forecasts(
     gaps: Sequence[float] | None = None,
     sgd_n: dict | None = None,
     k4: int | None = None,
+    item_gaps: dict[str, float] | None = None,
 ) -> dict:
     """Round 8's forecasts from the replays at level k_3, all read before the runs (PROTOCOL.md section 4), each a
     ratio_of row (the point, its jackknife interval, why). rates: {"sgd": the rate in force, "adamw": 5e-5}; sgd_clip:
@@ -703,7 +748,8 @@ def forecasts(
     - absolute: per base cell, the take-off as the clock would time it with V_roll as its rate: the median of the
       positive gaps at the level (family_a's item_gaps) over V_roll, in updates; beside it the median probe item's
       log-odds deficit over V_roll. The one forecast that extrapolates (64 updates' velocity carried to the take-off),
-      and AdamW's leaves A's motion out (the replay moves B only)."""
+      and AdamW's leaves A's motion out (the replay moves B only);
+    - absolute_item: the same with each item's own velocity (item_take_off; when item_gaps is given)."""
 
     def find(
         opt: str,
@@ -745,6 +791,9 @@ def forecasts(
             "redit": {"M1": ratio_of(base, find(opt, 256, 8, noise=REWARD_NOISE), f"{opt} reward noise")},
             "absolute": {f"N{n}": in_updates(gap, find(opt, n, 8)) for n in (64, 256, 1024)},
             "absolute_deficit": {f"N{n}": in_updates(deficit, find(opt, n, 8)) for n in (64, 256, 1024)},
+            "absolute_item": {
+                f"N{n}": item_take_off(item_gaps, find(opt, n, 8)) if item_gaps else None for n in (64, 256, 1024)
+            },
             "absolute_first_order": {  # the same gap over L alone: what the second-order term changes (round 9)
                 f"N{n}": in_updates(gap, {"v_roll": c["L"]} if c and "L" in c else None)
                 for n in (64, 256, 1024)
@@ -1115,9 +1164,12 @@ def main(argv: list[str] | None = None) -> None:
         got = scope_check(cells, noise["b"], halvings(rate_file), a.after_doubling)
         got |= {"sgd_rate": rates["sgd"], "provenance": provenance(inputs)}
         level = fa["per_level"].get(str(k3)) or fa["per_level"].get(k3)
-        gaps = list(level["item_gaps"].values())
+        by_item = level["item_gaps"]
+        gaps = list(by_item.values())
         k4 = None if a.reduced else fa["levels"][3]  # BR4 (round 10): ReDit's lever at k_4, the first setting only
-        fc = forecasts(replays, k3, rates, sgd_clip, probe.get("median_deficit"), gaps, got["sgd"]["ratios"], k4)
+        fc = forecasts(
+            replays, k3, rates, sgd_clip, probe.get("median_deficit"), gaps, got["sgd"]["ratios"], k4, by_item
+        )
         if missing := missing_forecasts(fc, a.reduced, a.with_dither):
             raise ValueError(f"no replay, or no finite ratio, for the planned forecasts: {', '.join(missing)}")
         units = {"tau_log": level.get("tau_log"), "tau_log_no_gate": level.get("tau_log_no_gate")}
@@ -1212,7 +1264,10 @@ def main(argv: list[str] | None = None) -> None:
     if len(grads) != updates:
         raise ValueError(f"{cell}: {len(grads)} saved gradients for {updates} updates")
     got = replay_cell(read, b_params, grads, a.optimizer, a.lr, a.clip, q)
-    final = got.pop("final")
+    final, start = got.pop("final"), got.pop("start_items")
+    keys = [x.key for x in items]
+    got["v_items"] = dict(zip(keys, got["v_items"], strict=True))
+    got["v_items_jack"] = [dict(zip(keys, v, strict=True)) for v in got["v_items_jack"]]
     # the pruning check: on the first items, the change at the first run's last shadow over the kept candidates and
     # over all of them (the kept sets are fixed at the start; a long walk can return mass to dropped candidates)
     n_check = min(a.pruning_items, len(items))
@@ -1222,12 +1277,12 @@ def main(argv: list[str] | None = None) -> None:
     all_read = model_reader(policy, b_params, full_items, a.rows)
     pruning = {
         "items": n_check,
-        "kept": sub_read(final) - sub_read(zero),
-        "all": all_read(final) - all_read(zero),
+        "kept": float(np.mean(sub_read(final) - sub_read(zero))),
+        "all": float(np.mean(all_read(final) - all_read(zero))),
     }
     # the path's own share: the replay of the cell's mean gradient, no noise
     mean = [sum(sums["block_sum"][j][pos] for j in range(len(sums["block_sum"]))) / updates for pos in range(len(q))]
-    path = rollout(read, b_params, [mean] * SEGMENT, a.optimizer, a.lr, a.clip, q, SHARE_MARKS, start=got["start"])
+    path = rollout(read, b_params, [mean] * SEGMENT, a.optimizer, a.lr, a.clip, q, SHARE_MARKS, start=start)
     v1 = first_order_velocity(q, sums, a.optimizer, a.lr)
     v1_jack = [first_order_velocity(q, sums, a.optimizer, a.lr, drop=j) for j in range(len(sums["block_sum"]))]
     result = {
@@ -1255,7 +1310,7 @@ def main(argv: list[str] | None = None) -> None:
         "jackknife": jackknife(got["v_roll_jack"], got["v_roll"]),
     }
     if a.horizon:
-        h = rollout(read, b_params, grads[: a.horizon], a.optimizer, a.lr, a.clip, q, start=got["start"])
+        h = rollout(read, b_params, grads[: a.horizon], a.optimizer, a.lr, a.clip, q, start=start)
         result["horizon"] = {"updates": a.horizon, "change": h["change"][-1], "linear": h["linear"][-1]}
     name = f"replay_{a.optimizer}_k{a.level}_g{config['k']}_n{result['n']}_lr{a.lr:g}_clip{a.clip:g}"
     # every key forecasts reads, so that no replay overwrites another

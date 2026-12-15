@@ -164,6 +164,37 @@ def test_a_256_update_cell_is_four_replays_of_64(tmp_path):
     assert set(got["shares"]) == {"16", "32", "64"} and got["q0"] == 0.0
 
 
+def test_the_replay_keeps_each_item_s_velocity_and_their_mean_is_the_cell_s():
+    torch.manual_seed(5)
+    d = 20
+    qs = [torch.randn(d) for _ in range(3)]  # three items, each linear in B with its own gradient
+    q = [sum(qs) / 3]
+    grads = [[torch.randn(d)] for _ in range(128)]
+    start = np.array([1.0, -2.0, 0.5])
+    got = velocity.replay_cell(
+        lambda b: start + np.array([float(x @ b[0]) for x in qs]), [torch.zeros(d)], grads, "sgd", 0.01, 0.0, q
+    )
+    mean = sum(g[0] for g in grads) / 128
+    assert got["v_items"] == pytest.approx([-0.01 * float(x @ mean) for x in qs], rel=1e-3)
+    assert np.mean(got["v_items"]) == pytest.approx(got["v_roll"])
+    assert [np.mean(v) for v in got["v_items_jack"]] == pytest.approx(got["v_roll_jack"])
+    assert got["start"] == pytest.approx(-0.5 / 3) and got["start_items"].tolist() == start.tolist()
+    assert "items" not in got["replay"][0]
+
+
+def test_the_per_item_take_off_is_when_half_the_unpaid_items_have_crossed():
+    gaps = {"paid": -1.0, "a": 1.0, "b": 4.0, "c": 9.0}
+    v = {"a": 0.1, "b": 0.1, "c": 0.3}
+    got = velocity.item_take_off(gaps, {"v_items": v, "v_items_jack": [v, v | {"a": -0.1, "c": 0.0}]})
+    assert got["updates"] == pytest.approx(30.0)  # 10, 40, 30; the shared form gives 4/(.5/3) = 24
+    assert got["jackknife"] == [pytest.approx(30.0), "no take-off"] and got["not_rising"] == 0.0
+    down = velocity.item_take_off(gaps, {"v_items": v | {"a": -0.1}})
+    assert down["updates"] == pytest.approx(40.0) and down["not_rising"] == pytest.approx(1 / 3)
+    assert velocity.item_take_off(gaps, None) is None and velocity.item_take_off(gaps, {"v_roll": 0.1}) is None
+    with pytest.raises(ValueError, match="positive gap"):
+        velocity.item_take_off(gaps, {"v_items": {"a": 0.1}})
+
+
 def test_the_jackknife_needs_every_replicate_positive():
     assert velocity.jackknife([1.0, -0.1, 1.0], 1.0)["all_positive"] is False
     got = velocity.jackknife([1.0, 1.1, 0.9, 1.0], 1.0)
@@ -198,7 +229,9 @@ def test_the_probe_matches_the_passes_scoring_and_its_gradient_a_finite_differen
     u = [torch.randn_like(x) for x in b_params]
     eps = 1e-3
     read = velocity.model_reader(policy, b_params, items, rows=4)
-    diff = read([eps * x for x in u]) - read([-eps * x for x in u])
+    each = read([eps * x for x in u]) - read([-eps * x for x in u])
+    assert each.shape == (2,)  # one value per item; their mean is the probe
+    diff = float(np.mean(each))
     assert diff == pytest.approx(2 * eps * float(sum((a * b).sum() for a, b in zip(q_b, u, strict=True))), rel=0.01)
     assert all(float(x.detach().abs().sum()) == 0 for x in b_params)  # B is put back to 0
 

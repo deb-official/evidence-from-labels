@@ -1467,7 +1467,9 @@ def v3(
             seen = [v for v in took.get(cell, {}).values() if v is not None]
             if want and seen:
                 med = float(np.median(seen))
+                own = (((fcast.get(opt) or {}).get("absolute_item")) or {}).get(f"N{n}") or {}
                 row = {"forecast": want, "forecast_deficit": beside, "observed": med}
+                row["forecast_item"] = own.get("updates")  # each item's own velocity (velocity.item_take_off)
                 if isinstance(want, str):  # "no take-off": the replay's velocity was not positive
                     row |= {"censored": not math.isfinite(med)}
                 else:

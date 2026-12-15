@@ -596,10 +596,15 @@ SGD); the rate cross reads half the rate alone.
     if its summed squared log error over the cells that baseline forecasts is the smaller. On development-like numbers a
     forecast early by more than about 1.15 loses (a) where the batch does nothing, and the paper says so if it happens.
     If the development forecast of SGD's N = 1024 take-off is beyond 170 updates, b_sgd_n1024 and its replications run to
-    350 updates, with ABSOLUTE_HORIZONS and the run lists changed before the lock. **Under AdamW reported only.** The per-item forecast
-    (the median of gap_i/v_i, which the spread of item velocities would otherwise bias early by up to 1.5) needs
-    per-item reads in the replay; it is added, or this sentence says why not, after the development dry run of step
-    2d and before the lock. This is the one forecast that extrapolates (64 updates' velocity carried to the take-off), and AdamW's
+    350 updates, with ABSOLUTE_HORIZONS and the run lists changed before the lock. **Under AdamW reported only.**
+    **The per-item forecast** (velocity.item_take_off, "absolute_item"): each item crosses at gap_i/v_i, its own gap
+    over its own replayed velocity, never if v_i is not positive, and the forecast is the median crossing over the
+    same items, which is what the take-off measures (half of the unpaid items paid). One velocity for every item can
+    run early by up to 1.5 where the items' velocities spread. Which of the two the call "when" reads is fixed after
+    the development dry run of step 2d and before the lock, from the replays alone, before any run it forecasts: the
+    per-item one if, at SGD's N = 64, 256 and 1024 on development, each jackknife replicate lies within 1.25 of its
+    point; the shared velocity otherwise. The other is reported beside it. Only these
+    forecasts extrapolate (64 updates' velocity carried to the take-off), and AdamW's
     leaves A's motion out (the replay moves B only).
   - **"AdamW" here is torch's AdamW with weight decay 0** (train.py; its other settings the defaults), in every run and
     replay: its step is Adam's.
