@@ -86,7 +86,7 @@ printed beside p at every level and named as the candidate share.
   per-item normalized step's, and the dial's chosen form is the test of which holds here.
 - Onset from exposure: Lyu, Zhao and Qin (arXiv 2611.29651) forecast, before training, when GRPO starts to exploit a
   pattern, from its exposure, at one N (32 × 8), so p and N·p are never separated. The count (arXiv 2611.26084)
-  predicts whether a run takes off; its Appendix B reports that plain SGD needs 2 to 3 times the count.
+  predicts whether a run takes off; its Sec. 4 reports that plain SGD needs 2 to 3 times the count (Appendix B).
 - Batch size in LLM RL: Bansal et al. (arXiv 2612.07110, the critical batch for GRPO with a noise model, prompts and G
   moved), Li et al. (arXiv 2608.29296, Adam at a fixed rate and with the square-root rule; G = 8 and 16 at equal
   replies give the same curves), Li et al.'s Two Clocks (arXiv 2610.18853), Wang et al. (arXiv 2601.04537, linear
