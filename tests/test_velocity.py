@@ -636,3 +636,29 @@ def test_the_replay_reads_each_item_s_margin_beside_its_log_odds(adapted):
     assert len(cell["replay"][0]["margin_change"]) == 8 and "margins" not in cell["replay"][0]
     took = velocity.item_take_off({"a": 2.0}, {"v_items": {"a": 0.1}, "v_margins": {"a": 0.4}}, "v_margins")
     assert took["updates"] == pytest.approx(5.0) and took["items"] == {"a": pytest.approx(5.0)}
+
+
+def test_the_feedback_forecast_integrates_the_push_and_adds_no_constant():
+    from evidence import clock
+
+    def closed(
+        p0: float, rows: int = 200_000
+    ) -> float:  # integral of dx / push(x) from p0 to 1/2, over push(p0)'s rate
+        x = np.linspace(math.log(p0 / (1 - p0)), 0, rows)
+        p = 1 / (1 + np.exp(-x))
+        w = sum(math.comb(8, m) * p**m * (1 - p) ** (8 - m) * math.sqrt(m * (8 - m)) for m in range(9)) / 8
+        return float(np.sum((1 / w[1:] + 1 / w[:-1]) / 2 * np.diff(x)) * w[0])
+
+    for p0, late in ((0.011, 3.97), (0.074, 1.89)):  # how late the frozen speed runs, every reply passing
+        gap = -math.log(p0 / (1 - p0))
+        cell = {"v_items": {"a": 0.1, "b": 0.1}, "start_items": {"a": -gap, "b": -gap}}
+        frozen = velocity.item_take_off({"a": gap, "b": gap}, cell)
+        got = velocity.feedback_take_off(frozen, cell, 1.0, 8)
+        assert got["updates"] == pytest.approx(closed(p0) / 0.1, rel=0.02)
+        assert frozen["updates"] / got["updates"] == pytest.approx(late, rel=0.03) and got["speed_up"] > 1
+    still = {"v_items": {"a": 0.0, "b": 1e-6}, "start_items": {"a": -2.0, "b": -2.0}}
+    frozen = velocity.item_take_off({"a": 1.0, "b": 1e-5}, still)
+    got = velocity.feedback_take_off(frozen, still, 1.0, 8)
+    assert got["items"]["a"] is None and got["updates"] == "no take-off"
+    assert got["items"]["b"] == pytest.approx(10.0, rel=1e-3)  # a push that does not move: the frozen forecast
+    assert velocity.feedback_take_off(None, still, 1.0, 8) is None and clock.LOGITS[0] < -10

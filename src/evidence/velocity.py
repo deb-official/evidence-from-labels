@@ -825,6 +825,46 @@ def item_take_off(gaps: dict[str, float], cell: dict | None, speed: str = "v_ite
     }
 
 
+def feedback_take_off(forecast: dict | None, cell: dict | None, gate: float, g: int) -> dict | None:
+    """The take-off forecast with the speed following the policy (round 12). The replay holds the starting model's
+    gradients, so its speeds are frozen; but under a plain gradient a prompt's expected push grows with the chance p
+    of a rewarded reply, as E[sqrt(m(G - m))]/G (clock.group_weight times p(1 - p)), here with the replies that fail
+    the base reward (clock.gated_rate at the pass rate `gate`). Every speed is scaled by one factor, R = the prompts'
+    mean push now over their mean push at the start: the prompts share LoRA's weights, so one prompt's rewards move
+    the others (an assumption, stated; with it no kernel between prompts is needed). Each prompt's log-odds then pass
+    through the frozen path x_i + v_i s at a later or earlier update, and a crossing the frozen forecast puts at s
+    falls at the integral of ds/R up to s. Nothing is fitted. For plain SGD only: AdamW divides the push's size out.
+    forecast: item_take_off's; cell: the same replay. Gives the updates (the median, "no take-off" if half never
+    cross), each prompt's, and R at the frozen forecast's median."""
+    from evidence import clock
+
+    if forecast is None or cell is None or cell.get("v_items") is None or not cell.get("start_items"):
+        return None
+    keys = sorted(cell["v_items"])
+    x0 = np.array([cell["start_items"][k] for k in keys])
+    v = np.array([cell["v_items"][k] for k in keys])
+    table = clock.gated_rate(round(gate, 3), g)
+
+    def push(s: float) -> float:
+        x = x0 + v * s
+        return float(np.mean(np.interp(x, clock.LOGITS, table) * np.exp(-np.abs(x)) / (1 + np.exp(-np.abs(x))) ** 2))
+
+    at = {k: t for k, t in forecast["items"].items() if t is not None}
+    grid = np.unique(np.concatenate([[0.0], np.geomspace(1e-2, max(at.values(), default=1.0), 2000)]))
+    speed = np.array([push(s) for s in grid]) / push(0.0)
+    with np.errstate(divide="ignore"):
+        slow = np.where(speed > 0, 1 / speed, np.inf)
+    passed = np.concatenate([[0.0], np.cumsum((slow[1:] + slow[:-1]) / 2 * np.diff(grid))])
+    items = {k: float(np.interp(at[k], grid, passed)) if k in at else None for k in forecast["items"]}
+    mid = float(np.median([math.inf if t is None else t for t in items.values()]))
+    frozen = forecast["updates"]
+    return {
+        "updates": mid if math.isfinite(mid) else "no take-off",
+        "items": items,
+        "speed_up": None if isinstance(frozen, str) else float(np.interp(frozen, grid, speed)),
+    }
+
+
 def forecasts(
     replays: Sequence[dict],
     level: int,
@@ -835,6 +875,7 @@ def forecasts(
     sgd_n: dict | None = None,
     k4: int | None = None,
     item_gaps: dict[str, float] | None = None,
+    gate: float | None = None,
 ) -> dict:
     """Round 8's forecasts from the replays at level k_3, all read before the runs (PROTOCOL.md section 4), each a
     ratio_of row (the point, its jackknife interval, why). rates: {"sgd": the rate in force, "adamw": 5e-5}; sgd_clip:
@@ -851,7 +892,10 @@ def forecasts(
       positive gaps at the level (family_a's item_gaps) over V_roll, in updates; beside it the median probe item's
       log-odds deficit over V_roll. The one forecast that extrapolates (64 updates' velocity carried to the take-off),
       and AdamW's leaves A's motion out (the replay moves B only);
-    - absolute_item: the same with each item's own velocity (item_take_off; when item_gaps is given)."""
+    - absolute_item: the same with each item's own velocity (item_take_off; when item_gaps is given);
+    - absolute_margin: the same with the gap's own closing speed, so that distance and speed are one quantity;
+    - absolute_feedback: under SGD, absolute_margin with the push growing as the reward gets common (feedback_take_off;
+      gate: the share of the starting model's replies that earn the base reward)."""
 
     def find(
         opt: str,
@@ -899,6 +943,13 @@ def forecasts(
             "absolute_margin": {  # round 12: the distance and the speed on one quantity, the gap itself
                 f"N{n}": item_take_off(item_gaps, find(opt, n, 8), "v_margins") if item_gaps else None
                 for n in (64, 256, 1024)
+            },
+            "absolute_feedback": {  # round 12: the margin's forecast with the push growing (plain SGD only)
+                f"N{n}": feedback_take_off(item_take_off(item_gaps, c, "v_margins"), c, gate, 8)
+                if item_gaps and gate and opt == "sgd"
+                else None
+                for n in (64, 256, 1024)
+                for c in [find(opt, n, 8)]
             },
             "absolute_first_order": {  # the same gap over L alone: what the second-order term changes (round 9)
                 f"N{n}": in_updates(gap, {"v_roll": c["L"]} if c and "L" in c else None)
@@ -1327,7 +1378,16 @@ def main(argv: list[str] | None = None) -> None:
         gaps = list(by_item.values())
         k4 = None if a.reduced else fa["levels"][3]  # BR4 (round 10): ReDit's lever at k_4, the first setting only
         fc = forecasts(
-            replays, k3, rates, sgd_clip, probe.get("median_deficit"), gaps, got["sgd"]["ratios"], k4, by_item
+            replays,
+            k3,
+            rates,
+            sgd_clip,
+            probe.get("median_deficit"),
+            gaps,
+            got["sgd"]["ratios"],
+            k4,
+            by_item,
+            fa.get("g0"),
         )
         if missing := missing_forecasts(fc, a.reduced, a.with_dither):
             raise ValueError(f"no replay, or no finite ratio, for the planned forecasts: {', '.join(missing)}")
