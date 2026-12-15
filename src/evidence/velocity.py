@@ -876,6 +876,7 @@ def forecasts(
     k4: int | None = None,
     item_gaps: dict[str, float] | None = None,
     gate: float | None = None,
+    matched: tuple[int, dict[str, float]] | None = None,
 ) -> dict:
     """Round 8's forecasts from the replays at level k_3, all read before the runs (PROTOCOL.md section 4), each a
     ratio_of row (the point, its jackknife interval, why). rates: {"sgd": the rate in force, "adamw": 5e-5}; sgd_clip:
@@ -893,6 +894,8 @@ def forecasts(
       log-odds deficit over V_roll. The one forecast that extrapolates (64 updates' velocity carried to the take-off),
       and AdamW's leaves A's motion out (the replay moves B only);
     - absolute_item: the same with each item's own velocity (item_take_off; when item_gaps is given);
+    - sgd_cells: every SGD cell's take-off, each cell from its own replay (round 12; tally.calibration): the frozen
+      forecast on the margin and the one with the push growing. matched: (k_m, its item_gaps), for the k_m cell;
     - absolute_margin: the same with the gap's own closing speed, so that distance and speed are one quantity;
     - absolute_feedback: under SGD, absolute_margin with the push growing as the reward gets common (feedback_take_off;
       gate: the share of the starting model's replies that earn the base reward)."""
@@ -957,6 +960,30 @@ def forecasts(
                 for c in [find(opt, n, 8)]
             },
         }
+    if item_gaps:
+        rate = rates["sgd"]
+        plan = {  # cell -> (N, G, what else differs from the base cell)
+            "b_sgd_g8": (256, 8, {}),
+            "b_sgd_n64": (64, 8, {}),
+            "b_sgd_n1024": (1024, 8, {}),
+            "b_sgd_g2": (256, 2, {}),
+            "b_sgd_g16": (256, 16, {}),
+            "b_sgd_n64_quarter": (64, 8, {"lr": rate / 4}),
+            "b_sgd_dither": (256, 8, {"dither": DITHER}),
+            "b_sgd_redit": (256, 8, {"noise": REWARD_NOISE}),
+        }
+        if sgd_clip:
+            binding = {"clip": sgd_clip["clip"], "lr": sgd_clip["rate"]}
+            plan |= {"b_sgd_clip_x8": (64, 8, binding), "b_sgd_clip_x32": (256, 8, binding)}
+        if matched:
+            plan["b_sgd_m"] = (256, 8, {"at": matched[0]})
+        out["sgd_cells"] = {}
+        for name, (n, g, more) in plan.items():
+            cell = find("sgd", n, g, **more)
+            frozen = item_take_off(matched[1] if name == "b_sgd_m" else item_gaps, cell, "v_margins")
+            grown = feedback_take_off(frozen, cell, gate, g) if gate else None
+            if frozen:
+                out["sgd_cells"][name] = {"frozen": frozen["updates"], "feedback": (grown or {}).get("updates")}
     if k4 is not None:  # BR4 (round 10): ReDit's lever at k_4, against family A's k_4 cell
         noisy = find("adamw", 256, 8, noise=REWARD_NOISE, at=k4)
         out["adamw"]["redit_k4"] = {"M1": ratio_of(find("adamw", 256, 8, at=k4), noisy, "adamw reward noise at k_4")}
@@ -1377,6 +1404,8 @@ def main(argv: list[str] | None = None) -> None:
         by_item = level["item_gaps"]
         gaps = list(by_item.values())
         k4 = None if a.reduced else fa["levels"][3]  # BR4 (round 10): ReDit's lever at k_4, the first setting only
+        km = fa.get("k_match")
+        matched = (km, fa["per_level"][str(km)]["item_gaps"]) if str(km) in fa["per_level"] else None
         fc = forecasts(
             replays,
             k3,
@@ -1388,6 +1417,7 @@ def main(argv: list[str] | None = None) -> None:
             k4,
             by_item,
             fa.get("g0"),
+            matched,
         )
         if missing := missing_forecasts(fc, a.reduced, a.with_dither):
             raise ValueError(f"no replay, or no finite ratio, for the planned forecasts: {', '.join(missing)}")

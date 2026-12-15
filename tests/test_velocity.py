@@ -662,3 +662,25 @@ def test_the_feedback_forecast_integrates_the_push_and_adds_no_constant():
     assert got["items"]["a"] is None and got["updates"] == "no take-off"
     assert got["items"]["b"] == pytest.approx(10.0, rel=1e-3)  # a push that does not move: the frozen forecast
     assert velocity.feedback_take_off(None, still, 1.0, 8) is None and clock.LOGITS[0] < -10
+
+
+def test_every_sgd_cell_is_forecast_from_its_own_replay():
+    def cell(n: int, g: int, speed: float, lr: float = 1.0, level: int = 16) -> dict:
+        v = {"a": speed, "b": speed}
+        more = {"v_items": v, "v_margins": v, "start_items": {"a": -4.0, "b": -4.0}, "v_roll": speed, "L": speed}
+        return {"level": level, "optimizer": "sgd", "n": n, "g": g, "clip": 0.0, "lr": lr} | more
+
+    replays = [cell(256, 8, 0.1), cell(64, 8, 0.1), cell(64, 8, 0.025, lr=0.25), cell(256, 2, 0.04)]
+    replays += [cell(256, 8, 0.05, level=2)]
+    gaps = {"a": 4.0, "b": 4.0, "paid": -1.0}
+    rates = {"sgd": 1.0, "adamw": 5e-5}
+    got = velocity.forecasts(replays, 16, rates, None, None, [4.0], None, None, gaps, 0.8, (2, {"a": 8.0, "b": 8.0}))
+    cells = got["sgd_cells"]
+    assert set(cells) == {"b_sgd_g8", "b_sgd_n64", "b_sgd_n64_quarter", "b_sgd_g2", "b_sgd_m"}
+    frozen = {c: v["frozen"] for c, v in cells.items()}
+    assert frozen == pytest.approx(
+        {"b_sgd_g8": 40, "b_sgd_n64": 40, "b_sgd_n64_quarter": 160, "b_sgd_g2": 100, "b_sgd_m": 160}
+    )
+    assert cells["b_sgd_n64_quarter"]["feedback"] == pytest.approx(4 * cells["b_sgd_g8"]["feedback"], rel=1e-3)
+    assert got["sgd"]["absolute_feedback"]["N256"]["updates"] == cells["b_sgd_g8"]["feedback"] < 40
+    assert got["adamw"]["absolute_feedback"]["N256"] is None  # plain SGD only

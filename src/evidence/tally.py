@@ -485,6 +485,62 @@ def a4_inputs(
     return out
 
 
+CALIBRATION_SPREAD = 2.0  # a slope is read only if the forecasts differ by at least this factor
+
+
+def calibration(
+    forecast: Mapping[str, float | str | None],
+    took: Mapping[str, Mapping[int, float]],
+    draws: int = 2000,
+    seed: int = 20261215,
+) -> dict | None:
+    """Forecast times against observed ones over cells whose times differ (round 12): log(observed seed median) =
+    intercept + slope * log(forecast), least squares. A right forecast with no fitted constant has slope 1 and lies on
+    the line observed = forecast, so "factor", exp of the mean log error, is read beside the slope (the intercept
+    itself is at a forecast of one update, far outside the cells). 95% intervals over draws of each cell's seeds.
+    within_1.5 and median_factor over the timed cells. A cell with no time forecast, or whose median is censored, is
+    left out and named: "stalls" where both agree it never takes off, else "missed". None under three timed cells."""
+    cells = {c: v for c, v in forecast.items() if v is not None and took.get(c)}
+    timed, stalls, missed = [], [], []
+    for c, v in cells.items():
+        seen = median(took[c].values())
+        if isinstance(v, str) or not math.isfinite(seen):
+            (stalls if isinstance(v, str) and not math.isfinite(seen) else missed).append(c)
+        elif seen > 0:
+            timed.append(c)
+    if len(timed) < 3:
+        return None
+    x = np.log([cells[c] for c in timed])
+    wide = float(np.exp(x.max() - x.min())) >= CALIBRATION_SPREAD
+
+    def fit(y: np.ndarray) -> tuple[float, float]:
+        return (float(np.polyfit(x, y, 1)[0]) if wide else math.nan), float(np.exp(np.mean(y - x)))
+
+    y = np.log([median(took[c].values()) for c in timed])
+    rng = np.random.default_rng(seed)
+    values = [np.array(list(took[c].values()), dtype=float) for c in timed]
+    reps = []
+    for _ in range(draws):
+        m = np.array([np.median(rng.choice(v, len(v))) for v in values])
+        if np.isfinite(m).all() and (m > 0).all():
+            reps.append(fit(np.log(m)))
+    slope, factor = fit(y)
+    low, high = np.quantile(np.array(reps), [0.025, 0.975], axis=0) if reps else ([math.nan] * 2, [math.nan] * 2)
+    err = np.abs(y - x)
+    return {
+        "cells": {c: {"forecast": cells[c], "observed": float(math.exp(v))} for c, v in zip(timed, y, strict=True)},
+        "stalls": stalls,
+        "missed": missed,
+        "spread": float(np.exp(x.max() - x.min())),
+        "slope": slope if wide else None,
+        "slope_interval": [float(low[0]), float(high[0])] if wide else None,
+        "factor": factor,
+        "factor_interval": [float(low[1]), float(high[1])],
+        "median_factor": float(np.exp(np.median(err))),
+        "within_1.5": float(np.mean(err <= math.log(1.5))),
+    }
+
+
 PROMPT_DRAWS = 2000  # bootstrap draws over the prompts
 
 
@@ -1530,6 +1586,21 @@ def v3(
                     row["as_forecast"] = row["within_1.5"]
                 absolute[f"{opt}_N{n}"] = row
     b_out["absolute"] = absolute
+    sgd_fc = fcast.get("sgd_cells") or {}
+    if sgd_fc:  # round 12: every SGD cell's time, and the rival: the N = 256 run's time scaled by published ratios
+        g_clock = (((final.get("B1_sgd") or {}).get("forms") or {}).get("clock")) or {}
+        scaled = {"b_sgd_n64": 1.0, "b_sgd_n1024": 1.0, "b_sgd_n64_quarter": 4.0, "b_sgd_dither": 1.0}
+        scaled |= {"b_sgd_redit": 1.0} | {f"b_sgd_g{g}": g_clock.get(f"G{g}") for g in (2, 16)}
+        pilot = median(took["b_sgd_g8"].values()) if took.get("b_sgd_g8") else math.inf
+        rival = {c: pilot * v for c, v in scaled.items() if v and c in sgd_fc} if math.isfinite(pilot) else {}
+        b_out["calibration"] = {
+            kind: calibration({c: v.get(kind) for c, v in sgd_fc.items()}, took) for kind in ("frozen", "feedback")
+        } | {
+            "pilot_scaled": calibration(rival, took),  # its own cell left out; on these cells the forecasts' too:
+            "on_its_cells": {
+                kind: calibration({c: sgd_fc[c].get(kind) for c in rival}, took) for kind in ("frozen", "feedback")
+            },
+        }
     prompts: dict = {}  # round 12: the same forecasts prompt by prompt, from the saved replies
     for opt, cells_n in (
         ("adamw", {64: "b_n64", 256: "b_g8", 1024: "b_n1024"}),

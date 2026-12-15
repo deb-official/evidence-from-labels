@@ -583,3 +583,18 @@ def test_prompt_times_score_the_forecast_prompt_by_prompt_against_the_gap_alone(
     started = [{**u, "p1": 0.0} for u in seeds]
     assert tally.prompt_times(forecast, started, 450)["prompts"] == 79
     assert tally.prompt_times({"items": {"a": 1.0}, "gaps": {"a": 1.0}}, [{"a": 1.0}], 450) is None
+
+
+def test_calibration_reads_slope_one_and_factor_one_when_the_forecast_is_right():
+    right = {"a": 30.0, "b": 60.0, "c": 120.0, "d": 240.0, "e": "no take-off", "f": 50.0, "g": None}
+    seen = runs({c: t for c, t in right.items() if isinstance(t, float)}) | {"e": {1: INF, 2: INF, 3: 400.0}}
+    seen["f"] = {1: INF, 2: INF, 3: 60.0}
+    got = tally.calibration(right, seen)
+    assert got["slope"] == pytest.approx(1) and got["factor"] == pytest.approx(1) and got["within_1.5"] == 1.0
+    assert got["slope_interval"][0] < 1 < got["slope_interval"][1] and got["spread"] == pytest.approx(8)
+    assert got["stalls"] == ["e"] and got["missed"] == ["f"] and set(got["cells"]) == {"a", "b", "c", "d"}
+    late = tally.calibration({c: 2 * t if isinstance(t, float) else t for c, t in right.items()}, seen)
+    assert late["slope"] == pytest.approx(1) and late["factor"] == pytest.approx(0.5) and late["within_1.5"] == 0.0
+    flat = tally.calibration({"a": 80.0, "b": 80.0, "c": 80.0, "d": 80.0}, seen)
+    assert flat["slope"] is None and flat["median_factor"] > 1.5  # one constant has no slope to read
+    assert tally.calibration({"a": 30.0, "b": 60.0}, seen) is None
