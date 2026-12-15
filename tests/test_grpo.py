@@ -34,6 +34,22 @@ def test_groups_that_agree_teach_nothing(policy):
     assert all(torch.equal(a, b) for a, b in zip(before, params, strict=True))
 
 
+def test_reward_noise_teaches_from_groups_that_agree_and_is_seeded(policy):
+    params, opt = adapter(policy)
+    before = [p.detach().clone() for p in params]
+    info = grpo.update(
+        policy,
+        opt,
+        params,
+        batch(policy),
+        torch.ones(2, 3),
+        reward_noise=0.05,
+        generator=torch.Generator().manual_seed(3),
+    )
+    assert info["mixed_groups"] == 0 and info["grad_norm"] > 0  # the share is the rewards' own; the noise moves it
+    assert not all(torch.equal(a, b) for a, b in zip(before, params, strict=True))
+
+
 def test_a_rewarded_reply_becomes_likelier(policy):
     params, opt = adapter(policy)
     r = batch(policy)

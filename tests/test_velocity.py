@@ -307,7 +307,7 @@ def test_a_replay_form_confirms_a_first_order_form_within_1_25_or_is_added():
 def test_the_forecasts_read_every_cell_from_the_replays():
     rates = {"sgd": 0.5, "adamw": 5e-5}
 
-    def r(opt, n, g, v, dither=0.0, clip=None, lr=None):
+    def r(opt, n, g, v, dither=0.0, clip=None, lr=None, noise=0.0):
         clip = (1.0 if opt == "adamw" else 0.0) if clip is None else clip
         return {
             "level": 16,
@@ -316,6 +316,7 @@ def test_the_forecasts_read_every_cell_from_the_replays():
             "g": g,
             "v_roll": v,
             "dither": dither,
+            "reward_noise": noise,
             "clip": clip,
             "lr": rates[opt] if lr is None else lr,
         }
@@ -323,6 +324,8 @@ def test_the_forecasts_read_every_cell_from_the_replays():
     reps = [r(o, n, 8, v) for o in ("sgd", "adamw") for n, v in ((64, 0.1), (256, 0.1), (1024, 0.1))]
     reps += [r(o, 256, g, 0.05) for o in ("sgd", "adamw") for g in (2, 16)]
     reps += [r("adamw", 256, 8, 0.05, dither=velocity.DITHER), r("sgd", 256, 8, 0.1, dither=velocity.DITHER)]
+    reps += [r("adamw", 256, 8, 0.08, dither=velocity.DITHER2)]  # round 9: the second dither level
+    reps += [r(o, 256, 8, 0.125, noise=velocity.REWARD_NOISE) for o in ("adamw", "sgd")]  # and the ReDit contrast
     reps += [r("sgd", 64, 8, 0.2, clip=0.05, lr=1.0), r("sgd", 256, 8, 0.1, clip=0.05, lr=1.0)]
     gaps = [-1.0, 0.0, 3.0, 4.0, 5.0]  # paid at the start: left out of the take-off's median
     got = velocity.forecasts(reps, 16, rates, {"clip": 0.05, "rate": 1.0 + 1e-7}, deficit=2.0, gaps=gaps)
@@ -335,6 +338,9 @@ def test_the_forecasts_read_every_cell_from_the_replays():
         "G16": 2.0,
     }
     assert got["adamw"]["dither"]["M1"]["ratio"] == 2.0 and got["sgd"]["dither"]["M1"]["ratio"] == 1.0
+    assert got["adamw"]["dither_half"]["M1"]["ratio"] == pytest.approx(1.25)  # the reward noise not mistaken for it
+    assert got["adamw"]["redit"]["M1"]["ratio"] == pytest.approx(0.8) == got["sgd"]["redit"]["M1"]["ratio"]
+    assert got["adamw"]["n"]["N64"]["ratio"] == 1.0  # the noisy replays are no base
     assert got["sgd"]["clip"]["N64"]["ratio"] == 0.5  # found though the rate differs in the seventh digit
     assert got["sgd"]["absolute"]["N256"] == pytest.approx(40.0)  # the median positive gap, 4, over .1
     assert got["sgd"]["absolute_deficit"]["N256"] == pytest.approx(20.0) and got["median_gap"] == 4.0
@@ -344,6 +350,9 @@ def test_the_forecasts_read_every_cell_from_the_replays():
     assert got["adamw"]["n"]["N64"]["why"] == "velocity not positive"  # a forecast of no take-off, kept
     assert got["adamw"]["n"]["N64"]["no_take_off"] == ["adamw N64"] and got["adamw"]["absolute"]["N64"] == "no take-off"
     assert velocity.missing_forecasts(got) == ["sgd N64 at the binding clip"]
+    plain = [r for r in reps if not r["reward_noise"] and r["dither"] != velocity.DITHER2]
+    got = velocity.forecasts(plain, 16, rates, {"clip": 0.05, "rate": 1.0}, deficit=2.0, gaps=gaps)
+    assert len(velocity.missing_forecasts(got)) == 3 and velocity.missing_forecasts(got, reduced=True) == []
     pooled = {"N64": {"ratio": 1.1, "interval": [0.9, 1.3]}, "N1024": {"ratio": 1.0, "interval": [0.8, 1.2]}}
     got = velocity.forecasts(reps, 16, rates, None, deficit=None, sgd_n=pooled)
     assert got["sgd"]["n"]["N64"]["ratio"] == 1.1 and got["sgd"]["n_per_cell"]["N64"]["ratio"] == 1.0
@@ -368,10 +377,19 @@ def test_the_final_choices_hold_every_form_the_tally_reads_with_tables():
         },
     }
     fc["adamw"]["x"] = {"X1": row(1.5)}
+    fc["adamw"]["dither_half"] = {"M1": row(1.3, [1.1, 1.5])}
+    fc["adamw"]["redit"] = {"M1": row(1.02, [0.9, 1.15])}
+    fc["sgd"]["redit"] = {"M1": row(0.97)}
     scope = {"forecasts": fc, "adamw": {"n_forecast": {"N64": 1.5, "N1024": 0.8}, "q0": {"N64": 0.65, "N256": 0.18}}}
     fb = {"clock": {"G2": 3.2, "G16": 0.72}, "count": {"G2": 0.3, "G16": 1.84}, "flat": {"G2": 1.0, "G16": 1.0}}
-    got = velocity.final_choices(scope, fb, {"g_noise": {"G2": 0.8, "G16": 1.3}})
-    assert set(got) == {"BN", "BN_sgd", "B1", "B1_sgd", "BD", "BD_sgd", "BC", "BX", "BX_sgd", "calls", "absolute_sgd"}
+    got = velocity.final_choices(scope, fb, {"g_noise": {"G2": 0.8, "G16": 1.3}}, credited_half=1.4)
+    names = {"BN", "BN_sgd", "B1", "B1_sgd", "BD", "BD_sgd", "BD2", "BR", "BR_sgd", "BC", "BX", "BX_sgd"}
+    assert set(got) == names | {"calls", "absolute_sgd"}
+    assert got["BD2"]["forms"]["credited_reply"]["M1"] == 2.0 and got["BD2"]["forms"]["credited_count"]["M1"] == 1.4
+    assert got["BR"]["why"] == "confirms exposure" and got["BR"]["description"]  # the replay confirms 1: described
+    assert got["BR_sgd"]["why"] == "confirms mean_step" and got["BR_sgd"]["seeds"] == 3
+    reduced = velocity.final_choices(scope, fb, None, reduced=True)
+    assert set(reduced) == {"BN", "BN_sgd", "calls", "absolute_sgd"} and reduced["calls"]["0.3"]["G"] is None
     assert set(got["BX_sgd"]["forms"]) == {"exposure", "credited_reply", "replay"} and got["BX_sgd"]["keys"] == [
         "X1",
         "X2",
@@ -389,8 +407,11 @@ def test_the_final_choices_hold_every_form_the_tally_reads_with_tables():
     assert set(got["BD"]["forms"]) == {"exposure", "credited_reply", "replay"}
     assert got["BD"]["forms"]["credited_reply"]["M1"] == 4.0 and got["BD"]["not_excluded"] == []
     assert got["BD_sgd"]["why"] == "confirms mean_step" and got["BC"]["description"]  # the clipped replay is flat
-    for name in ("BN", "BN_sgd", "B1", "B1_sgd", "BD", "BD_sgd", "BC", "BX", "BX_sgd"):
+    for name in names:
         table = got[name]["chances"]["0.3"]
+        if len(got[name]["forms"]) == 1:  # BR and BR-SGD here: the replay merged into the one form, nothing to choose
+            assert table is None and name in ("BR", "BR_sgd")
+            continue
         assert set(table) == set(got[name]["forms"]) and all(set(v) == set(table) for v in table.values())
     calls = got["calls"]["0.3"]
     assert set(calls["N"]) == {f"adamw_{x}_sgd_{y}" for x in got["BN"]["forms"] for y in got["BN_sgd"]["forms"]}
@@ -413,7 +434,7 @@ def test_scope_writes_the_choices_and_refuses_a_missing_forecast_or_a_wrong_prob
 
     from evidence import clock
 
-    def rep(opt, n, g, v, dither=0.0, clip=None, lr=None, seed=0):
+    def rep(opt, n, g, v, dither=0.0, clip=None, lr=None, seed=0, noise=0.0):
         base = cell(v + 0.05, 0.05, seed=seed + n + g)
         jack = [x - y for x, y in zip(base["L_jack"], base["D_jack"], strict=True)]
         return base | {
@@ -422,6 +443,7 @@ def test_scope_writes_the_choices_and_refuses_a_missing_forecast_or_a_wrong_prob
             "n": n,
             "g": g,
             "dither": dither,
+            "reward_noise": noise,
             "clip": (1.0 if opt == "adamw" else 0.0) if clip is None else clip,
             "lr": {"sgd": 0.5, "adamw": 5e-5}[opt] if lr is None else lr,
             "v_roll_jack": jack,
@@ -437,6 +459,8 @@ def test_scope_writes_the_choices_and_refuses_a_missing_forecast_or_a_wrong_prob
     ]
     reps += [rep(o, 256, g, 0.1) for o in ("sgd", "adamw") for g in (2, 16)]
     reps += [rep(o, 256, 8, 0.05, dither=velocity.DITHER) for o in ("sgd", "adamw")]
+    reps += [rep("adamw", 256, 8, 0.07, dither=velocity.DITHER2)]
+    reps += [rep(o, 256, 8, 0.1, noise=velocity.REWARD_NOISE) for o in ("sgd", "adamw")]
     reps += [rep("sgd", n, 8, 0.1, clip=0.2, lr=1.0) for n in (64, 256)]
     files = []
     for i, r in enumerate(reps):
@@ -466,15 +490,21 @@ def test_scope_writes_the_choices_and_refuses_a_missing_forecast_or_a_wrong_prob
             str(paths["fa"]),
         ]
         args += ["--sgd-rate", str(paths["rate"]), "--probe", str(swap.get("probe", paths["probe"]))]
+        args += ["--reduced"] if swap.get("reduced") else []
         velocity.main([*args, "--out", str(tmp_path / "velocity.json")])
         return json.loads((tmp_path / "velocity.json").read_text())
 
     got = scope(files)
-    assert got["outcome"] == "passed" and set(got["choices"]) >= {"BN", "BD", "BC", "calls"}
+    assert got["outcome"] == "passed" and set(got["choices"]) >= {"BN", "BD", "BD2", "BR", "BR_sgd", "BC", "calls"}
     assert got["forecasts"]["sgd"]["n"]["N64"]["label"].endswith("(R0's pooled ρ)")
     assert got["forecasts"]["median_gap"] == 3.0 and got["choices"]["BC"]["why"] == "confirms flat"
     with pytest.raises(ValueError, match="sgd dithered"):  # the dithered replay missing: refused, not dropped
         scope([f for f, r in zip(files, reps, strict=True) if not (r["dither"] and r["optimizer"] == "sgd")])
+    with pytest.raises(ValueError, match="sgd reward noise"):
+        scope([f for f, r in zip(files, reps, strict=True) if not (r["reward_noise"] and r["optimizer"] == "sgd")])
+    n_only = [f for f, r in zip(files, reps, strict=True) if r["g"] == 8 and not r["dither"] and not r["reward_noise"]]
+    got = scope([f for f, r in zip(files, reps, strict=True) if f in n_only and r["clip"] in (0.0, 1.0)], reduced=True)
+    assert set(got["choices"]) == {"BN", "BN_sgd", "calls", "absolute_sgd"} and got["reduced"]  # the second setting
     wrong = tmp_path / "wrong.json"
     wrong.write_text(json.dumps(json.loads(paths["probe"].read_text()) | {"level": 4}))
     with pytest.raises(ValueError, match="not k_3's"):

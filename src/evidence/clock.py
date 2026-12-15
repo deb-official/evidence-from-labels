@@ -802,7 +802,7 @@ def family_a(task: str, files: Sequence, L: int, out=None) -> dict:
             # them from these per-item times); the count's is 1
             "a4b": {"log": quarter_ratio(gap, t_log), "linear": quarter_ratio(gap, t_lin), "count": 1.0},
             # the dither test's count-level credited exposure at the protocol's z and its fallback (round 9)
-            "credited_count": {str(z): credited_count(h, of, z) for z in (0.75, 0.875)} if of else None,
+            "credited_count": {str(z): credited_count(h, of, z) for z in (0.5, 0.75, 0.875)} if of else None,
         }
         if k == chosen["levels"][2]:  # family B's level, k_3
             forms = {
@@ -1280,6 +1280,8 @@ def undithered(folder: object, config: dict) -> None:
     """Refuse a dithered run where a plain measuring run is wanted (its gradients are noisier: the code check)."""
     if config.get("dither") not in (None, 0, 0.0):
         raise ValueError(f"{folder}: a dithered run (dither {config.get('dither')}), not a plain measuring run")
+    if config.get("reward_noise") not in (None, 0, 0.0):
+        raise ValueError(f"{folder}: a run with reward noise ({config.get('reward_noise')}), not a plain measuring run")
 
 
 def sgd_rate(run: object, family_a: dict, out=None, factors: Sequence[tuple[float, str, str]] = ()) -> dict:

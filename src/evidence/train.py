@@ -111,6 +111,12 @@ def common(ap: argparse.ArgumentParser) -> None:
         help="each reply's advantage zeroed with this chance z, else times 1/(1 - z) (protocol v3's dither test)",
     )
     ap.add_argument(
+        "--reward-noise",
+        type=float,
+        default=None,  # absent from older configs: None reads as 0
+        help="uniform noise on [-a, a] on each reward before standardizing (ReDit's lever; protocol v3's contrast)",
+    )
+    ap.add_argument(
         "--optimizer",
         choices=("adamw", "sgd"),
         default="adamw",
@@ -651,6 +657,7 @@ def main(argv: list[str] | None = None) -> None:
             keep=keep,
             before_step=run.before_step,
             dither=a.dither or 0.0,
+            reward_noise=a.reward_noise or 0.0,
             generator=torch.Generator().manual_seed(a.seed * 1_000_003 + step),  # the same draws on a resumed run
         )
         updated = time.time()

@@ -6,6 +6,8 @@
                                         must exist too)
     python scripts/v3_runs.py --check   fail if runs.tsv is not the template filled from those predictions
 
+It writes the second setting's runs_hatexplain.tsv too (template_second(), from predictions/hatexplain/).
+
 The template (template()) names every run, its values in braces: {k_1} to {k_4}, family A's levels; {L}, the
 setting's L; {k_m}, the matched-exposure level;
 {sgd_lr}, family B's one SGD rate. A run that needs a value the predictions leave empty is not made; a
@@ -26,6 +28,7 @@ OUT = ROOT / "protocol" / "v3"
 PLACE = re.compile(r"\{([A-Za-z0-9_]+)\}")
 
 SETTING = "--model Qwen3-4B --task toxicspans"
+SECOND = "--model Qwen3-4B --task hatexplain"  # the second setting (round 9), its predictions in predictions/hatexplain
 MEMORY = "--checkpointing --budget 32000"  # memory use only
 L = 24  # the setting's L (v2's predictions for toxicspans-Qwen3-4B)
 
@@ -45,10 +48,17 @@ SHADOW = " ".join(f"--shadow topk:{{k_{j}}},{{L}}" for j in (1, 2, 3, 4))
 
 
 def run(
-    name: str, arm: str, seed: int, steps: int = 450, extra: str = "", lr: str = "5e-5", thin: int | None = None
+    name: str,
+    arm: str,
+    seed: int,
+    steps: int = 450,
+    extra: str = "",
+    lr: str = "5e-5",
+    thin: int | None = None,
+    setting: str = SETTING,
 ) -> str:
     args = (
-        f"train {SETTING} {arm} --seed {seed} --steps {steps} --lr {lr} --eval-at {grid(steps, thin)} --eval-n 1000"
+        f"train {setting} {arm} --seed {seed} --steps {steps} --lr {lr} --eval-at {grid(steps, thin)} --eval-n 1000"
         f" --eval-begun --save-replies {SHADOW} {MEMORY}{extra}"
     )
     return f"{name}\t{args}"
@@ -99,6 +109,12 @@ def template() -> str:
         lines.append(run(f"v3_b_dither_s{seed}", f"{k3} --k 8 --prompts 32 --dither 0.75", seed))
         arm = f"{sgd} --k 8 --prompts 32 --dither 0.75"
         lines.append(run(f"v3_b_sgd_dither_s{seed}", arm, seed, lr="{sgd_lr}"))
+    for seed in range(1, 6):  # round 9: the second dither level under AdamW (z = .5), and the ReDit contrast
+        lines.append(run(f"v3_b_dither_half_s{seed}", f"{k3} --k 8 --prompts 32 --dither 0.5", seed))
+        lines.append(run(f"v3_b_redit_s{seed}", f"{k3} --k 8 --prompts 32 --reward-noise 0.05", seed))
+        if seed <= 3:
+            arm = f"{sgd} --k 8 --prompts 32 --reward-noise 0.05"
+            lines.append(run(f"v3_b_sgd_redit_s{seed}", arm, seed, lr="{sgd_lr}"))
     clipped = f"{k3} --optimizer sgd --clip {{sgd_clip}}"
     for seed in range(1, 4):  # SGD with a clip that binds (round 8): N = 64 and 256, at the clip's rate
         for items in (8, 32):
@@ -109,10 +125,33 @@ def template() -> str:
     return "\n".join(lines) + "\n"
 
 
-def values(folder: Path) -> dict[str, object] | None:
-    """The placeholders' values from the predictions (family_a.json, sgd_rate.json); None if one is missing, or if
-    noise_scale.json (AdamW's N curve, which fills nothing but is made before the lock) is."""
-    fa, rate, noise = (folder / "predictions" / f for f in ("family_a.json", "sgd_rate.json", "noise_scale.json"))
+def template_second() -> str:
+    """The second setting's runs (round 9): HateXplain with the same model, the N call under both optimizers at its own
+    k_3 (N = 64 and 256 at G = 8) and SGD's matched pair, 3 seeds each, 450 updates; named v3hx_, their cells as
+    the first setting's, so that tally.v3 (--setting hatexplain) reads them with the second setting's predictions."""
+    lines = [
+        "# Protocol v3's second setting (HateXplain; PROTOCOL.md section 4b). Written by scripts/v3_runs.py.",
+        "# A template: its braces are filled from predictions/hatexplain/ into protocol/v3/runs_hatexplain.tsv.",
+    ]
+    k3 = "--arm topk --top-k {k_3} --top-words {L}"
+    sgd = f"{k3} --optimizer sgd --clip 0"
+    km = "--arm topk --top-k {k_m} --top-words {L} --optimizer sgd --clip 0"
+    for seed in range(1, 4):
+        lines.append(run(f"v3hx_a_k3_s{seed}", k3, seed, extra=SAVE_AT, setting=SECOND))
+        lines.append(run(f"v3hx_b_n64_s{seed}", f"{k3} --k 8 --prompts 8", seed, extra=SAVE_AT, setting=SECOND))
+        arm = f"{sgd} --k 8 --prompts 32"
+        lines.append(run(f"v3hx_b_sgd_g8_s{seed}", arm, seed, lr="{sgd_lr}", extra=SAVE_AT, setting=SECOND))
+        arm = f"{sgd} --k 8 --prompts 8"
+        lines.append(run(f"v3hx_b_sgd_n64_s{seed}", arm, seed, lr="{sgd_lr}", extra=SAVE_AT, setting=SECOND))
+        lines.append(run(f"v3hx_b_sgd_m_s{seed}", f"{km} --k 8 --prompts 32", seed, lr="{sgd_lr}", setting=SECOND))
+    return "\n".join(lines) + "\n"
+
+
+def values(folder: Path, sub: str = "") -> dict[str, object] | None:
+    """The placeholders' values from the predictions (family_a.json, sgd_rate.json) in folder/predictions/sub; None if
+    one is missing, or if noise_scale.json (AdamW's N curve, which fills nothing but is made before the lock) is."""
+    where = folder / "predictions" / sub
+    fa, rate, noise = (where / f for f in ("family_a.json", "sgd_rate.json", "noise_scale.json"))
     if not (fa.exists() and rate.exists() and noise.exists()):
         return None
     a = json.loads(fa.read_text())
@@ -154,31 +193,34 @@ def resolve(text: str, vals: dict[str, object]) -> list[tuple[str, str]]:
     return out
 
 
-def resolved_text(folder: Path) -> str | None:
-    """runs.tsv as this script writes it from the predictions in folder; None if a predictions file is missing."""
-    vals = values(folder)
+def resolved_text(folder: Path, second: bool = False) -> str | None:
+    """runs.tsv (or, second, runs_hatexplain.tsv) as this script writes it from the predictions in folder; None if a
+    predictions file is missing."""
+    vals = values(folder, "hatexplain" if second else "")
     if vals is None:
         return None
-    rows = resolve(template(), vals)
-    head = "# Protocol v3's training runs, the template of scripts/v3_runs.py filled from predictions/.\n"
+    rows = resolve(template_second() if second else template(), vals)
+    where = "predictions/hatexplain/" if second else "predictions/"
+    head = f"# Protocol v3's training runs, the template of scripts/v3_runs.py filled from {where}.\n"
     return head + "".join(f"{n}\t{a}\n" for n, a in rows)
 
 
+LISTS = {"runs.tsv": False, "runs_hatexplain.tsv": True}  # each run list and whether it is the second setting's
+
+
 def main(argv: list[str]) -> int:
-    path = OUT / "runs.tsv"
-    text = resolved_text(OUT)
-    if text is None:
-        raise SystemExit("the predictions are not complete (family_a, sgd_rate and noise_scale)")
+    texts = {name: resolved_text(OUT, second) for name, second in LISTS.items()}
+    if missing := [n for n, t in texts.items() if t is None]:
+        raise SystemExit(f"the predictions are not complete (family_a, sgd_rate and noise_scale) for {missing}")
     if argv == ["--check"]:
-        ok = path.exists() and path.read_text() == text
-        print(
-            "runs.tsv is the template filled from the predictions" if ok else "runs.tsv is not what v3_runs.py writes"
-        )
-        return int(not ok)
+        bad = [n for n, t in texts.items() if not ((OUT / n).exists() and (OUT / n).read_text() == t)]
+        print(f"{', '.join(bad)} not what v3_runs.py writes" if bad else "the run lists are the templates filled")
+        return int(bool(bad))
     if argv:
         raise SystemExit(__doc__)
-    path.write_text(text)
-    print(f"{len(text.splitlines()) - 1} runs in protocol/v3/runs.tsv")
+    for name, text in texts.items():
+        (OUT / name).write_text(text)
+        print(f"{len(text.splitlines()) - 1} runs in protocol/v3/{name}")
     return 0
 
 

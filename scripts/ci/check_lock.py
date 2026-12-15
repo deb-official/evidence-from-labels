@@ -53,7 +53,8 @@ PROTOCOLS = {  # version -> its folder, where its runs' results are committed, t
         # named by it with runs.tsv filled from them (scripts/v3_runs.py); tally.py and regime.py judge
         "protocol/v3",
         "results/v3/runs",
-        ("runs.tsv",),
+        ("runs.tsv", "runs_hatexplain.tsv"),  # the second setting's runs (round 9), its predictions in
+        # predictions/hatexplain
         ("clock.py", "regime.py", "tally.py", "dials.py", "curve.py", "predict.py", "__init__.py", "velocity.py"),
     ),
 }
@@ -64,7 +65,8 @@ MADE = ("predictions", "selection")  # folders of a protocol's folder whose JSON
 # and the selection rule's outcome for each setting (evidence.pool)
 # what v3's predictions record of themselves (clock.provenance)
 ANALYSIS = ("clock.py", "regime.py", "tally.py", "dials.py", "curve.py", "predict.py", "__init__.py", "velocity.py")
-FILLED = {"v3": "scripts/v3_runs.py"}  # a protocol whose runs.tsv a locked script fills from its predictions
+FILLED = {"v3": "scripts/v3_runs.py"}  # a protocol whose run lists a locked script fills from its predictions
+RUN_LISTS = ("runs.tsv", "runs_hatexplain.tsv")  # the lists whose runs are checked
 PREVIEW = "count_preview.json"  # agreement's count made before the lock, if any: a preview, which the lock names
 
 
@@ -78,7 +80,7 @@ def to_lock(version: str, root: Path = ROOT) -> list[str]:
     """The files a new lock of the version names: its protocol, the other files of its folder, its predictions, the
     selection rule's outcomes, and the code."""
     folder, _, lists, judges = PROTOCOLS[version]
-    made = [sorted(p.relative_to(root).as_posix() for p in (root / folder / d).glob("*.json")) for d in MADE]
+    made = [sorted(p.relative_to(root).as_posix() for p in (root / folder / d).rglob("*.json")) for d in MADE]
     preview = [f"{folder}/{PREVIEW}"] if (root / folder / PREVIEW).exists() else []
     return [
         f"{folder}/PROTOCOL.md",
@@ -91,8 +93,8 @@ def to_lock(version: str, root: Path = ROOT) -> list[str]:
 
 
 def unfilled(root: Path, version: str) -> list[str]:
-    """For a protocol in FILLED: runs.tsv unless it is the template filled from the predictions beside it, as the
-    script in root fills it."""
+    """For a protocol in FILLED: each run list (the script's LISTS) unless it is its template filled from the
+    predictions beside it, as the script in root fills it."""
     if version not in FILLED:
         return []
     import importlib.util
@@ -100,14 +102,17 @@ def unfilled(root: Path, version: str) -> list[str]:
     spec = importlib.util.spec_from_file_location("filled_runs", root / FILLED[version])
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    folder = root / PROTOCOLS[version][0]
-    want = module.resolved_text(folder)
-    here = folder / "runs.tsv"
-    if want is None:
-        return [f"{PROTOCOLS[version][0]}/predictions: not complete, so runs.tsv cannot be checked"]
-    if not here.exists() or here.read_text() != want:
-        return [f"{PROTOCOLS[version][0]}/runs.tsv is not the template filled from the predictions ({FILLED[version]})"]
-    return []
+    folder, out = root / PROTOCOLS[version][0], []
+    for name, second in getattr(module, "LISTS", {"runs.tsv": False}).items():
+        want = module.resolved_text(folder, second) if second else module.resolved_text(folder)
+        here = folder / name
+        if want is None:
+            out.append(f"{PROTOCOLS[version][0]}/predictions: not complete, so {name} cannot be checked")
+        elif not here.exists() or here.read_text() != want:
+            out.append(
+                f"{PROTOCOLS[version][0]}/{name} is not the template filled from the predictions ({FILLED[version]})"
+            )
+    return out
 
 
 def stale(root: Path, folder: str) -> list[str]:
@@ -243,14 +248,14 @@ def check(root: Path) -> tuple[list[str], list[str]]:
             if digest(f, git(root, "show", f"{commit}:{f}")) != want:
                 bad.append(f"{f}: the copy in {commit[:7]}, the {version} lock's commit, is not the one it names")
         for d in MADE:
-            for path in sorted((root / folder / d).glob("*.json")):
+            for path in sorted((root / folder / d).rglob("*.json")):
                 if path.relative_to(root).as_posix() not in lock["files"]:
                     bad.append(f"{path.relative_to(root).as_posix()} is not named by the {version} lock")
         if (root / folder / PREVIEW).exists() and f"{folder}/{PREVIEW}" not in lock["files"]:
             bad.append(f"{folder}/{PREVIEW} is not named by the {version} lock (a preview comes before the lock)")
         bad += stale(root, folder)
         bad += unfilled(root, version)
-        runs = [r for name in lists if name == "runs.tsv" for r in listed(root / folder / name)]
+        runs = [r for name in lists if name in RUN_LISTS for r in listed(root / folder / name)]
         skipped = set(listed(root / folder / "not_run.tsv"))
         allowed = {lock["code"], *(r[0] for r in lines["codes.tsv"])}  # ids that amendments allow
         if (root / results).is_dir():

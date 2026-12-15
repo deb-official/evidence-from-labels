@@ -634,6 +634,7 @@ def base_cell(r: dict, level: int, rates: dict | None = None) -> bool:
     return (
         r["level"] == level
         and not r.get("dither", 0.0)
+        and not r.get("reward_noise", 0.0)
         and math.isclose(r["clip"], base_clip, rel_tol=REL_TOL)
         and (rates is None or math.isclose(r["lr"], rates[r["optimizer"]], rel_tol=REL_TOL))
     )
@@ -689,7 +690,15 @@ def forecasts(
       log-odds deficit over V_roll. The one forecast that extrapolates (64 updates' velocity carried to the take-off),
       and AdamW's leaves A's motion out (the replay moves B only)."""
 
-    def find(opt: str, n: int, g: int, dither: float = 0.0, clip: float | None = None, lr: float | None = None):
+    def find(
+        opt: str,
+        n: int,
+        g: int,
+        dither: float = 0.0,
+        clip: float | None = None,
+        lr: float | None = None,
+        noise: float = 0.0,
+    ):
         want_clip = (1.0 if opt == "adamw" else 0.0) if clip is None else clip
         want_lr = rates[opt] if lr is None else lr
         got = [
@@ -700,6 +709,7 @@ def forecasts(
             and r["n"] == n
             and r["g"] == g
             and math.isclose(r.get("dither", 0.0), dither)
+            and math.isclose(r.get("reward_noise", 0.0), noise)
             and math.isclose(r["clip"], want_clip, rel_tol=REL_TOL)
             and math.isclose(r["lr"], want_lr, rel_tol=REL_TOL)
         ]
@@ -716,6 +726,7 @@ def forecasts(
             "n": {f"N{n}": ratio_of(base, find(opt, n, 8), f"{opt} N{n}") for n in (64, 1024)},
             "g": {f"G{g}": ratio_of(base, find(opt, 256, g), f"{opt} G{g}") for g in (2, 16)},
             "dither": {"M1": ratio_of(base, find(opt, 256, 8, dither=DITHER), f"{opt} dithered")},
+            "redit": {"M1": ratio_of(base, find(opt, 256, 8, noise=REWARD_NOISE), f"{opt} reward noise")},
             "absolute": {f"N{n}": in_updates(gap, find(opt, n, 8)) for n in (64, 256, 1024)},
             "absolute_deficit": {f"N{n}": in_updates(deficit, find(opt, n, 8)) for n in (64, 256, 1024)},
             "absolute_first_order": {  # the same gap over L alone: what the second-order term changes (round 9)
@@ -724,6 +735,9 @@ def forecasts(
                 for c in [find(opt, n, 8)]
             },
         }
+    out["adamw"]["dither_half"] = {  # BD2 (round 9): AdamW at the second dither level
+        "M1": ratio_of(find("adamw", 256, 8), find("adamw", 256, 8, dither=DITHER2), "adamw dithered at the second z")
+    }
     out["adamw"]["x"] = {  # BX (round 9): AdamW's T(64)/T(dithered) = V_roll(dithered)/V_roll(64)
         "X1": ratio_of(find("adamw", 256, 8, dither=DITHER), find("adamw", 64, 8), "adamw N64 over dithered")
     }
@@ -744,10 +758,13 @@ def forecasts(
     return out
 
 
-def missing_forecasts(fc: dict) -> list[str]:
-    """The planned forecasts with no replay behind them, or not finite (scope writes nothing while any is)."""
-    rows = [r for opt in ("sgd", "adamw") for key in ("n", "g", "dither") for r in fc[opt][key].values()]
-    rows += list((fc["sgd"].get("clip") or {}).values())
+def missing_forecasts(fc: dict, reduced: bool = False) -> list[str]:
+    """The planned forecasts with no replay behind them, or not finite (scope writes nothing while any is). reduced: the
+    second setting's plan, N only."""
+    keys = ("n",) if reduced else ("n", "g", "dither", "redit")
+    rows = [r for opt in ("sgd", "adamw") for key in keys for r in fc[opt][key].values()]
+    if not reduced:
+        rows += list(fc["adamw"]["dither_half"].values()) + list((fc["sgd"].get("clip") or {}).values())
     return [
         r["label"]
         for r in rows
@@ -759,6 +776,10 @@ DITHER = 0.75  # the dither test's zero share z: each advantage zeroed with chan
 # second moment 1/(1 − z) = 4 (the code check: δ = 1's doubling left AdamW's forecast under 1.25 for b below about 330)
 
 
+DITHER2 = 0.5  # the second dither level, under AdamW only (round 9): AdamW's slowdown at two noise levels
+REWARD_NOISE = 0.05  # the ReDit contrast (round 9): uniform reward noise on [−a, a], ReDit's own setting
+
+
 def credited(zero_share: float) -> float:
     """Credited exposure's forecast for the dither test: a reply whose advantage is zeroed is not credited, so 1/(1 − z)
     times as many replies are needed, T(dithered)/T(plain) = 1/(1 − z). The mean step forecasts 1 under SGD."""
@@ -766,6 +787,7 @@ def credited(zero_share: float) -> float:
 
 
 CHOICE_SEEDS = {"BN": 3, "BN_sgd": 3, "B1": 5, "B1_sgd": 3, "BD": 5, "BD_sgd": 5, "BC": 3, "BX": 5, "BX_sgd": 5}
+CHOICE_SEEDS |= {"BD2": 5, "BR": 5, "BR_sgd": 3}
 # the fewest seeds of a choice's arms (scripts/v3_runs.py): its chance tables are drawn at these; the dither's choices
 # also at 3 (seeds 4 and 5 of the dither cells are the second cut)
 CUT_SEEDS = {"BD": 3, "BD_sgd": 3, "BX": 3, "BX_sgd": 3}
@@ -793,7 +815,14 @@ def absolute_chance(seeds: Sequence[int] = (5, 5, 3), sd: float = 0.3, sims: int
     return float(ok.mean())
 
 
-def final_choices(scope: dict, family_b: dict, noise: dict | None, credited_count: float | None = None) -> dict:
+def final_choices(
+    scope: dict,
+    family_b: dict,
+    noise: dict | None,
+    credited_count: float | None = None,
+    credited_half: float | None = None,
+    reduced: bool = False,
+) -> dict:
     """Every family B choice's final forms, after the merge, and their chance tables (clock.b_chances at the choice's
     seeds, log-SD .3 and .45; the dither's choices at 3 seeds too), built once here and written by scope; the tally
     chooses among exactly these forms.
@@ -812,6 +841,10 @@ def final_choices(scope: dict, family_b: dict, noise: dict | None, credited_coun
       reply-level credited exposure 4/credited(DITHER), the count's 4/credited_count, and the replay.
     - BC: flat, root and count at N = 64 (anchors: they carry no skip factor) and the clipped replay; a description if
       the replay confirms flat.
+    - BD2 (round 9): AdamW at the second dither level DITHER2, as BD (credited_half the count's form there).
+    - BR and BR-SGD (round 9), the ReDit contrast, T(reward noise)/T(plain): exposure (under SGD the mean step), 1, and
+      the replay; a description if the replay confirms 1 (the direction against ReDit's speed-up is reported).
+    - reduced (the second setting): BN and BN-SGD only.
     why: how the replay entered ("confirms <form>", "none confirmed", "R0's replay form", "no forecast", "velocity not
     positive"); not_excluded: forms inside the replay's interval. Also the N and G calls' chances (call_chances) and
     the chance of SGD's absolute-time criterion when its forecasts are right."""
@@ -825,22 +858,29 @@ def final_choices(scope: dict, family_b: dict, noise: dict | None, credited_coun
     g_noise = (noise or {}).get("g_noise")
     reply = credited(DITHER)
 
-    def dither_forms(one: str) -> dict:
-        out = {one: {"M1": 1.0}, "credited_reply": {"M1": reply}}
-        return out | ({"credited_count": {"M1": credited_count}} if credited_count else {})
+    def dither_forms(one: str, z: float = DITHER, count: float | None = credited_count) -> dict:
+        out = {one: {"M1": 1.0}, "credited_reply": {"M1": credited(z)}}
+        return out | ({"credited_count": {"M1": count}} if count else {})
 
-    plan = {
-        "BN": (nf | ({"curve": curve} if curve and None not in curve.values() else {}), fc["adamw"]["n"]),
-        "BN_sgd": (nf, fc["sgd"]["n"]),
-        "B1": (g_first | ({"noise": g_noise} if g_noise else {}), fc["adamw"]["g"]),
-        "B1_sgd": (g_first, fc["sgd"]["g"]),
-        "BD": (dither_forms("exposure"), fc["adamw"]["dither"]),
-        "BD_sgd": (dither_forms("mean_step"), fc["sgd"]["dither"]),
-        "BX_sgd": (
-            {"exposure": {"X1": count64, "X2": 1.0}, "credited_reply": {"X1": count64, "X2": reply}},
-            {"X1": fc["sgd"]["n"]["N64"], "X2": fc["sgd"]["dither"]["M1"]},
-        ),
+    ad, sg = fc["adamw"], fc["sgd"]
+    plan = {  # a choice whose forecast rows are absent (the reduced second setting; missing_forecasts refuses that
+        # otherwise) is left out
+        "BN": (nf | ({"curve": curve} if curve and None not in curve.values() else {}), ad.get("n")),
+        "BN_sgd": (nf, sg.get("n")),
+        "B1": (g_first | ({"noise": g_noise} if g_noise else {}), ad.get("g")),
+        "B1_sgd": (g_first, sg.get("g")),
+        "BD": (dither_forms("exposure"), ad.get("dither")),
+        "BD_sgd": (dither_forms("mean_step"), sg.get("dither")),
+        "BD2": (dither_forms("exposure", DITHER2, credited_half), ad.get("dither_half")),
+        "BR": ({"exposure": {"M1": 1.0}}, ad.get("redit")),
+        "BR_sgd": ({"mean_step": {"M1": 1.0}}, sg.get("redit")),
     }
+    if (sg.get("n") or {}).get("N64") and (sg.get("dither") or {}).get("M1"):
+        plan["BX_sgd"] = (
+            {"exposure": {"X1": count64, "X2": 1.0}, "credited_reply": {"X1": count64, "X2": reply}},
+            {"X1": sg["n"]["N64"], "X2": sg["dither"]["M1"]},
+        )
+    plan = {name: (first, rows) for name, (first, rows) in plan.items() if rows}
     q0 = (scope.get("adamw") or {}).get("q0") or {}
     if fc["adamw"].get("x"):
         bx = {"exposure": {"X1": count64}, "credited_reply": {"X1": count64 / reply}}
@@ -851,6 +891,8 @@ def final_choices(scope: dict, family_b: dict, noise: dict | None, credited_coun
         plan["BX"] = (bx, fc["adamw"]["x"])
     if fc["sgd"].get("clip"):
         plan["BC"] = ({f: {"N64": v["N64"]} for f, v in nf.items()}, fc["sgd"]["clip"])
+    if reduced:
+        plan = {name: plan[name] for name in ("BN", "BN_sgd") if name in plan}
     forced = {"BN": "adamw", "BN_sgd": "sgd"}
     out: dict = {}
     for name, (first, rows) in plan.items():
@@ -876,7 +918,7 @@ def final_choices(scope: dict, family_b: dict, noise: dict | None, credited_coun
             "not_excluded": not_excluded(forms, None if whys else intervals),
             "no_take_off": sorted({x for r in rows.values() for x in r.get("no_take_off", [])}),
             "seeds": CHOICE_SEEDS[name],
-            "description": name == "BC" and confirmed == "flat",
+            "description": (name == "BC" and confirmed == "flat") or (name in ("BR", "BR_sgd") and bool(confirmed)),
             "chances": {label: b_chances(table, seeds=s, sd=sd) if len(table) > 1 else None for label, s, sd in sds},
         }
     out["calls"] = call_chances(out)
@@ -897,7 +939,8 @@ def call_chances(choices: dict) -> dict:
     out: dict = {}
     for sd in (str(B_SD), str(WIDE_SD)):
         bn, bs = choices["BN"]["chances"][sd], choices["BN_sgd"]["chances"][sd]
-        b1, b1s = choices["B1"]["chances"][sd], choices["B1_sgd"]["chances"][sd]
+        b1 = (choices.get("B1") or {}).get("chances", {}).get(sd)
+        b1s = (choices.get("B1_sgd") or {}).get("chances", {}).get(sd)
         less = [f for f, v in choices["BN"]["forms"].items() if f != "count" and not steep(v)]
         row: dict = {"N": None, "G": None}
         if bn and bs:
@@ -962,6 +1005,7 @@ def main(argv: list[str] | None = None) -> None:
     scope.add_argument("--sgd-rate", required=True, help="sgd_rate.json")
     scope.add_argument("--probe", required=True, help="the probe's probe_k{k_3}.json (its median deficit)")
     scope.add_argument("--after-doubling", action="store_true", help="R0 read again after the doubling (round 9)")
+    scope.add_argument("--reduced", action="store_true", help="the second setting: R0 and the N forecasts only")
     scope.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     if a.command == "scope":
@@ -995,7 +1039,7 @@ def main(argv: list[str] | None = None) -> None:
         level = fa["per_level"].get(str(k3)) or fa["per_level"].get(k3)
         gaps = list(level["item_gaps"].values())
         fc = forecasts(replays, k3, rates, sgd_clip, probe.get("median_deficit"), gaps, got["sgd"]["ratios"])
-        if missing := missing_forecasts(fc):
+        if missing := missing_forecasts(fc, a.reduced):
             raise ValueError(f"no replay, or no finite ratio, for the planned forecasts: {', '.join(missing)}")
         units = {"tau_log": level.get("tau_log"), "tau_log_no_gate": level.get("tau_log_no_gate")}
         fc["implied_updates_per_unit"] = {  # beside D2b's 13 (round 9): the absolute N = 256 forecast over k_3's τ
@@ -1007,8 +1051,11 @@ def main(argv: list[str] | None = None) -> None:
             for opt in ("sgd", "adamw")
         }
         got["forecasts"] = fc
-        credited = (level.get("credited_count") or {}).get(str(DITHER))
-        got["choices"] = final_choices(got, fa["family_b"], noise, credited)
+        counts = level.get("credited_count") or {}
+        got["reduced"] = a.reduced
+        got["choices"] = final_choices(
+            got, fa["family_b"], noise, counts.get(str(DITHER)), counts.get(str(DITHER2)), a.reduced
+        )
         Path(a.out).write_text(json.dumps(got, indent=1) + "\n")
         return
     from evidence.lm import Policy
@@ -1107,6 +1154,7 @@ def main(argv: list[str] | None = None) -> None:
         "lr": a.lr,
         "clip": a.clip,
         "dither": config.get("dither") or 0.0,
+        "reward_noise": config.get("reward_noise") or 0.0,
         "seed": config["seed"],
         "task": a.task,
         "model": a.model,
@@ -1125,7 +1173,8 @@ def main(argv: list[str] | None = None) -> None:
         h = rollout(read, b_params, grads[: a.horizon], a.optimizer, a.lr, a.clip, q, start=got["start"])
         result["horizon"] = {"updates": a.horizon, "change": h["change"][-1], "linear": h["linear"][-1]}
     name = f"replay_{a.optimizer}_k{a.level}_g{config['k']}_n{result['n']}_lr{a.lr:g}_clip{a.clip:g}"
-    name += f"_dither{result['dither']:g}_{a.dtype}.json"  # every key forecasts reads: no replay overwrites another
+    # every key forecasts reads, so that no replay overwrites another
+    name += f"_dither{result['dither']:g}_noise{result['reward_noise']:g}_{a.dtype}.json"
     (out / name).write_text(json.dumps(result, indent=1) + "\n")
 
 

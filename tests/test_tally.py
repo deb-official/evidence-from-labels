@@ -224,6 +224,8 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
     lines += [f"v3_b_m_s1\ttrain {common} --arm topk --top-k 2 --top-words {L} --k 8 --prompts 32 --seed 1"]
     lr_half = f"--arm topk --top-k 3 --top-words {L} --k 8 --prompts 32 --lr 2.5e-5 --seed 1"
     lines += [f"v3_b_lr_half_s1\ttrain {common} {lr_half}"]
+    redit = f"--arm topk --top-k 3 --top-words {L} --k 8 --prompts 32 --reward-noise 0.05"
+    lines += [f"v3_b_redit_s{s}\ttrain {common} {redit} --seed {s}" for s in (1, 2)]  # round 9: the ReDit contrast
     lines += [f"v3_c_control_s1\ttrain {common} --arm plant --seed 1"]
     lines += [f"v3_c_r2_s1\ttrain {common} --arm trap --trap-words 2 --trap-bonus 1 --seed 1"]
     lines += [f"v3_o4_answer_s{s}\ttrain {common} --arm answer --seed {s}" for s in (1, 2)]
@@ -251,7 +253,7 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
 
     switch = {"v": 99, "c_control": 99, "c_r2": 10, "o4_answer": 0, "o4_gate": 99}
     switch |= {f"a_k{j}": 50 - 10 * j for j in levels} | {"b_sgd_g2": 30, "b_sgd_g8": 20, "b_sgd_g16": 10, "b_n64": 30}
-    switch |= {"b_sgd_n64": 20, "b_sgd_m": 30, "b_lr_half": 40, "b_m": 25, "b_sgd_n64_quarter": 30}
+    switch |= {"b_sgd_n64": 20, "b_sgd_m": 30, "b_lr_half": 40, "b_m": 25, "b_sgd_n64_quarter": 30, "b_redit": 40}
     for name, a in predict.listed_runs(planned):
         made(name, a, switch[tally.NAME.fullmatch(name)["cell"]])
     (runs / "v3_o4_gate_s1" / "done").unlink()  # not finished
@@ -352,6 +354,7 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
             "n": {"N64": row(1.05), "N1024": row(1.0)},
             "g": {"G2": row(1.0), "G16": row(1.0)},
             "dither": {"M1": row(1.6)},
+            "redit": {"M1": row(1.0)},
             "absolute": {},
         },
     }
@@ -362,6 +365,7 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
     assert fb_f["BN_sgd"]["chances"] == scope["choices"]["BN_sgd"]["chances"]  # the table covers the forms chosen among
     assert fb_f["BM_sgd"]["chosen"] is None and fb_f["BM_sgd"]["description"]  # R0's drag a BN-SGD form: one decision
     assert "within_1.5" in fb_f["absolute"]["sgd_N64"]
+    assert fb_f["BR"]["description"] and fb_f["BR"]["direction"] == "slower"  # ReDit's lever, slower here (40 vs 20)
     assert fb_f["absolute"]["sgd_N256"]["forecast"] == "no take-off" and "censored" in fb_f["absolute"]["sgd_N256"]
     c = got["family_c"]
     assert c["divergence"]["r2"][1] <= 10 or c["divergence"]["r2"][1] == INF
@@ -390,6 +394,11 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
     with gzip.open(step, "wt") as f:
         f.write("\n".join(rows) + "\n")
     assert got["O4"]["answer"]["difference"] > 0
+    cfg = json.loads((runs / "v3_b_redit_s1" / "config.json").read_text())
+    (runs / "v3_b_redit_s1" / "config.json").write_text(json.dumps({**cfg, "reward_noise": 0.1}))
+    with pytest.raises(ValueError, match=r"reward.noise"):  # the ReDit arm at another a than its list's
+        tally.v3(planned, runs, ["c1"], fa, fc, None)
+    (runs / "v3_b_redit_s1" / "config.json").write_text(json.dumps(cfg))
     cfg = json.loads((runs / "v3_a_k1_s1" / "config.json").read_text())
     (runs / "v3_a_k1_s1" / "config.json").write_text(json.dumps({**cfg, "top_k": 7}))
     with pytest.raises(ValueError, match="top_k"):

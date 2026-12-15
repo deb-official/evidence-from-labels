@@ -50,19 +50,26 @@ def update(
     keep: torch.Tensor | None = None,
     before_step: Callable[[list[nn.Parameter]], dict[str, float]] | None = None,
     dither: float = 0.0,
+    reward_noise: float = 0.0,
     generator: torch.Generator | None = None,
 ) -> dict[str, float]:
     """One optimizer step on one batch. `budget` bounds the tokens (with padding) in each forward pass, not the
     gradient. keep: if given, a mask of the reply tokens that the loss reads (protocol v3b's --loss-on verdict); the
     mean is still over every reply token, so a reply's weight does not grow when fewer of its tokens are kept.
     before_step: if given, called on the clipped gradient just before the step (match_first_step); what it gives is
-    logged. dither: if above 0, the advantages are dithered (`dithered`, signs from `generator`)."""
+    logged. dither: if above 0, the advantages are dithered (`dithered`, draws from `generator`). reward_noise: if
+    above 0, ReDit's lever (arXiv 2506.18631; protocol v3, round 9): uniform noise on [−a, a] added to each
+    reward before the group is standardized, so that a group of equal rewards gives advantages from the noise alone
+    (draws from `generator`); the logged mixed_groups is still the share of groups whose own rewards differ."""
+    clean = (rewards.amax(1) > rewards.amin(1)).float().mean()
+    if reward_noise > 0:
+        rewards = rewards + (torch.rand(rewards.shape, generator=generator) * 2 - 1).to(rewards) * reward_noise
     adv = advantages(rewards).flatten()
     if dither > 0:
         adv = dithered(adv, dither, generator)
     adv = adv.to(policy.device)
     mixed = (rewards.amax(1) > rewards.amin(1)).repeat_interleave(rewards.shape[1]).to(policy.device)
-    info = {"mixed_groups": float(mixed.float().mean()), "grad_norm": 0.0}
+    info = {"mixed_groups": float(clean), "grad_norm": 0.0}
     if not bool(mixed.any()):  # every group agrees with itself: there is nothing to learn from this batch
         return info
     tokens = replies.reply_mask.sum()
