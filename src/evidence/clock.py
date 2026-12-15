@@ -1291,8 +1291,9 @@ def equal_groups(passes: Sequence[int], paid: Sequence[int], of: int, g: int = K
     all pass it unpaid, or are all paid (rewards 0, 1, 2; grpo.update skips an update with no group whose rewards
     differ). Per yes item from its sampled replies (passes passing the gate, paid of them paid), the chance that a
     group drawn without replacement is equal, averaged over the items; q0 at N = 64 and 256 as that chance to the
-    power of the update's yes groups, and the skip factor √((1 − q0(256))/(1 − q0(64))). An upper bound on the code's
-    q0: the update's no items' groups must be equal too, and the passes do not hold them."""
+    power of the update's yes groups, and the skip factor √((1 − q0(256))/(1 − q0(64))). An estimate of the code's
+    q0, not a bound: the no items' groups must be equal too and the passes do not hold them, which puts it too high, yet
+    the development runs skipped more updates than it says."""
     if not passes or g > of:
         return None
     e = float(

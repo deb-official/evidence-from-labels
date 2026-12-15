@@ -591,6 +591,16 @@ def test_prompt_times_score_the_forecast_prompt_by_prompt_against_the_gap_alone(
     assert tally.prompt_times({"items": {"a": 1.0}, "gaps": {"a": 1.0}}, [{"a": 1.0}], 450) is None
 
 
+def test_the_paid_curve_is_compared_at_its_quartiles_and_by_its_largest_distance():
+    want = np.array([10.0, 20.0, 30.0, math.inf])
+    same = tally.paid_curve(want, np.array([[10.0, 20.0, 30.0, math.inf]] * 2), 100)
+    assert same["distance"] == 0 and same["quartiles"] == {"0.25": [10, 10], "0.5": [20, 20], "0.75": [30, 30]}
+    late = tally.paid_curve(want, np.array([[20.0, 40.0, 60.0, 120.0]]), 100)  # 120 is past the horizon
+    assert late["quartiles"]["0.5"] == [20, 40] and late["distance"] == 0.25 and late["at"] == 20
+    none = tally.paid_curve(want, np.full((1, 4), math.inf), 100)
+    assert none["quartiles"]["0.25"] == [10, None] and none["distance"] == 0.75 and none["at"] == 100
+
+
 def test_calibration_reads_slope_one_and_factor_one_when_the_forecast_is_right():
     right = {"a": 30.0, "b": 60.0, "c": 120.0, "d": 240.0, "e": "no take-off", "f": 50.0, "g": None}
     seen = runs({c: t for c, t in right.items() if isinstance(t, float)}) | {"e": {1: INF, 2: INF, 3: 400.0}}

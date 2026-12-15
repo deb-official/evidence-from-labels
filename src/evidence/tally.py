@@ -577,7 +577,8 @@ def prompt_times(forecast: Mapping, per_seed: Sequence[Mapping[str, float]], hor
     and "over_start": the forecast's correlation less the rival's, with its 95% interval over bootstrap draws of the
     prompts; "met" if over_gap's interval lies above 0. For the prompts both forecast and observed inside the horizon:
     the median factor between the two and the share within 1.5; "agree": the share of all prompts whose crossing
-    inside the horizon, or not, is as forecast. None with under 10 prompts."""
+    inside the horizon, or not, is as forecast. "curve": the whole curve of the share paid so far (paid_curve). None
+    with under 10 prompts."""
     from evidence.untrained import spearman
 
     keys = sorted(k for k in forecast["items"] if all(u.get(k, math.inf) > 0 for u in per_seed))
@@ -608,7 +609,29 @@ def prompt_times(forecast: Mapping, per_seed: Sequence[Mapping[str, float]], hor
     out["median_factor"] = float(np.exp(np.median(err))) if both.any() else None
     out["within_1.5"] = float(np.mean(err <= math.log(1.5))) if both.any() else None
     out["agree"] = float(np.mean((want <= horizon) == (seen <= horizon)))
+    out["curve"] = paid_curve(want, np.array([[u.get(k, math.inf) for k in keys] for u in per_seed]), horizon)
     return out
+
+
+def paid_curve(want: np.ndarray, seen: np.ndarray, horizon: float) -> dict:
+    """The take-off as a curve, not one update: the share of the prompts paid so far, as forecast (want: each prompt's
+    crossing) and as observed (seen: seeds by prompts, the first paid evaluation; the seeds' mean share). Reported, no
+    criterion. "quartiles": the update at which a quarter, half and three quarters are paid, forecast and observed
+    (None past the horizon). "distance": the largest vertical distance between the two curves over the evaluations at
+    which a prompt was first paid, and the horizon; "at": where."""
+    late = np.where(seen <= horizon, seen, np.inf)
+    times = np.unique(np.append(late[np.isfinite(late)], horizon))
+    gap = np.array([np.mean(want <= t) - np.mean(late <= t) for t in times])
+
+    def reach(x: np.ndarray, share: float) -> float | None:
+        at = float(np.sort(x)[math.ceil(share * len(x) - 1e-9) - 1])
+        return at if at <= horizon else None
+
+    return {
+        "quartiles": {str(q): [reach(want, q), reach(late.ravel(), q)] for q in (0.25, 0.5, 0.75)},
+        "distance": float(np.max(np.abs(gap))),
+        "at": float(times[int(np.argmax(np.abs(gap)))]),
+    }
 
 
 # -- family C: divergence and C1 ---------------------------------------------------------------------------------------

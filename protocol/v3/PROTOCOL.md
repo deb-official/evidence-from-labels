@@ -80,7 +80,7 @@ accounts forecast its sub-linear reading too (section 3, D2c), and 5 seeds canno
   arXiv 2205.10287) the 1/N comes back. In the noise-limited limit with rare paid replies the step goes as
   √(N·p·(G − 1)/G): exposure with half the exponent. At N = 64, where more updates hold no group whose rewards
   differ (the gate included: grpo.update skips only those) and AdamW takes no step, its forecast is steeper than that
-  root by the skip factor √((1 − q0(256))/(1 − q0(64))), with q0 from R0's replays (family_a prints an upper bound
+  root by the skip factor √((1 − q0(256))/(1 − q0(64))), with q0 from R0's replays (family_a prints an estimate
   from the passes, clock.equal_groups); the claim
   states AdamW's N curve as the replay forecasts it, not as "a square root at most".
 - In every group with mixed rewards the squared standardized advantages sum to G − 1, whatever the reward (with the
@@ -650,6 +650,9 @@ SGD); the rate cross reads half the rate alone.
     Spearman's correlation, beside that of two orderings with no replay, the gap alone and the starting paid share. Met
     in a cell if the 95% interval over the prompts of the forecast's correlation less the gap's lies above 0. If it is
     not met, the replayed speed adds nothing to the gap prompt by prompt, and the paper says so.
+    Beside it, reported (tally.paid_curve): the whole curve of the share of prompts paid so far, forecast against
+    observed (the seeds' mean): the updates at which a quarter, half and three quarters are paid, and the largest
+    vertical distance between the curves.
     **Rarity under SGD, a criterion (round 12; tally.rarity_sgd).** T(k_1)/T(k_4) and T(k_3)/T(k_4) at N = 256 (b_sgd_k1,
     b_sgd_g8, b_sgd_k4; 5 seeds each) against D2c's forms at those levels, the nearest chosen as D2c chooses: the
     logarithm (development 2.72 and 1.39), the root (4.26 and 1.61), 1/p (the count 15.0 and 2.34, the exposure law
@@ -927,7 +930,7 @@ The paper prints the rates beside each result.
    and the dithered and reward-noise ones, then one replay of 64 updates timed first, then step 2d on them (both
    optimizers at N = 64, 256 and 1024, which R0 and the N = 1024 forecast need; the dithered run, the reward-noise run, the clipped pair). Printed and recorded
    here: the time per probe read and step 2d's projected hours, b at k_3 (which sets z, section 4), q0 beside
-   clock.equal_groups' bound, the share of equal groups among the yes items' groups (equal_yes in steps.jsonl; the
+   clock.equal_groups' estimate, the share of equal groups among the yes items' groups (equal_yes in steps.jsonl; the
    logged mixed_groups covers the no items too) beside its per-group chance,
    the dither's and the reward noise's noise factors, the clipped share and the drag's
    block spread. z is fixed at .75 in velocity.DITHER and scripts/v3_runs.py: if the rule gives .875, both change,
