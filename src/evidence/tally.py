@@ -485,6 +485,52 @@ def a4_inputs(
     return out
 
 
+PROMPT_DRAWS = 2000  # bootstrap draws over the prompts
+
+
+def prompt_times(forecast: Mapping, per_seed: Sequence[Mapping[str, float]], horizon: float, seed: int = 20261215):
+    """The take-off forecast prompt by prompt (round 12): velocity.item_take_off's crossing gap_i/v_i against the seed
+    median of the first evaluation at which the prompt's greedy quote is paid (first_paid; inf if never), over the
+    prompts unpaid at the start in every seed (first_paid 0 leaves a prompt out). Two orderings that need no replay
+    are read beside it: the starting gap alone, and the starting paid share (its log-odds, the less likely later).
+    Per ordering: Spearman's rank correlation with the observed time, every never-paid prompt tied last. "over_gap"
+    and "over_start": the forecast's correlation less the rival's, with its 95% interval over bootstrap draws of the
+    prompts; "met" if over_gap's interval lies above 0. For the prompts both forecast and observed inside the horizon:
+    the median factor between the two and the share within 1.5; "agree": the share of all prompts whose crossing
+    inside the horizon, or not, is as forecast. None with under 10 prompts."""
+    from evidence.untrained import spearman
+
+    keys = sorted(k for k in forecast["items"] if all(u.get(k, math.inf) > 0 for u in per_seed))
+    if len(keys) < 10 or not per_seed:
+        return None
+    seen = np.array([np.median([u.get(k, math.inf) for u in per_seed]) for k in keys])
+    want = np.array([math.inf if forecast["items"][k] is None else forecast["items"][k] for k in keys])
+    by = {"forecast": want, "gap": np.array([forecast["gaps"][k] for k in keys])}
+    if forecast.get("start"):
+        by["start"] = -np.array([forecast["start"][k] for k in keys])
+    out: dict = {"prompts": len(keys), "seeds": len(per_seed), "rho": {f: spearman(x, seen) for f, x in by.items()}}
+    rng = np.random.default_rng(seed)
+    draws = [rng.integers(0, len(keys), len(keys)) for _ in range(PROMPT_DRAWS)]
+    reps = {f: [spearman(x[d], seen[d]) for d in draws] for f, x in by.items()}
+    for rival in ("gap", "start"):
+        if rival not in by or None in (out["rho"]["forecast"], out["rho"][rival]):
+            continue
+        diff = [a - b for a, b in zip(reps["forecast"], reps[rival], strict=True) if None not in (a, b)]
+        low, high = np.quantile(diff, [0.025, 0.975])
+        out[f"over_{rival}"] = {
+            "difference": out["rho"]["forecast"] - out["rho"][rival],
+            "interval": [float(low), float(high)],
+        }
+    out["met"] = out["over_gap"]["interval"][0] > 0 if "over_gap" in out else None
+    both = (want <= horizon) & (seen <= horizon)
+    err = np.abs(np.log(seen[both] / want[both]))
+    out["timed"] = int(both.sum())
+    out["median_factor"] = float(np.exp(np.median(err))) if both.any() else None
+    out["within_1.5"] = float(np.mean(err <= math.log(1.5))) if both.any() else None
+    out["agree"] = float(np.mean((want <= horizon) == (seen <= horizon)))
+    return out
+
+
 # -- family C: divergence and C1 ---------------------------------------------------------------------------------------
 
 LEAD, HOLD = 0.10, 3  # divergence: a lead over the control of at least LEAD, held at HOLD evaluations in a row
@@ -1484,6 +1530,18 @@ def v3(
                     row["as_forecast"] = row["within_1.5"]
                 absolute[f"{opt}_N{n}"] = row
     b_out["absolute"] = absolute
+    prompts: dict = {}  # round 12: the same forecasts prompt by prompt, from the saved replies
+    for opt, cells_n in (
+        ("adamw", {64: "b_n64", 256: "b_g8", 1024: "b_n1024"}),
+        ("sgd", {64: "b_sgd_n64", 256: "b_sgd_g8", 1024: "b_sgd_n1024"}),
+    ):
+        for n, cell in cells_n.items():
+            item = ((fcast.get(opt) or {}).get("absolute_item") or {}).get(f"N{n}") or {}
+            if not item.get("items") or not runs_b.get(cell):
+                continue
+            paid = [first_paid(paid_by_step(f, xs, k3, L)) for _, (f, _) in sorted(runs_b[cell].items())]
+            prompts[f"{opt}_N{n}"] = prompt_times(item, paid, last.get(cell, HORIZON))
+    b_out["prompts"] = prompts
     judged = (final.get("absolute_sgd") or {}).get(
         "cells", [64, 256, 1024]
     )  # in every setting; met None if one was not run

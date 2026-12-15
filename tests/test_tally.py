@@ -1,8 +1,9 @@
 import math
 
+import numpy as np
 import pytest
 
-from evidence import tally
+from evidence import tally, velocity
 
 INF = math.inf
 
@@ -560,3 +561,25 @@ def test_count_and_exposure_are_one_choice():
     got = tally.nearest([4.05], forms, {"count": "np", "exposure": "np"})
     assert got["chosen"] == "np"
     assert tally.nearest([4.05], forms)["chosen"] in ("count", "exposure")
+
+
+def test_prompt_times_score_the_forecast_prompt_by_prompt_against_the_gap_alone():
+    rng = np.random.default_rng(0)
+    keys = [f"p{i}" for i in range(80)]
+    gap = dict(zip(keys, rng.uniform(2, 20, 80), strict=True))
+    v = dict(zip(keys, np.exp(rng.normal(math.log(0.1), 0.8, 80)), strict=True))
+    v["p0"] = -0.1  # never crosses
+    cell = {"v_items": v, "start_items": {k: -gap[k] for k in keys}}
+    forecast = velocity.item_take_off(gap, cell)
+    assert forecast["items"]["p0"] is None and forecast["items"]["p1"] == pytest.approx(gap["p1"] / v["p1"])
+    true = {k: math.inf if t is None or t > 450 else t for k, t in forecast["items"].items()}
+    seeds = [{k: t * math.exp(rng.normal(0, 0.2)) for k, t in true.items()} for _ in range(5)]
+    got = tally.prompt_times(forecast, seeds, 450)
+    assert got["prompts"] == 80 and got["rho"]["forecast"] > 0.95 and got["met"]
+    assert got["rho"]["gap"] == pytest.approx(got["rho"]["start"]) and got["over_gap"]["interval"][0] > 0
+    assert 1 <= got["median_factor"] < 1.2 and got["within_1.5"] > 0.95 and got["agree"] > 0.95
+    by_gap = [{k: 10 * g * math.exp(rng.normal(0, 0.05)) for k, g in gap.items()} for _ in range(5)]
+    assert tally.prompt_times(forecast, by_gap, 450)["met"] is False  # times that follow the gap alone
+    started = [{**u, "p1": 0.0} for u in seeds]
+    assert tally.prompt_times(forecast, started, 450)["prompts"] == 79
+    assert tally.prompt_times({"items": {"a": 1.0}, "gaps": {"a": 1.0}}, [{"a": 1.0}], 450) is None

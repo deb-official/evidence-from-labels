@@ -781,7 +781,11 @@ def item_take_off(gaps: dict[str, float], cell: dict | None) -> dict | None:
         mid = float(np.median(at))
         return mid if math.isfinite(mid) else "no take-off"
 
+    each = {k: gaps[k] / cell["v_items"][k] if cell["v_items"][k] > 0 else None for k in want}
     return {
+        "items": each,  # each prompt's own forecast update, None if it never crosses (tally.prompt_times)
+        "gaps": {k: gaps[k] for k in want},
+        "start": {k: cell["start_items"][k] for k in want} if cell.get("start_items") else None,
         "updates": half(cell["v_items"]),
         "jackknife": [half(v) for v in cell.get("v_items_jack") or []],
         "not_rising": float(np.mean([cell["v_items"][k] <= 0 for k in want])),
@@ -1399,6 +1403,7 @@ def main(argv: list[str] | None = None) -> None:
     keys = [x.key for x in items]
     got["v_items"] = dict(zip(keys, got["v_items"], strict=True))
     got["v_items_jack"] = [dict(zip(keys, v, strict=True)) for v in got["v_items_jack"]]
+    got["start_items"] = dict(zip(keys, (float(x) for x in start), strict=True))
     # the pruning check: on the first items, the change at the first run's last shadow over the kept candidates and
     # over all of them (the kept sets are fixed at the start; a long walk can return mass to dropped candidates)
     n_check = min(a.pruning_items, len(items))
