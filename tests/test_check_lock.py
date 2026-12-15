@@ -182,7 +182,7 @@ def test_v3_s_lock_names_its_predictions_made_by_the_locked_code_and_the_runs_fi
     }
     put(tmp_path, {f"protocol/v3/predictions/hatexplain/{f}.json": json.dumps(v) for f, v in second.items()})
     runs_hx = v3_runs().resolved_text(tmp_path / "protocol" / "v3", second=True)
-    assert runs_hx.count("\n") == 16 and "--task hatexplain" in runs_hx and "--top-words 32" in runs_hx
+    assert runs_hx.count("\n") == 33 and "--task hatexplain" in runs_hx and "--top-words 32" in runs_hx
     put(tmp_path, {"protocol/v3/runs_hatexplain.tsv": runs_hx})
     llama = second | {"family_a": {"provenance": prov, "L": 24, "levels": [1, 4, 16, 64], "k_match": 2}}  # round 10
     put(tmp_path, {f"protocol/v3/predictions/llama/{f}.json": json.dumps(v) for f, v in llama.items()})
@@ -217,7 +217,7 @@ def test_v3_s_lock_names_its_predictions_made_by_the_locked_code_and_the_runs_fi
     git(tmp_path, "init", "-q")
     git(tmp_path, "add", "-A")
     git(tmp_path, "commit", "-qm", "v3")
-    assert lock.main([], tmp_path) == 0 and "136 runs on the list" in capsys.readouterr().out
+    assert lock.main([], tmp_path) == 0 and "167 runs on the list" in capsys.readouterr().out
     put(tmp_path, {"protocol/v3/predictions/family_a.json": json.dumps(dict(made["a"], levels=[1, 2, 8, 64]))})
     assert lock.main([], tmp_path) == 1 and "family_a.json has changed since the v3 lock" in capsys.readouterr().out
     put(tmp_path, {"protocol/v3/predictions/family_a.json": json.dumps(made["a"])})

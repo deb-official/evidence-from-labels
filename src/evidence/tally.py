@@ -522,7 +522,7 @@ def c1(
 NAME = re.compile(  # v3hx_ and v3ll_: section 4b's replication settings' runs, whose cells are named as the first's
     r"v3(?:hx|ll)?_(?P<cell>v|a_k[1-4]|b_g(?:2|4|16)|b_n(?:64|1024)|b_sgd_g(?:2|4|8|16)|b_sgd_n(?:64|1024)"
     r"|b_sgd_n64_quarter|b_m|b_sgd_m|b_lr_half|b_lr_twice|b_n64_half"
-    r"|b_dither|b_sgd_dither|b_dither_half|b_redit|b_sgd_redit|b_sgd_clip_x(?:8|32)"
+    r"|b_dither|b_sgd_dither|b_redit|b_redit_k4|b_sgd_redit|b_sgd_clip_x(?:8|32)"
     r"|c_(?:control|r1|r2|s1|s2|b4)|d_mix|o4_[a-z_]+)_s(?P<seed>\d+)"
 )
 B_BASE = 8  # family B's G = 8 arm is family A's k_3 cell
@@ -803,12 +803,6 @@ READINGS = {  # round 9: what each new choice's outcome says, fixed before the r
         "credited_count": "SGD's take-off counts the groups still credited (the count's credited exposure)",
         "replay": "SGD is delayed by the noise's drag, by what the replayed steps say",
     },
-    "BD2": {
-        "exposure": "at the second dither level AdamW's take-off does not move",
-        "credited_reply": "at the second dither level AdamW counts only the replies whose advantage is kept",
-        "credited_count": "at the second dither level AdamW counts the groups still credited",
-        "replay": "at the second dither level AdamW is slowed by what the replayed steps say",
-    },
     "BR": {
         "exposure": "ReDit's reward noise leaves AdamW's take-off where it was",
         "credited_reply": "ReDit's reward noise speeds AdamW up by crediting the replies of groups that were all paid",
@@ -820,6 +814,12 @@ READINGS = {  # round 9: what each new choice's outcome says, fixed before the r
         "credited_reply": "ReDit's reward noise speeds SGD up by crediting the replies of groups that were all paid",
         "credited_count": "ReDit's reward noise speeds SGD up by crediting the groups that were all paid",
         "replay": "ReDit's reward noise moves SGD's take-off by what the replayed steps say",
+    },
+    "BR4": {  # round 10: the ReDit contrast at k_4, the least rare level
+        "exposure": "at k_4 ReDit's reward noise leaves AdamW's take-off where it was",
+        "credited_reply": "at k_4 ReDit's reward noise speeds AdamW up by crediting the replies of all-paid groups",
+        "credited_count": "at k_4 ReDit's reward noise speeds AdamW up by crediting the groups that were all paid",
+        "replay": "at k_4 ReDit's reward noise moves AdamW's take-off by what the replayed steps say",
     },
     "BJ": {  # round 10: AdamW's dither read jointly with the batch
         "replay": "AdamW's N = 64 and dithered runs are slowed as the replays say: its normalizer feels the noise",
@@ -999,7 +999,7 @@ def v3(
     BN-curve's target, and every family B choice reads its final forms from its "choices" (velocity.final_choices),
     whose chance tables cover them; without it (development) the first-order forms."""
     from evidence import curve, regime
-    from evidence.velocity import DITHER, DITHER2, REWARD_NOISE, steep
+    from evidence.velocity import DITHER, REWARD_NOISE, steep
 
     got = finished(planned, runs, allowed)
     cells = got["cells"]
@@ -1099,13 +1099,13 @@ def v3(
         "b_n64_half": ("adamw", 8, 8, k3, 2.5e-5),
         "b_dither": ("adamw", 8, 32, k3, 5e-5),  # round 8: the dither test (--dither .75)
         "b_sgd_dither": ("sgd", 8, 32, k3, None),
-        "b_dither_half": ("adamw", 8, 32, k3, 5e-5),  # round 9: the second dither level
         "b_redit": ("adamw", 8, 32, k3, 5e-5),  # round 9: the ReDit contrast (reward noise)
         "b_sgd_redit": ("sgd", 8, 32, k3, None),
+        "b_redit_k4": ("adamw", 8, 32, fa["levels"][3], 5e-5),  # round 10: the ReDit contrast at k_4
         "b_sgd_clip_x8": ("sgd", 8, 8, k3, None),  # round 8: SGD with a clip that binds
         "b_sgd_clip_x32": ("sgd", 8, 32, k3, None),
     }
-    took: dict = {"b_g8": take.get(k3, {})}
+    took: dict = {"b_g8": take.get(k3, {}), "a_k4": take.get(fa["levels"][3], {})}  # a_k4: BR4's base
     onset_b: dict = {"b_g8": onsets.get(k3, {})}
     runs_b: dict = {"b_g8": {s: (f, cells["a_k3"][s][1]) for s, f in level_runs.get(k3, {}).items()}}
     for cell, (opt, g, items, level, rate) in arms.items():
@@ -1119,7 +1119,7 @@ def v3(
                 raise ValueError(f"family B's {cell}, seed {s}: SGD clipped at {a.clip}")
             if ("dither" in cell) != bool(getattr(a, "dither", None)):
                 raise ValueError(f"family B's {cell}, seed {s}: dither {getattr(a, 'dither', None)}")
-            if "dither" in cell and not math.isclose(a.dither, DITHER2 if cell == "b_dither_half" else DITHER):
+            if "dither" in cell and not math.isclose(a.dither, DITHER):
                 raise ValueError(f"family B's {cell}, seed {s}: dither {a.dither}")
             if ("redit" in cell) != bool(getattr(a, "reward_noise", None)):
                 raise ValueError(f"family B's {cell}, seed {s}: reward noise {getattr(a, 'reward_noise', None)}")
@@ -1328,7 +1328,7 @@ def v3(
     pairs_m = (
         ("BD", "b_dither", "b_g8"),
         ("BD_sgd", "b_sgd_dither", "b_sgd_g8"),
-        ("BD2", "b_dither_half", "b_g8"),  # round 9
+        ("BR4", "b_redit_k4", "a_k4"),  # round 10: ReDit's lever at k_4, against family A's k_4 cell
         ("BR", "b_redit", "b_g8"),  # round 9: the ReDit contrast
         ("BR_sgd", "b_sgd_redit", "b_sgd_g8"),
     )
@@ -1382,13 +1382,6 @@ def v3(
             ):
                 b_out[name]["reading"] = None  # round 10: "where it was" is not read against a resolved speed-up
                 b_out[name]["withheld"] = "the direction is faster"
-    if b_out.get("BD") and b_out.get("BD2"):  # round 10: AdamW's slowdown at the two dither levels (reported)
-        o1, o2 = (b_out[n]["observed"][0] for n in ("BD", "BD2"))
-        b_out["dither_order"] = {
-            "z_.75": o1[0] if o1 else None,
-            "z_.5": o2[0] if o2 else None,
-            "more_at_.75": o1[0] > o2[0] if o1 and o2 and o1[0] and o2[0] else None,
-        }
     absolute = {}  # round 8: absolute take-off times forecast by the replay, against the seed medians (reported)
     for opt, cells_n in (
         ("adamw", {64: "b_n64", 256: "b_g8", 1024: "b_n1024"}),

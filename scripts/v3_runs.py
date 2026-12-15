@@ -29,9 +29,10 @@ OUT = ROOT / "protocol" / "v3"
 PLACE = re.compile(r"\{([A-Za-z0-9_]+)\}")
 
 SETTING = "--model Qwen3-4B --task toxicspans"
-REPLICATIONS = {  # section 4b's settings: (its arguments, its runs' name prefix); predictions in predictions/<name>
-    "hatexplain": ("--model Qwen3-4B --task hatexplain", "v3hx"),  # a second dataset (round 9)
-    "llama": ("--model Llama-3.1-8B-Instruct --task toxicspans", "v3ll"),  # a second model (round 10)
+REPLICATIONS = {  # section 4b's settings: (its arguments, its runs' name prefix, whether it runs the dither);
+    # predictions in predictions/<name>
+    "hatexplain": ("--model Qwen3-4B --task hatexplain", "v3hx", True),  # a second dataset (round 9)
+    "llama": ("--model Llama-3.1-8B-Instruct --task toxicspans", "v3ll", False),  # a second model (round 10)
 }
 MEMORY = "--checkpointing --budget 32000"  # memory use only
 L = 24  # the setting's L (v2's predictions for toxicspans-Qwen3-4B)
@@ -113,12 +114,14 @@ def template() -> str:
         lines.append(run(f"v3_b_dither_s{seed}", f"{k3} --k 8 --prompts 32 --dither 0.75", seed))
         arm = f"{sgd} --k 8 --prompts 32 --dither 0.75"
         lines.append(run(f"v3_b_sgd_dither_s{seed}", arm, seed, lr="{sgd_lr}"))
-    for seed in range(1, 6):  # round 9: the second dither level under AdamW (z = .5), and the ReDit contrast
-        lines.append(run(f"v3_b_dither_half_s{seed}", f"{k3} --k 8 --prompts 32 --dither 0.5", seed))
+    for seed in range(1, 6):  # round 9: the ReDit contrast under both optimizers (SGD to 5 seeds, round 10; the
+        # second dither level, z = .5, dropped in round 10 for the replications' seeds)
         lines.append(run(f"v3_b_redit_s{seed}", f"{k3} --k 8 --prompts 32 --reward-noise 0.05", seed))
-        if seed <= 3:
-            arm = f"{sgd} --k 8 --prompts 32 --reward-noise 0.05"
-            lines.append(run(f"v3_b_sgd_redit_s{seed}", arm, seed, lr="{sgd_lr}"))
+        arm = f"{sgd} --k 8 --prompts 32 --reward-noise 0.05"
+        lines.append(run(f"v3_b_sgd_redit_s{seed}", arm, seed, lr="{sgd_lr}"))
+    k4 = topk.replace("{k}", "{k_4}")
+    for seed in range(1, 4):  # round 10: ReDit's lever at the least rare level, k_4 (its base: family A's k_4 cell)
+        lines.append(run(f"v3_b_redit_k4_s{seed}", f"{k4} --k 8 --prompts 32 --reward-noise 0.05", seed))
     clipped = f"{k3} --optimizer sgd --clip {{sgd_clip}}"
     for seed in range(1, 4):  # SGD with a clip that binds (round 8): N = 64 and 256, at the clip's rate
         for items in (8, 32):
@@ -130,10 +133,11 @@ def template() -> str:
 
 
 def template_second(name: str = "hatexplain") -> str:
-    """A replication setting's runs (section 4b; REPLICATIONS): the N call under both optimizers at its own k_3 (N = 64
-    and 256 at G = 8) and SGD's matched pair, 3 seeds each, 450 updates; named with the setting's prefix, their cells
+    """A replication setting's runs (section 4b; REPLICATIONS): the N call under both optimizers at its own k_3, N = 64
+    and 256 at G = 8 with 5 seeds and 450 updates, N = 1024 with 3 seeds and 250 (round 10), SGD's matched pair at 3
+    seeds, and AdamW's dither at 3 where the setting runs it (round 10); named with the setting's prefix, their cells
     as the first setting's, so that tally.v3 (--setting name) reads them with that setting's predictions."""
-    setting, prefix = REPLICATIONS[name]
+    setting, prefix, dither = REPLICATIONS[name]
     lines = [
         f"# Protocol v3's replication setting {name} (PROTOCOL.md section 4b). Written by scripts/v3_runs.py.",
         f"# A template: its braces are filled from predictions/{name}/ into protocol/v3/runs_{name}.tsv.",
@@ -141,14 +145,26 @@ def template_second(name: str = "hatexplain") -> str:
     k3 = "--arm topk --top-k {k_3} --top-words {L}"
     sgd = f"{k3} --optimizer sgd --clip 0"
     km = "--arm topk --top-k {k_m} --top-words {L} --optimizer sgd --clip 0"
-    for seed in range(1, 4):
+    for seed in range(1, 6):  # round 10: the four N cells at 5 seeds, the rest at 3
         lines.append(run(f"{prefix}_a_k3_s{seed}", k3, seed, extra=SAVE_AT, setting=setting))
         lines.append(run(f"{prefix}_b_n64_s{seed}", f"{k3} --k 8 --prompts 8", seed, extra=SAVE_AT, setting=setting))
         arm = f"{sgd} --k 8 --prompts 32"
         lines.append(run(f"{prefix}_b_sgd_g8_s{seed}", arm, seed, lr="{sgd_lr}", extra=SAVE_AT, setting=setting))
         arm = f"{sgd} --k 8 --prompts 8"
         lines.append(run(f"{prefix}_b_sgd_n64_s{seed}", arm, seed, lr="{sgd_lr}", extra=SAVE_AT, setting=setting))
+        if seed > 3:
+            continue
         lines.append(run(f"{prefix}_b_sgd_m_s{seed}", f"{km} --k 8 --prompts 32", seed, lr="{sgd_lr}", setting=setting))
+        arm = f"{k3} --k 8 --prompts 128"  # round 10: N = 1024 under both optimizers, 250 updates
+        lines.append(run(f"{prefix}_b_n1024_s{seed}", arm, seed, steps=250, extra=SAVE_AT, setting=setting))
+        arm = f"{sgd} --k 8 --prompts 128"
+        lines.append(
+            run(f"{prefix}_b_sgd_n1024_s{seed}", arm, seed, steps=250, lr="{sgd_lr}", extra=SAVE_AT, setting=setting)
+        )
+        if dither:  # round 10: AdamW's dither on the second dataset
+            lines.append(
+                run(f"{prefix}_b_dither_s{seed}", f"{k3} --k 8 --prompts 32 --dither 0.75", seed, setting=setting)
+            )
     return "\n".join(lines) + "\n"
 
 

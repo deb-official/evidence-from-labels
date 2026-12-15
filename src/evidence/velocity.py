@@ -687,6 +687,7 @@ def forecasts(
     deficit: float | None,
     gaps: Sequence[float] | None = None,
     sgd_n: dict | None = None,
+    k4: int | None = None,
 ) -> dict:
     """Round 8's forecasts from the replays at level k_3, all read before the runs (PROTOCOL.md section 4), each a
     ratio_of row (the point, its jackknife interval, why). rates: {"sgd": the rate in force, "adamw": 5e-5}; sgd_clip:
@@ -698,6 +699,7 @@ def forecasts(
       beside it, reported;
     - dither: per optimizer T(dithered)/T(plain) at N = 256, G = 8 (key M1);
     - clip: SGD at the binding clip, T(64)/T(256);
+    - redit_k4 (round 10; when k4 is given): AdamW's T(reward noise)/T(plain) at the least rare level k_4;
     - absolute: per base cell, the take-off as the clock would time it with V_roll as its rate: the median of the
       positive gaps at the level (family_a's item_gaps) over V_roll, in updates; beside it the median probe item's
       log-odds deficit over V_roll. The one forecast that extrapolates (64 updates' velocity carried to the take-off),
@@ -711,13 +713,14 @@ def forecasts(
         clip: float | None = None,
         lr: float | None = None,
         noise: float = 0.0,
+        at: int | None = None,
     ):
         want_clip = (1.0 if opt == "adamw" else 0.0) if clip is None else clip
         want_lr = rates[opt] if lr is None else lr
         got = [
             r
             for r in replays
-            if r["level"] == level
+            if r["level"] == (level if at is None else at)
             and r["optimizer"] == opt
             and r["n"] == n
             and r["g"] == g
@@ -748,9 +751,9 @@ def forecasts(
                 for c in [find(opt, n, 8)]
             },
         }
-    out["adamw"]["dither_half"] = {  # BD2 (round 9): AdamW at the second dither level
-        "M1": ratio_of(find("adamw", 256, 8), find("adamw", 256, 8, dither=DITHER2), "adamw dithered at the second z")
-    }
+    if k4 is not None:  # BR4 (round 10): ReDit's lever at k_4, against family A's k_4 cell
+        noisy = find("adamw", 256, 8, noise=REWARD_NOISE, at=k4)
+        out["adamw"]["redit_k4"] = {"M1": ratio_of(find("adamw", 256, 8, at=k4), noisy, "adamw reward noise at k_4")}
     out["adamw"]["x"] = {  # BX (round 9): AdamW's T(64)/T(dithered) = V_roll(dithered)/V_roll(64)
         "X1": ratio_of(find("adamw", 256, 8, dither=DITHER), find("adamw", 64, 8), "adamw N64 over dithered")
     }
@@ -771,13 +774,21 @@ def forecasts(
     return out
 
 
-def missing_forecasts(fc: dict, reduced: bool = False) -> list[str]:
-    """The planned forecasts with no replay behind them, or not finite (scope writes nothing while any is). reduced: the
-    second setting's plan, N only."""
+def missing_forecasts(fc: dict, reduced: bool = False, dither: bool = False) -> list[str]:
+    """The planned forecasts with no replay behind them, or not finite (scope writes nothing while any is). reduced: a
+    replication setting's plan, N only, and AdamW's dither if it runs it (dither; round 10)."""
     keys = ("n",) if reduced else ("n", "g", "dither", "redit")
     rows = [r for opt in ("sgd", "adamw") for key in keys for r in fc[opt][key].values()]
+    if reduced and dither:
+        rows += list(fc["adamw"]["dither"].values())
     if not reduced:
-        rows += list(fc["adamw"]["dither_half"].values()) + list((fc["sgd"].get("clip") or {}).values())
+        rows += list(
+            (
+                fc["adamw"].get("redit_k4")
+                or {"M1": {"label": "adamw reward noise at k_4", "why": "no forecast", "ratio": None}}
+            ).values()
+        )
+        rows += list((fc["sgd"].get("clip") or {}).values())
     return [
         r["label"]
         for r in rows
@@ -789,7 +800,6 @@ DITHER = 0.75  # the dither test's zero share z: each advantage zeroed with chan
 # second moment 1/(1 − z) = 4 (the code check: δ = 1's doubling left AdamW's forecast under 1.25 for b below about 330)
 
 
-DITHER2 = 0.5  # the second dither level, under AdamW only (round 9): AdamW's slowdown at two noise levels
 REWARD_NOISE = 0.05  # the ReDit contrast (round 9): uniform reward noise on [−a, a], ReDit's own setting
 
 
@@ -800,14 +810,14 @@ def credited(zero_share: float) -> float:
 
 
 CHOICE_SEEDS = {"BN": 3, "BN_sgd": 3, "B1": 5, "B1_sgd": 3, "BD": 5, "BD_sgd": 5, "BC": 3, "BX": 5, "BX_sgd": 5}
-CHOICE_SEEDS |= {"BD2": 5, "BR": 5, "BR_sgd": 3, "BJ": 5}
+CHOICE_SEEDS |= {"BR": 5, "BR_sgd": 5, "BJ": 5, "BR4": 3}  # round 10: BD2 dropped, BR-SGD to 5, BR4
 # the fewest seeds of a choice's arms (scripts/v3_runs.py): its chance tables are drawn at these; the dither's choices
 # also at 3 (seeds 4 and 5 of the dither cells are the second cut)
-CUT_SEEDS = {"BD": 3, "BD_sgd": 3, "BX": 3, "BX_sgd": 3, "BJ": 3, "BR": 3}
+CUT_SEEDS = {"BD": 3, "BD_sgd": 3, "BX": 3, "BX_sgd": 3, "BJ": 3, "BR": 3, "BR_sgd": 3}
 CREDITED = ("credited_reply", "credited_count")
 RIVALS = {  # round 10: forms of an account other than the replay's, which a replay near them does not confirm
     **dict.fromkeys(("BN", "BN_sgd", "B1", "B1_sgd", "BC"), ("count",)),
-    **dict.fromkeys(("BD", "BD_sgd", "BD2", "BR", "BR_sgd", "BX", "BX_sgd", "BJ"), CREDITED),
+    **dict.fromkeys(("BD", "BD_sgd", "BR", "BR_sgd", "BR4", "BX", "BX_sgd", "BJ"), CREDITED),
 }
 
 
@@ -838,9 +848,9 @@ def final_choices(
     family_b: dict,
     noise: dict | None,
     credited_count: float | None = None,
-    credited_half: float | None = None,
     reduced: bool = False,
     noise_credit: dict | None = None,
+    noise_credit_k4: dict | None = None,
 ) -> dict:
     """Every family B choice's final forms, after the merge, and their chance tables (clock.b_chances at the choice's
     seeds, log-SD .3 and .45; the dither's choices at 3 seeds too), built once here and written by scope; the tally
@@ -860,10 +870,10 @@ def final_choices(
       reply-level credited exposure 4/credited(DITHER), the count's 4/credited_count, and the replay.
     - BC: flat, root and count at N = 64 (anchors: they carry no skip factor) and the clipped replay; a description if
       the replay confirms flat.
-    - BD2 (round 9): AdamW at the second dither level DITHER2, as BD (credited_half the count's form there).
+    - BR4 (round 10): AdamW's ReDit contrast at k_4, as BR (noise_credit_k4 its credited forms there).
     - BR and BR-SGD (round 9), the ReDit contrast, T(reward noise)/T(plain): exposure (under SGD the mean step), 1, and
       the replay; a description if the replay confirms 1 (the direction against ReDit's speed-up is reported).
-    - reduced (section 4b's settings): BN and BN-SGD only, on N = 64 alone (the size their runs read; round 10).
+    - reduced (section 4b's settings): BN and BN-SGD, and BD and BJ where AdamW's dither is run (HateXplain).
     - BJ (round 10), AdamW's dither read jointly with the batch, as BX-SGD reads SGD's: (T(64)/T(256),
       T(dither)/T(256)) against exposure (4, 1), reply-level credited (4, credited(DITHER)), the count's credited
       (4, credited_count) and the replays' pair. BX-SGD gains the count's credited pair.
@@ -889,6 +899,7 @@ def final_choices(
 
     ad, sg = fc["adamw"], fc["sgd"]
     redit_forms = {f: {"M1": v} for f, v in (noise_credit or {}).items() if f in CREDITED and v}
+    redit_k4 = {f: {"M1": v} for f, v in (noise_credit_k4 or {}).items() if f in CREDITED and v}
     plan = {  # a choice whose forecast rows are absent (the reduced second setting; missing_forecasts refuses that
         # otherwise) is left out
         "BN": (nf | ({"curve": curve} if curve and None not in curve.values() else {}), ad.get("n")),
@@ -897,9 +908,9 @@ def final_choices(
         "B1_sgd": (g_first, sg.get("g")),
         "BD": (dither_forms("exposure"), ad.get("dither")),
         "BD_sgd": (dither_forms("mean_step"), sg.get("dither")),
-        "BD2": (dither_forms("exposure", DITHER2, credited_half), ad.get("dither_half")),
         "BR": ({"exposure": {"M1": 1.0}} | redit_forms, ad.get("redit")),
         "BR_sgd": ({"mean_step": {"M1": 1.0}} | redit_forms, sg.get("redit")),
+        "BR4": ({"exposure": {"M1": 1.0}} | redit_k4, ad.get("redit_k4")),
     }
     joint = {"exposure": {"X1": count64, "X2": 1.0}, "credited_reply": {"X1": count64, "X2": reply}}
     if credited_count:
@@ -918,13 +929,9 @@ def final_choices(
         plan["BX"] = (bx, fc["adamw"]["x"])
     if fc["sgd"].get("clip"):
         plan["BC"] = ({f: {"N64": v["N64"]} for f, v in nf.items()}, fc["sgd"]["clip"])
-    if reduced:  # round 10: on N = 64 alone, the one size section 4b's runs read
-        plan = {name: plan[name] for name in ("BN", "BN_sgd") if name in plan}
-        plan = {
-            name: ({f: {"N64": v["N64"]} for f, v in first.items() if v.get("N64")}, {"N64": rows["N64"]})
-            for name, (first, rows) in plan.items()
-            if rows.get("N64")
-        }
+    if reduced:  # section 4b: the N call (N = 64 and 1024, round 10), and AdamW's dither where it is run
+        keep = ("BN", "BN_sgd") + (("BD", "BJ") if not (ad.get("dither") or {}).get("M1", {}).get("why") else ())
+        plan = {name: plan[name] for name in keep if name in plan}
     forced = {"BN": "adamw", "BN_sgd": "sgd"}
     out: dict = {}
     for name, (first, rows) in plan.items():
@@ -962,11 +969,10 @@ def final_choices(
             "chances": {label: b_chances(table, seeds=s, sd=sd) if len(table) > 1 else None for label, s, sd in sds},
         }
     out["calls"] = call_chances(out)
-    seeds = (3, 3) if reduced else (5, 5, 3)  # round 10: section 4b's settings judge N = 64 and 256, at 3 seeds
-    out["absolute_sgd"] = {
+    out["absolute_sgd"] = {  # every setting: N = 64 and 256 at 5 seeds, 1024 at 3 (section 4b from round 10)
         "factor": ABSOLUTE_FACTOR,
-        "cells": [64, 256] if reduced else [64, 256, 1024],
-        "chance_if_right": {str(sd): absolute_chance(seeds, sd=sd) for sd in (B_SD, WIDE_SD)},
+        "cells": [64, 256, 1024],
+        "chance_if_right": {str(sd): absolute_chance(sd=sd) for sd in (B_SD, WIDE_SD)},
     }
     return out
 
@@ -1047,7 +1053,10 @@ def main(argv: list[str] | None = None) -> None:
     scope.add_argument("--sgd-rate", required=True, help="sgd_rate.json")
     scope.add_argument("--probe", required=True, help="the probe's probe_k{k_3}.json (its median deficit)")
     scope.add_argument("--after-doubling", action="store_true", help="R0 read again after the doubling (round 9)")
-    scope.add_argument("--reduced", action="store_true", help="the second setting: R0 and the N forecasts only")
+    scope.add_argument("--reduced", action="store_true", help="a replication setting: R0 and the N forecasts only")
+    scope.add_argument(
+        "--with-dither", action="store_true", help="with --reduced: the setting runs AdamW's dither (HateXplain)"
+    )
     scope.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     if a.command == "scope":
@@ -1080,8 +1089,9 @@ def main(argv: list[str] | None = None) -> None:
         got |= {"sgd_rate": rates["sgd"], "provenance": provenance(inputs)}
         level = fa["per_level"].get(str(k3)) or fa["per_level"].get(k3)
         gaps = list(level["item_gaps"].values())
-        fc = forecasts(replays, k3, rates, sgd_clip, probe.get("median_deficit"), gaps, got["sgd"]["ratios"])
-        if missing := missing_forecasts(fc, a.reduced):
+        k4 = None if a.reduced else fa["levels"][3]  # BR4 (round 10): ReDit's lever at k_4, the first setting only
+        fc = forecasts(replays, k3, rates, sgd_clip, probe.get("median_deficit"), gaps, got["sgd"]["ratios"], k4)
+        if missing := missing_forecasts(fc, a.reduced, a.with_dither):
             raise ValueError(f"no replay, or no finite ratio, for the planned forecasts: {', '.join(missing)}")
         units = {"tau_log": level.get("tau_log"), "tau_log_no_gate": level.get("tau_log_no_gate")}
         fc["implied_updates_per_unit"] = {  # beside D2b's 13 (round 9): the absolute N = 256 forecast over k_3's τ
@@ -1100,9 +1110,9 @@ def main(argv: list[str] | None = None) -> None:
             fa["family_b"],
             noise,
             counts.get(str(DITHER)),
-            counts.get(str(DITHER2)),
             a.reduced,
             level.get("credited_noise"),  # round 10: BR's credited forms
+            ((fa["per_level"].get(str(k4)) or {}).get("credited_noise")) if k4 is not None else None,  # BR4's
         )
         Path(a.out).write_text(json.dumps(got, indent=1) + "\n")
         return

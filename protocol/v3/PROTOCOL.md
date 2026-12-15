@@ -117,22 +117,24 @@ printed beside p at every level and named as the candidate share.
   the clock on N (as the count), on the retuned arm (8, against the clock's 2 to 4) and on the linear-rule arm under
   SGD (16, against the clock's and the published law's 4).
 
-**Scope.** One task (ToxicSpans), one model (Qwen3-4B), thinking off, LoRA, one learning rate except in the rate cross.
-The paper says so.
+**Scope.** The first setting is one task (ToxicSpans) and one model (Qwen3-4B); the N call is repeated on a second
+dataset and a second model (section 4b). Thinking off, LoRA, one learning rate except in the rate cross. The paper says
+so.
 
-**What v3 runs: 106 runs in the first setting and 15 in each replication setting** (HateXplain; Llama-3.1-8B-Instruct
-on ToxicSpans), plus sixteen measuring runs at a zero rate in the first setting and thirteen in each replication
-setting (sections 4, 4b and 10). V and family A (25); family B under AdamW (42: G, N,
-the matched cell, half the rate, N = 64 at half the rate, the dither test at two levels, the ReDit contrast) and under
-SGD (39: G, N at 64 and 1024, the matched cell, N = 64 at a quarter of the rate, the dither test, the ReDit contrast,
-the binding clip); the replication settings' N call (section 4b, 15 each); G = 4 was cut for the rate cross (round 4), twice the rate for the SGD leg (round 5). Families C and D and O4 (sections 5, 6 and 8) are not run in v3: their rules stay written, so that a later
+**What v3 runs: 106 runs in the first setting, 32 on HateXplain and 29 with Llama-3.1-8B-Instruct** (section 4b),
+plus sixteen measuring runs at a zero rate in the first setting, fourteen on HateXplain and thirteen with Llama
+(sections 4, 4b and 10). V and family A (25); family B under AdamW (40: G, N, the matched cell, half the rate, N = 64
+at half the rate, the dither test, the ReDit contrast at k_3 and at k_4) and under SGD (41: G, N at 64 and 1024, the
+matched cell, N = 64 at a quarter of the rate, the dither test, the ReDit contrast, the binding clip); the
+replication settings' N call (section 4b; and AdamW's dither on HateXplain). Round 10 dropped the second dither
+level (z = .5; its forms lay within 1.25 of each other on development-like counts) for the replications' seeds; G = 4 was cut for the rate cross (round 4), twice the rate for the SGD leg (round 5). Families C and D and O4 (sections 5, 6 and 8) are not run in v3: their rules stay written, so that a later
 version can run them as they stand, and the tally reads them only if their runs and predictions exist.
 
 **Families and error rates.** Families A and H are each tested at .05, with their tests in a fixed order, a later
 test run only if every earlier one rejected (regime.in_order). D2a, D2b, D2c, D2d, A4b, A4c, B1, BN, BN-curve,
-B1-SGD, BN-SGD, BM, BM-SGD, B-lr, BD, BD-SGD, BD2, BR, BR-SGD, BX, BX-SGD, BJ, BC, SGD's absolute times and the replication
+B1-SGD, BN-SGD, BM, BM-SGD, B-lr, BD, BD-SGD, BR, BR-SGD, BR4, BX, BX-SGD, BJ, BC, SGD's absolute times and the replication
 settings' BN, BN-SGD, BM-SGD and SGD absolute times are criteria and choices, judged outside that order, with chance rates recorded in
-advance; each of BD, BD-SGD, BD2, BR, BR-SGD, BX, BX-SGD, BJ and BC has its reading for every form fixed here
+advance; each of BD, BD-SGD, BR, BR-SGD, BR4, BX, BX-SGD, BJ and BC has its reading for every form fixed here
 (tally.READINGS).
 
 **Seeds and missing runs.** Family A's statistics use the seeds that every level has finished; the others are listed.
@@ -323,9 +325,9 @@ exposure laws from the clock without leaning on either dial's forms: the matched
 | b_sgd_n64_quarter | SGD | k_3 | 8 | 8 | 64 | sgd_lr/4 | 3 | 1800 |
 | b_dither | AdamW | k_3 | 8 | 32 | 256 | 5e-5, --dither .75 | 5 | 450 |
 | b_sgd_dither | SGD | k_3 | 8 | 32 | 256 | sgd_lr, --dither .75 | 5 | 450 |
-| b_dither_half | AdamW | k_3 | 8 | 32 | 256 | 5e-5, --dither .5 | 5 | 450 |
 | b_redit | AdamW | k_3 | 8 | 32 | 256 | 5e-5, --reward-noise .05 | 5 | 450 |
-| b_sgd_redit | SGD | k_3 | 8 | 32 | 256 | sgd_lr, --reward-noise .05 | 3 | 450 |
+| b_sgd_redit | SGD | k_3 | 8 | 32 | 256 | sgd_lr, --reward-noise .05 | 5 | 450 |
+| b_redit_k4 | AdamW | k_4 | 8 | 32 | 256 | 5e-5, --reward-noise .05 | 3 | 450 |
 | b_sgd_clip_x8, _x32 | SGD, clip sgd_clip | k_3 | 8 | 8, 32 | 64, 256 | sgd_lr_clip | 3 | 450 |
 
 G = 4 (in the round-6 design) was cut to pay for the rate cross; the G call reads G = 2, 8 and 16. Twice the rate was
@@ -350,8 +352,8 @@ SGD); the rate cross reads half the rate alone.
   (256/N)^1.03, 4.17 and .24, the same choice).
 - **The noise, measured before the lock** (clock.noise_cells, clock.pooled_noise, clock.noise_scale,
   predictions/noise_scale.json). Thirteen measuring runs on the starting model (and, for the replay only, three
-  more at k_3, G = 8, 32 items: --dither z, --dither .5 and --reward-noise .05; sgd-rate and noise-scale refuse
-  them), --optimizer sgd --clip 0 --lr 0
+  more at G = 8, 32 items: --dither z and --reward-noise .05 at k_3, and --reward-noise .05 at k_4; sgd-rate and
+  noise-scale refuse them), --optimizer sgd --clip 0 --lr 0
   --steps 64 (256 at N = 64, the noisiest estimate; round 6), so the model never moves and each update's gradient is
   an independent draw at one point: at every level
   of the dial and at k_m, G = 8 with 8 and 32 items (N = 64 and 256); at k_3 also G = 8 with 128 items (N = 1024), G = 2
@@ -467,8 +469,9 @@ SGD); the rate cross reads half the rate alone.
     carries what V1 would.
 - **Round 8: the replay's forecasts, fixed before the runs** (velocity.forecasts, in predictions/velocity.json's
   forecasts). Every k_3 measuring run (N = 64, 256, 1024 at G = 8; G = 2 and 16 at N = 256) is replayed under both
-  optimizers at the base rate and clip, the dithered run and the reward-noise run under both, the run dithered at
-  z = .5 under AdamW, and the N = 64 and 256 runs under SGD at the binding clip and its rate. From them:
+  optimizers at the base rate and clip, the dithered run and the reward-noise run under both, the k_4 G = 8,
+  32-item run and its reward-noise run under AdamW (BR4), and the N = 64 and 256 runs under SGD at the binding clip
+  and its rate. From them:
   - **Every ratio with its interval.** Each forecast is V_roll(base)/V_roll(x) with its 90% jackknife interval (the
     same block dropped in both cells, as R0's). A cell whose V_roll is not positive forecasts no take-off within the
     replay's reach: velocity.json records it ("velocity not positive", the cell named), scope prints it, and the tally
@@ -482,15 +485,15 @@ SGD); the rate cross reads half the rate alone.
     9), the replay confirms it and is not added (velocity.merged): "flat, as the replay confirms". A form that lies
     only inside the replay's interval is reported as not excluded ("the replay does not exclude flat"); both stay.
     **A rival's number is not a confirmation** (round 10; velocity.RIVALS): a replay nearest a form of another account
-    (the count in BN, BN-SGD, B1, B1-SGD and BC; the credited forms in BD, BD-SGD, BD2, BR, BR-SGD, BX, BX-SGD and BJ)
+    (the count in BN, BN-SGD, B1, B1-SGD and BC; the credited forms in BD, BD-SGD, BR, BR-SGD, BR4, BX, BX-SGD and BJ)
     keeps both ("coincides with <form>"), and the tally names the two together if either is chosen.
     R0's outcome sets the wording; for BN and BN-SGD its replay_forms also keep the form (above). B1 choosing "replay" reads as AdamW's measured response (the noise form's row), B1-SGD's
     as the clock's. BM-SGD is a description when BN-SGD holds the replay form (one decision for both).
   - **The forms and their tables, built once.** velocity.final_choices writes every choice's final forms, after the
     merge, into velocity.json's choices, with how the replay entered ("confirms <form>", "none confirmed", "no
     forecast", "velocity not positive", "R0's replay form"), the forms not excluded, and its chance tables
-    (clock.b_chances at the choice's fewest seeds: BN, BN-SGD, B1-SGD, BC and BR-SGD 3, B1, BD, BD-SGD, BD2, BR, BX,
-    BX-SGD and BJ 5, BD, BD-SGD, BR, BX, BX-SGD and BJ also at 3 for the second cut; log-SD .3 and .45), the N and G calls' chances on those forms, and the
+    (clock.b_chances at the choice's fewest seeds: BN, BN-SGD, B1-SGD, BC and BR4 3, B1, BD, BD-SGD, BR, BR-SGD, BX,
+    BX-SGD and BJ 5, BD, BD-SGD, BR, BR-SGD, BX, BX-SGD and BJ also at 3 for the second cut; log-SD .3 and .45), the N and G calls' chances on those forms, and the
     chance that SGD's absolute-time criterion is met when its forecasts are right. The tally chooses among exactly
     these forms.
   - **The dither test, BD and BD-SGD.** b_dither and b_sgd_dither: N = 256 at k_3, each reply's advantage zeroed with
@@ -510,16 +513,10 @@ SGD); the rate cross reads half the rate alone.
     here before the lock, and the dithered measuring run and arms use it. If every mixed group's advantages are
     zeroed in an update, training still takes AdamW's step on a zero gradient (momentum moves the adapter) while the
     replay skips it; at N = 256 the chance is negligible.
-  - **The second dither level, BD2** (round 9). b_dither_half: AdamW at z = .5 (second moment 2), 5 seeds; the
-    dithered measuring run at .5 is replayed under AdamW. T(dither .5)/T(plain) against BD's forms at z = .5:
-    exposure 1, reply-level credited exposure 2, the count's credited exposure at .5 (clock.credited_count), and the
-    replay. With BD it gives AdamW's slowdown at two noise levels, which the noise account orders (more at .75) and
-    the exposure account does not (1 at both); the ordering is reported beside the choice (tally's dither_order). The
-    credited accounts order the same way, so the ordering parts the noise only from plain exposure.
   - **The ReDit contrast, BR and BR-SGD** (round 9). ReDit (arXiv 2506.18631) adds zero-mean noise to GRPO's rewards
     before the group is standardized and reports faster convergence. b_redit and b_sgd_redit: uniform noise on
     [−.05, .05] on each reward before standardizing (grpo.update's reward_noise, --reward-noise .05; draws seeded per
-    update), AdamW 5 seeds, SGD 3. A group whose rewards agree now has advantages from the noise alone, so the noise
+    update), 5 seeds under each optimizer (SGD from 3 in round 10). A group whose rewards agree now has advantages from the noise alone, so the noise
     is added where the dither of BD only rescales. The rewarded replies per update do not change, so exposure (under
     SGD the mean step) forecasts T(noise)/T(plain) = 1; the replay of the reward-noise measuring run forecasts its
     own ratio. **Round 10: the credited forms.** A group whose replies are all paid gets advantages from the noise, so
@@ -532,6 +529,10 @@ SGD); the rate cross reads half the rate alone.
     exposure's sentence is not read when the direction is "faster". The direction rule's power (development's toy:
     "faster" at a true ratio of .7 about a third of the time at 5 against 5 seeds) is printed beside it, so that "not
     resolved" is never read as "no speed-up". The logged mixed-group share stays the rewards' own (grpo.update).
+  - **The ReDit contrast at k_4, BR4** (round 10). ReDit's rewards are dense; k_4 is the design's least rare level.
+    b_redit_k4: AdamW at k_4, N = 256, --reward-noise .05, 3 seeds, against family A's k_4 cell (5 seeds). As BR, at
+    k_4: exposure 1, the credited forms from the k_4 pass samples, and the replay of the k_4 reward-noise measuring
+    run against the k_4 G = 8, 32-item run; the direction reported. With BR it gives ReDit's lever at two rarities.
   - **The dither beside the batch, BX-SGD and BX** (round 9). At z = .75 the dithered N = 256 run has about N = 64's
     noise at N = 256's rewarded replies. Under SGD, (T(64)/T(256), T(dither)/T(256)) is one choice, BX-SGD: the
     noise account forecasts the replays' pair (R0's pooled ρ_64 and BD-SGD's replay), reply-level exposure (4, 1),
@@ -545,7 +546,7 @@ SGD); the rate cross reads half the rate alone.
     one choice over b_g8, b_n64 and b_dither (5 seeds each, no new runs): exposure (4, 1), reply-level credited (4, 4),
     the count's credited (4, its factor), and the replays' pair (BN's N = 64 replay, with its skips, and BD's
     replay). Every exposure account puts the first key at 4 and the noise account near the b-curve; the second then
-    parts the exposure accounts. It is AdamW's reading of the dither; BD, BD2 and BX are reported beside it. On
+    parts the exposure accounts. It is AdamW's reading of the dither; BD and BX are reported beside it. On
     development-like counts BD alone names the noise account in .25 to .59 of experiments where it is true, BJ in .97
     to 1.00 (log-SD .3; a toy through clock.b_chances, to be printed from the predictions).
   - **The binding clip, BC.** b_sgd_clip_x8 and _x32: plain SGD clipped at half the k_3 N = 256 measuring run's median
@@ -639,7 +640,7 @@ SGD); the rate cross reads half the rate alone.
   arm's seed-mean share of mixed groups over updates 0 to 24 (grpo's mixed_groups in steps.jsonl), and the flat form's
   correction from it, √(μ_G·(G − 1)·8/(μ_8·7·G)) (tally.v3).
 
-## 4b. The replication settings: the N call on a second dataset and a second model (rounds 9 and 10; 30 runs)
+## 4b. The replication settings: the N call on a second dataset and a second model (rounds 9 and 10; 61 runs)
 
 The N call (section 1) is made again on two settings, each changing one thing from the first:
 - **a second dataset** (round 9): HateXplain with the same model, Qwen3-4B, thinking off, at L = 32 (v2's
@@ -652,25 +653,27 @@ Their starting-model passes are v2's addenda's. In each, everything is made the 
 the same locked code (scripts/v3_runs.py's REPLICATIONS names both):
 
 - **Predictions.** `python -m evidence.clock family-a` on the setting's passes (the levels, k_3, k_m and every
-  predicted number), then its own thirteen measuring runs (clock.noise_cells on its levels; no dithered or
-  reward-noise run), `sgd-rate` on its k_3 G = 8, 32-item run (the rate in force for its SGD runs; R0's halving rule
+  predicted number), then its own thirteen measuring runs (clock.noise_cells on its levels; on HateXplain also the
+  dithered run at k_3, G = 8, 32 items, --dither z; no reward-noise run), `sgd-rate` on its k_3 G = 8, 32-item run (the rate in force for its SGD runs; R0's halving rule
   as in section 4) and `noise-scale` on all of them.
-- **Replays and R0.** The k_3 measuring runs at G = 8 with 8, 32 and 128 items, replayed under both optimizers, then
-  `python -m evidence.velocity scope --reduced` (R0 and the N forecasts only; velocity.final_choices keeps BN and
-  BN-SGD, their forms, merge and chance tables on N = 64 alone, the one size the runs read; round 10), written to the
-  setting's velocity.json, with R0's outcome recorded here. At 3 seeds on one size a supported call is called .79 to
-  .89 of the time when it is true (log-SD .3; .63 to .78 at .45), against .99 in the first setting; the predictions
-  print the setting's own. BN-curve is read on N = 64.
+- **Replays and R0.** The k_3 measuring runs at G = 8 with 8, 32 and 128 items, replayed under both optimizers (on
+  HateXplain the dithered run under AdamW too), then `python -m evidence.velocity scope --reduced` (with
+  `--with-dither` on HateXplain): R0 and the N forecasts, and AdamW's dither forecast where it is run;
+  velocity.final_choices keeps BN and BN-SGD on N = 64 and 1024, and BD and BJ on HateXplain. Written to the setting's
+  velocity.json, with R0's outcome recorded here; the predictions print the setting's chance tables.
 - **The runs** (runs_hatexplain.tsv and runs_llama.tsv, scripts/v3_runs.py's template_second; named with the first
-  setting's cells), 3 seeds each, 450 updates: the k_3 base under AdamW (G = 8, 32 items) and under SGD, N = 64
-  (G = 8, 8 items) under both, and SGD's matched cell at k_m (b_sgd_m): 15 per setting.
+  setting's cells): the k_3 base under AdamW (G = 8, 32 items) and under SGD, and N = 64 (G = 8, 8 items) under both,
+  5 seeds each, 450 updates; N = 1024 (G = 8, 128 items) under both, 3 seeds, 250 updates (round 10); SGD's matched
+  cell at k_m (b_sgd_m), 3 seeds; on HateXplain AdamW's dither (b_dither, z as in section 4), 3 seeds (round 10).
+  29 runs per setting, 32 on HateXplain.
 - **What is read** (`python -m evidence.tally --setting hatexplain`, or `--setting llama`): BN and BN-SGD at N = 64
-  on their final forms (velocity.json's choices, at 3 seeds) and BM-SGD on family_b's matched forms, by section 4's
-  rules; the N call by section 1's rule on them; and **SGD's absolute times as a criterion over N = 64 and 256**
-  (round 10; each cell's seed-median take-off within 1.5 of its forecast, with its chance when the forecasts are right
-  at 3 seeds in velocity.json's absolute_sgd), AdamW's reported. The paper reports each setting's call as a
-  replication beside the first setting's; they are not pooled. G, the rate cross, the dither, the ReDit contrast and
-  the clip are not run in these settings.
+  and 1024 on their final forms (velocity.json's choices), BN-curve, and BM-SGD on family_b's matched forms, by
+  section 4's rules; the N call by section 1's rule on them; on HateXplain BD and BJ (AdamW's dither, alone and with
+  the batch); and **SGD's absolute times as a criterion over N = 64, 256 and 1024** (round 10; each cell's
+  seed-median take-off within 1.5 of its forecast, with its chance when the forecasts are right in velocity.json's
+  absolute_sgd), AdamW's reported. The paper reports each setting's call as a replication beside the first
+  setting's; they are not pooled. G, the rate cross, SGD's dither, the ReDit contrast and the clip are not run in
+  these settings.
 
 ## 5. Family C: the trap (descriptive unless its condition holds; 3 seeds, 450 updates)
 
@@ -788,7 +791,7 @@ Computed by the locked code once the levels are known, with fixed seeds:
   truth, at 3 seeds; BN-SGD's and the matched pair's again at log-SD .45 (the _wide tables).
 - **B1 with the noise form** (noise_scale.json's b1_chances), at 5 seeds.
 - **Every family B choice with the replay's forms** (velocity.json's choices, velocity.final_choices): BN, BN-SGD, B1,
-  B1-SGD, BD, BD-SGD, BD2, BR, BR-SGD, BX, BX-SGD and BC on their final forms, at log-SD .3 and .45, with the N and G calls' chances on them. Where
+  B1-SGD, BD, BD-SGD, BR, BR-SGD, BR4, BX, BX-SGD, BJ and BC on their final forms, at log-SD .3 and .45, with the N and G calls' chances on them. Where
   these exist they replace the first-order tables above for the choices they cover.
 - **The three calls** (clock.call_chances), each on its own evidence: the dial (D2a met with D2c sub-linear, and with
   D2b as well) under each family A truth; G (B1 flat or noise with B1-SGD the clock) and N (BN flat or root with
@@ -804,9 +807,9 @@ The paper prints the rates beside each result.
 2. The predictions, by the code to be locked, on those passes: `python -m evidence.clock family-a`, written to
    protocol/v3/predictions/. They hold the levels, every predicted number and the chance rates, each with its provenance (the code id and the SHA-256 of the analysis files
    and of the pass files read).
-2b. The thirteen measuring runs of section 4, and three more at k_3, G = 8, 32 items: --dither z (z by the rule of
-   section 4; the dither test's), --dither .5 and --reward-noise .05 (round 9; sgd-rate and noise-scale refuse all
-   three) (clock.noise_cells: train --arm topk --top-k k --top-words L --k G
+2b. The thirteen measuring runs of section 4, and three more at G = 8, 32 items: at k_3 --dither z (z by the rule
+   of section 4; the dither test's) and --reward-noise .05, and at k_4 --reward-noise .05 (rounds 9 and 10; sgd-rate
+   and noise-scale refuse all three) (clock.noise_cells: train --arm topk --top-k k --top-words L --k G
    --prompts items --optimizer sgd --clip 0 --lr 0 --steps 64, or 256 with 8 items (clock.measure_steps), --seed 0
    (the adapter the probe uses), --eval-at 0 (the model never moves, so one evaluation), by the code to be locked; no
    update moves the model).
@@ -852,8 +855,8 @@ The paper prints the rates beside each result.
    The replication settings': the same with `--setting hatexplain` or `--setting llama` (runs_<setting>.tsv against
    predictions/<setting>/).
 
-If compute runs short, the cuts, in order: b_n64_half; b_dither_half; seeds 4 and 5 of b_dither, b_sgd_dither and
-b_redit; each replication setting (section 4b) to 2 seeds; b_sgd_n64_quarter; b_n1024; b_g2 and b_sgd_g2; b_sgd_g16 (the G call's cause then
+If compute runs short, the cuts, in order: b_n64_half; the replication settings' N = 1024 cells; b_redit_k4; seeds 4
+and 5 of b_dither, b_sgd_dither, b_redit and b_sgd_redit; seeds 4 and 5 of the replication settings' N cells; b_sgd_n64_quarter; b_n1024; b_g2 and b_sgd_g2; b_sgd_g16 (the G call's cause then
 stays open); b_lr_half; seeds 4 and 5 of b_sgd_g8 and b_sgd_n64; family A to 4 seeds; the rest of family B, with
 b_sgd_n1024, b_sgd_n64, b_sgd_g8, b_sgd_m and b_m last (BN-SGD and BM-SGD, the readings of exposure that the noise
 cannot confound). A cut is written under "Changes after the lock" before the runs it removes would have started.
