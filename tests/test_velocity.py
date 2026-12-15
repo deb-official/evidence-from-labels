@@ -390,6 +390,8 @@ def test_the_final_choices_hold_every_form_the_tally_reads_with_tables():
     assert got["BR_sgd"]["why"] == "confirms mean_step" and got["BR_sgd"]["seeds"] == 3
     reduced = velocity.final_choices(scope, fb, None, reduced=True)
     assert set(reduced) == {"BN", "BN_sgd", "calls", "absolute_sgd"} and reduced["calls"]["0.3"]["G"] is None
+    assert reduced["absolute_sgd"]["cells"] == [64, 256] and got["absolute_sgd"]["cells"] == [64, 256, 1024]
+    assert reduced["absolute_sgd"]["chance_if_right"]["0.3"] == pytest.approx(velocity.absolute_chance((3, 3)))
     assert set(got["BX_sgd"]["forms"]) == {"exposure", "credited_reply", "replay"} and got["BX_sgd"]["keys"] == [
         "X1",
         "X2",

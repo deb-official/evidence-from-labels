@@ -184,20 +184,30 @@ def test_v3_s_lock_names_its_predictions_made_by_the_locked_code_and_the_runs_fi
     runs_hx = v3_runs().resolved_text(tmp_path / "protocol" / "v3", second=True)
     assert runs_hx.count("\n") == 16 and "--task hatexplain" in runs_hx and "--top-words 32" in runs_hx
     put(tmp_path, {"protocol/v3/runs_hatexplain.tsv": runs_hx})
+    llama = second | {"family_a": {"provenance": prov, "L": 24, "levels": [1, 4, 16, 64], "k_match": 2}}  # round 10
+    put(tmp_path, {f"protocol/v3/predictions/llama/{f}.json": json.dumps(v) for f, v in llama.items()})
+    runs_ll = v3_runs().resolved_text(tmp_path / "protocol" / "v3", second="llama")
+    assert "--model Llama-3.1-8B-Instruct --task toxicspans" in runs_ll and "v3ll_b_sgd_m_s3" in runs_ll
+    put(tmp_path, {"protocol/v3/runs_llama.tsv": runs_ll})
     assert "v3_c_" not in runs and "v3_b_n1024_s3" in runs and "--top-k 16" in runs and "{" not in runs
     assert "--optimizer sgd --clip 0 --seed 1 --steps 450 --lr 0.8 " in runs
     put(tmp_path, {"protocol/v3/runs.tsv": runs.replace(" --optimizer sgd", "")})  # edited by hand: SGD made AdamW
     names = lock.to_lock("v3", tmp_path)
-    assert names[:3] == ["protocol/v3/PROTOCOL.md", "protocol/v3/runs.tsv", "protocol/v3/runs_hatexplain.tsv"]
-    assert names[3:11] == [
+    lists = ["runs.tsv", "runs_hatexplain.tsv", "runs_llama.tsv"]
+    assert names[:4] == ["protocol/v3/PROTOCOL.md", *(f"protocol/v3/{n}" for n in lists)]
+    assert names[4:15] == [
         *(f"protocol/v3/predictions/family_{f}.json" for f in "acd"),
-        *(f"protocol/v3/predictions/hatexplain/{f}.json" for f in ("family_a", "noise_scale", "sgd_rate")),
+        *(
+            f"protocol/v3/predictions/{s}/{f}.json"
+            for s in ("hatexplain", "llama")
+            for f in ("family_a", "noise_scale", "sgd_rate")
+        ),
         "protocol/v3/predictions/noise_scale.json",
         "protocol/v3/predictions/sgd_rate.json",
     ]
     assert {f"src/evidence/{f}" for f in ("clock.py", "regime.py", "tally.py", "train.py")} <= set(names)
     assert names[-1] == "scripts/v3_runs.py"
-    put(tmp_path, {f: "code" for f in names[11:-1] if f not in code})
+    put(tmp_path, {f: "code" for f in names[15:-1] if f not in code})
     with pytest.raises(SystemExit, match=r"runs\.tsv is not the template filled from the predictions"):
         lock.write_lock(tmp_path, "v3", names, "c3")
     put(tmp_path, {"protocol/v3/runs.tsv": runs})
@@ -207,7 +217,7 @@ def test_v3_s_lock_names_its_predictions_made_by_the_locked_code_and_the_runs_fi
     git(tmp_path, "init", "-q")
     git(tmp_path, "add", "-A")
     git(tmp_path, "commit", "-qm", "v3")
-    assert lock.main([], tmp_path) == 0 and "121 runs on the list" in capsys.readouterr().out
+    assert lock.main([], tmp_path) == 0 and "136 runs on the list" in capsys.readouterr().out
     put(tmp_path, {"protocol/v3/predictions/family_a.json": json.dumps(dict(made["a"], levels=[1, 2, 8, 64]))})
     assert lock.main([], tmp_path) == 1 and "family_a.json has changed since the v3 lock" in capsys.readouterr().out
     put(tmp_path, {"protocol/v3/predictions/family_a.json": json.dumps(made["a"])})

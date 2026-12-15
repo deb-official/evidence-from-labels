@@ -519,8 +519,8 @@ def c1(
 
 # -- the driver: the finished runs' folders to every criterion above ---------------------------------------------------
 
-NAME = re.compile(  # v3hx_: the second setting's runs (runs_hatexplain.tsv), whose cells are named as the first's
-    r"v3(?:hx)?_(?P<cell>v|a_k[1-4]|b_g(?:2|4|16)|b_n(?:64|1024)|b_sgd_g(?:2|4|8|16)|b_sgd_n(?:64|1024)"
+NAME = re.compile(  # v3hx_ and v3ll_: section 4b's replication settings' runs, whose cells are named as the first's
+    r"v3(?:hx|ll)?_(?P<cell>v|a_k[1-4]|b_g(?:2|4|16)|b_n(?:64|1024)|b_sgd_g(?:2|4|8|16)|b_sgd_n(?:64|1024)"
     r"|b_sgd_n64_quarter|b_m|b_sgd_m|b_lr_half|b_lr_twice|b_n64_half"
     r"|b_dither|b_sgd_dither|b_dither_half|b_redit|b_sgd_redit|b_sgd_clip_x(?:8|32)"
     r"|c_(?:control|r1|r2|s1|s2|b4)|d_mix|o4_[a-z_]+)_s(?P<seed>\d+)"
@@ -1379,8 +1379,10 @@ def v3(
                     }
                 absolute[f"{opt}_N{n}"] = row
     b_out["absolute"] = absolute
-    rows_sgd = [absolute.get(f"sgd_N{n}") for n in (64, 256, 1024)]
+    judged = (final.get("absolute_sgd") or {}).get("cells", [64, 256, 1024])  # round 10: 64 and 256 in section 4b
+    rows_sgd = [absolute.get(f"sgd_N{n}") for n in judged]
     b_out["absolute_sgd"] = {  # round 9: a criterion under SGD (each N cell within 1.5); AdamW's reported only
+        "cells": judged,
         "met": all(r.get("within_1.5") for r in rows_sgd) if all(rows_sgd) else None,
         "chance_if_right": (final.get("absolute_sgd") or {}).get("chance_if_right"),
     }
@@ -1498,15 +1500,15 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument(
         "--setting",
-        choices=("toxicspans", "hatexplain"),
+        choices=("toxicspans", "hatexplain", "llama"),
         default="toxicspans",
-        help="hatexplain: the second setting, runs_hatexplain.tsv against predictions/hatexplain/",
+        help="a replication setting (section 4b): runs_<setting>.tsv against predictions/<setting>/",
     )
     a = ap.parse_args(argv)
     lock = a.protocol / "lock.json"
-    second = a.setting == "hatexplain"
-    planned = a.protocol / ("runs_hatexplain.tsv" if second else "runs.tsv")
-    where = a.protocol / "predictions" / ("hatexplain" if second else "")
+    second = a.setting != "toxicspans"
+    planned = a.protocol / (f"runs_{a.setting}.tsv" if second else "runs.tsv")
+    where = a.protocol / "predictions" / (a.setting if second else "")
     named = {"planned": predict.check_named(lock, planned)}
     preds = {}
     for f in ("a", "c", "d"):  # C and D are cut in v3: their files may be absent

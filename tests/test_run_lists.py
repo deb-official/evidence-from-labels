@@ -146,13 +146,18 @@ def test_v3_s_run_template_parses_filled(tmp_path):
         assert a.k * a.prompts in (64, 256, 1024) and (a.optimizer == "adamw" or a.clip == 0 or "_clip_" in name)
     from evidence.tally import NAME
 
-    second = v3.resolve(v3.template_second(), levels | {"L": 32})  # the second setting's list
-    for name, args in second:
+    second = v3.resolve(v3.template_second(), levels | {"L": 32})  # the second dataset's list
+    third = v3.resolve(v3.template_second("llama"), levels)  # the second model's (round 10)
+    for (name, args), task, model in [
+        *((r, "hatexplain", "Qwen3-4B") for r in second),
+        *((r, "toxicspans", "Llama-3.1-8B-Instruct") for r in third),
+    ]:
         _, *argv = args.split()
         ap = train.arguments()
         a = train.checked(ap, ap.parse_args([*argv, "--out", str(tmp_path / name)]))
-        assert a.task == "hatexplain" and a.top_words == 32 and name.startswith("v3hx_")
-    assert len(second) == 15 and all(NAME.fullmatch(n) for n, _ in [*rows, *second])  # tally reads every run of both
+        assert (a.task, a.model) == (task, model) and name.startswith("v3hx_" if task == "hatexplain" else "v3ll_")
+    assert a.top_words == 24 and len(second) == len(third) == 15
+    assert all(NAME.fullmatch(n) for n, _ in [*rows, *second, *third])  # tally reads every run of every list
     assert len(rows) == 106  # round 8: the dither test (10) and the binding clip (6); round 9: z = .5 and ReDit (13)
     saved = {re.sub(r"_s\d$", "", n) for n, args in rows if "--save-at 16,32,64" in args}  # R0's N cells (round 7)
     assert saved == {"v3_a_k3", "v3_b_n64", "v3_b_n1024", "v3_b_sgd_g8", "v3_b_sgd_n64", "v3_b_sgd_n1024"}

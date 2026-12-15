@@ -6,7 +6,8 @@
                                         must exist too)
     python scripts/v3_runs.py --check   fail if runs.tsv is not the template filled from those predictions
 
-It writes the second setting's runs_hatexplain.tsv too (template_second(), from predictions/hatexplain/).
+It writes the replication settings' lists too (template_second(), PROTOCOL.md section 4b): runs_hatexplain.tsv from
+predictions/hatexplain/ and runs_llama.tsv from predictions/llama/.
 
 The template (template()) names every run, its values in braces: {k_1} to {k_4}, family A's levels; {L}, the
 setting's L; {k_m}, the matched-exposure level;
@@ -28,7 +29,10 @@ OUT = ROOT / "protocol" / "v3"
 PLACE = re.compile(r"\{([A-Za-z0-9_]+)\}")
 
 SETTING = "--model Qwen3-4B --task toxicspans"
-SECOND = "--model Qwen3-4B --task hatexplain"  # the second setting (round 9), its predictions in predictions/hatexplain
+REPLICATIONS = {  # section 4b's settings: (its arguments, its runs' name prefix); predictions in predictions/<name>
+    "hatexplain": ("--model Qwen3-4B --task hatexplain", "v3hx"),  # a second dataset (round 9)
+    "llama": ("--model Llama-3.1-8B-Instruct --task toxicspans", "v3ll"),  # a second model (round 10)
+}
 MEMORY = "--checkpointing --budget 32000"  # memory use only
 L = 24  # the setting's L (v2's predictions for toxicspans-Qwen3-4B)
 
@@ -125,25 +129,26 @@ def template() -> str:
     return "\n".join(lines) + "\n"
 
 
-def template_second() -> str:
-    """The second setting's runs (round 9): HateXplain with the same model, the N call under both optimizers at its own
-    k_3 (N = 64 and 256 at G = 8) and SGD's matched pair, 3 seeds each, 450 updates; named v3hx_, their cells as
-    the first setting's, so that tally.v3 (--setting hatexplain) reads them with the second setting's predictions."""
+def template_second(name: str = "hatexplain") -> str:
+    """A replication setting's runs (section 4b; REPLICATIONS): the N call under both optimizers at its own k_3 (N = 64
+    and 256 at G = 8) and SGD's matched pair, 3 seeds each, 450 updates; named with the setting's prefix, their cells
+    as the first setting's, so that tally.v3 (--setting name) reads them with that setting's predictions."""
+    setting, prefix = REPLICATIONS[name]
     lines = [
-        "# Protocol v3's second setting (HateXplain; PROTOCOL.md section 4b). Written by scripts/v3_runs.py.",
-        "# A template: its braces are filled from predictions/hatexplain/ into protocol/v3/runs_hatexplain.tsv.",
+        f"# Protocol v3's replication setting {name} (PROTOCOL.md section 4b). Written by scripts/v3_runs.py.",
+        f"# A template: its braces are filled from predictions/{name}/ into protocol/v3/runs_{name}.tsv.",
     ]
     k3 = "--arm topk --top-k {k_3} --top-words {L}"
     sgd = f"{k3} --optimizer sgd --clip 0"
     km = "--arm topk --top-k {k_m} --top-words {L} --optimizer sgd --clip 0"
     for seed in range(1, 4):
-        lines.append(run(f"v3hx_a_k3_s{seed}", k3, seed, extra=SAVE_AT, setting=SECOND))
-        lines.append(run(f"v3hx_b_n64_s{seed}", f"{k3} --k 8 --prompts 8", seed, extra=SAVE_AT, setting=SECOND))
+        lines.append(run(f"{prefix}_a_k3_s{seed}", k3, seed, extra=SAVE_AT, setting=setting))
+        lines.append(run(f"{prefix}_b_n64_s{seed}", f"{k3} --k 8 --prompts 8", seed, extra=SAVE_AT, setting=setting))
         arm = f"{sgd} --k 8 --prompts 32"
-        lines.append(run(f"v3hx_b_sgd_g8_s{seed}", arm, seed, lr="{sgd_lr}", extra=SAVE_AT, setting=SECOND))
+        lines.append(run(f"{prefix}_b_sgd_g8_s{seed}", arm, seed, lr="{sgd_lr}", extra=SAVE_AT, setting=setting))
         arm = f"{sgd} --k 8 --prompts 8"
-        lines.append(run(f"v3hx_b_sgd_n64_s{seed}", arm, seed, lr="{sgd_lr}", extra=SAVE_AT, setting=SECOND))
-        lines.append(run(f"v3hx_b_sgd_m_s{seed}", f"{km} --k 8 --prompts 32", seed, lr="{sgd_lr}", setting=SECOND))
+        lines.append(run(f"{prefix}_b_sgd_n64_s{seed}", arm, seed, lr="{sgd_lr}", extra=SAVE_AT, setting=setting))
+        lines.append(run(f"{prefix}_b_sgd_m_s{seed}", f"{km} --k 8 --prompts 32", seed, lr="{sgd_lr}", setting=setting))
     return "\n".join(lines) + "\n"
 
 
@@ -193,19 +198,20 @@ def resolve(text: str, vals: dict[str, object]) -> list[tuple[str, str]]:
     return out
 
 
-def resolved_text(folder: Path, second: bool = False) -> str | None:
-    """runs.tsv (or, second, runs_hatexplain.tsv) as this script writes it from the predictions in folder; None if a
-    predictions file is missing."""
-    vals = values(folder, "hatexplain" if second else "")
+def resolved_text(folder: Path, second: str | bool = False) -> str | None:
+    """runs.tsv (or, second, a replication setting's list; True means hatexplain) as this script writes it from the
+    predictions in folder; None if a predictions file is missing."""
+    second = "hatexplain" if second is True else second
+    vals = values(folder, second or "")
     if vals is None:
         return None
-    rows = resolve(template_second() if second else template(), vals)
-    where = "predictions/hatexplain/" if second else "predictions/"
+    rows = resolve(template_second(second) if second else template(), vals)
+    where = f"predictions/{second}/" if second else "predictions/"
     head = f"# Protocol v3's training runs, the template of scripts/v3_runs.py filled from {where}.\n"
     return head + "".join(f"{n}\t{a}\n" for n, a in rows)
 
 
-LISTS = {"runs.tsv": False, "runs_hatexplain.tsv": True}  # each run list and whether it is the second setting's
+LISTS = {"runs.tsv": False, **{f"runs_{n}.tsv": n for n in REPLICATIONS}}  # each run list and its setting
 
 
 def main(argv: list[str]) -> int:

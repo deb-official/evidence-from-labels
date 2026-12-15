@@ -922,9 +922,11 @@ def final_choices(
             "chances": {label: b_chances(table, seeds=s, sd=sd) if len(table) > 1 else None for label, s, sd in sds},
         }
     out["calls"] = call_chances(out)
+    seeds = (3, 3) if reduced else (5, 5, 3)  # round 10: section 4b's settings judge N = 64 and 256, at 3 seeds
     out["absolute_sgd"] = {
         "factor": ABSOLUTE_FACTOR,
-        "chance_if_right": {str(sd): absolute_chance(sd=sd) for sd in (B_SD, WIDE_SD)},
+        "cells": [64, 256] if reduced else [64, 256, 1024],
+        "chance_if_right": {str(sd): absolute_chance(seeds, sd=sd) for sd in (B_SD, WIDE_SD)},
     }
     return out
 

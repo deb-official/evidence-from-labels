@@ -53,8 +53,8 @@ PROTOCOLS = {  # version -> its folder, where its runs' results are committed, t
         # named by it with runs.tsv filled from them (scripts/v3_runs.py); tally.py and regime.py judge
         "protocol/v3",
         "results/v3/runs",
-        ("runs.tsv", "runs_hatexplain.tsv"),  # the second setting's runs (round 9), its predictions in
-        # predictions/hatexplain
+        ("runs.tsv", "runs_hatexplain.tsv", "runs_llama.tsv"),  # section 4b's replication settings' runs (rounds 9
+        # and 10), their predictions in predictions/hatexplain and predictions/llama
         ("clock.py", "regime.py", "tally.py", "dials.py", "curve.py", "predict.py", "__init__.py", "velocity.py"),
     ),
 }
@@ -66,7 +66,7 @@ MADE = ("predictions", "selection")  # folders of a protocol's folder whose JSON
 # what v3's predictions record of themselves (clock.provenance)
 ANALYSIS = ("clock.py", "regime.py", "tally.py", "dials.py", "curve.py", "predict.py", "__init__.py", "velocity.py")
 FILLED = {"v3": "scripts/v3_runs.py"}  # a protocol whose run lists a locked script fills from its predictions
-RUN_LISTS = ("runs.tsv", "runs_hatexplain.tsv")  # the lists whose runs are checked
+RUN_LISTS = ("runs.tsv", "runs_hatexplain.tsv", "runs_llama.tsv")  # the lists whose runs are checked
 PREVIEW = "count_preview.json"  # agreement's count made before the lock, if any: a preview, which the lock names
 
 

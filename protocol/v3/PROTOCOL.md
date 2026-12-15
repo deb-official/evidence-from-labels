@@ -117,17 +117,18 @@ printed beside p at every level and named as the candidate share.
 **Scope.** One task (ToxicSpans), one model (Qwen3-4B), thinking off, LoRA, one learning rate except in the rate cross.
 The paper says so.
 
-**What v3 runs: 106 runs on ToxicSpans and 15 on HateXplain**, plus sixteen measuring runs at a zero rate on
-ToxicSpans and thirteen on HateXplain (sections 4, 4b and 10). V and family A (25); family B under AdamW (42: G, N,
+**What v3 runs: 106 runs in the first setting and 15 in each replication setting** (HateXplain; Llama-3.1-8B-Instruct
+on ToxicSpans), plus sixteen measuring runs at a zero rate in the first setting and thirteen in each replication
+setting (sections 4, 4b and 10). V and family A (25); family B under AdamW (42: G, N,
 the matched cell, half the rate, N = 64 at half the rate, the dither test at two levels, the ReDit contrast) and under
 SGD (39: G, N at 64 and 1024, the matched cell, N = 64 at a quarter of the rate, the dither test, the ReDit contrast,
-the binding clip); the second setting's N call (section 4b, 15); G = 4 was cut for the rate cross (round 4), twice the rate for the SGD leg (round 5). Families C and D and O4 (sections 5, 6 and 8) are not run in v3: their rules stay written, so that a later
+the binding clip); the replication settings' N call (section 4b, 15 each); G = 4 was cut for the rate cross (round 4), twice the rate for the SGD leg (round 5). Families C and D and O4 (sections 5, 6 and 8) are not run in v3: their rules stay written, so that a later
 version can run them as they stand, and the tally reads them only if their runs and predictions exist.
 
 **Families and error rates.** Families A and H are each tested at .05, with their tests in a fixed order, a later
 test run only if every earlier one rejected (regime.in_order). D2a, D2b, D2c, D2d, A4b, A4c, B1, BN, BN-curve,
-B1-SGD, BN-SGD, BM, BM-SGD, B-lr, BD, BD-SGD, BD2, BR, BR-SGD, BX, BX-SGD, BC, SGD's absolute times and the second
-setting's BN, BN-SGD and BM-SGD are criteria and choices, judged outside that order, with chance rates recorded in
+B1-SGD, BN-SGD, BM, BM-SGD, B-lr, BD, BD-SGD, BD2, BR, BR-SGD, BX, BX-SGD, BC, SGD's absolute times and the replication
+settings' BN, BN-SGD, BM-SGD and SGD absolute times are criteria and choices, judged outside that order, with chance rates recorded in
 advance; each of BD, BD-SGD, BD2, BR, BR-SGD, BX, BX-SGD and BC has its reading for every form fixed here
 (tally.READINGS).
 
@@ -616,26 +617,35 @@ SGD); the rate cross reads half the rate alone.
   arm's seed-mean share of mixed groups over updates 0 to 24 (grpo's mixed_groups in steps.jsonl), and the flat form's
   correction from it, √(μ_G·(G − 1)·8/(μ_8·7·G)) (tally.v3).
 
-## 4b. The second setting: the N call on HateXplain (round 9; 15 runs)
+## 4b. The replication settings: the N call on a second dataset and a second model (rounds 9 and 10; 30 runs)
 
-The N call (section 1) is made again on a second setting: HateXplain with the same model, Qwen3-4B, thinking off, at
-L = 32 (v2's predictions for hatexplain-Qwen3-4B). Its starting-model passes are v2's addenda's. Everything is made
-the same way as the first setting's, by the same locked code, into protocol/v3/predictions/hatexplain/:
+The N call (section 1) is made again on two settings, each changing one thing from the first:
+- **a second dataset** (round 9): HateXplain with the same model, Qwen3-4B, thinking off, at L = 32 (v2's
+  predictions for hatexplain-Qwen3-4B); predictions in protocol/v3/predictions/hatexplain/, runs named v3hx_;
+- **a second model** (round 10): Llama-3.1-8B-Instruct on ToxicSpans, at L = 24 (v2's predictions for
+  toxicspans-Llama-3.1-8B-Instruct, v2's "second model family"); predictions in protocol/v3/predictions/llama/, runs
+  named v3ll_.
 
-- **Predictions.** `python -m evidence.clock family-a --task hatexplain` (the levels, k_3, k_m and every predicted
-  number), then its own thirteen measuring runs (clock.noise_cells on its levels; no dithered or reward-noise run),
-  `sgd-rate` on its k_3 G = 8, 32-item run (the rate in force for its SGD runs; R0's halving rule as in section 4)
-  and `noise-scale` on all of them.
+Their starting-model passes are v2's addenda's. In each, everything is made the same way as the first setting's, by
+the same locked code (scripts/v3_runs.py's REPLICATIONS names both):
+
+- **Predictions.** `python -m evidence.clock family-a` on the setting's passes (the levels, k_3, k_m and every
+  predicted number), then its own thirteen measuring runs (clock.noise_cells on its levels; no dithered or
+  reward-noise run), `sgd-rate` on its k_3 G = 8, 32-item run (the rate in force for its SGD runs; R0's halving rule
+  as in section 4) and `noise-scale` on all of them.
 - **Replays and R0.** The k_3 measuring runs at G = 8 with 8, 32 and 128 items, replayed under both optimizers, then
   `python -m evidence.velocity scope --reduced` (R0 and the N forecasts only; velocity.final_choices keeps BN and
-  BN-SGD), written to predictions/hatexplain/velocity.json, with R0's outcome recorded here.
-- **The runs** (runs_hatexplain.tsv, scripts/v3_runs.py's second template; named v3hx_ with the first setting's
-  cells), 3 seeds each, 450 updates: the k_3 base under AdamW (G = 8, 32 items) and under SGD, N = 64 (G = 8, 8 items)
-  under both, and SGD's matched cell at k_m (b_sgd_m).
-- **What is read** (`python -m evidence.tally --setting hatexplain`): BN and BN-SGD at N = 64 on their final forms
-  (velocity.json's choices, at 3 seeds) and BM-SGD on family_b's matched forms, by section 4's rules; the N call by
-  section 1's rule on them. The paper reports it as a replication beside the first setting's call; the two are not
-  pooled. G, the rate cross, the dither, the ReDit contrast and the clip are not run here.
+  BN-SGD), written to the setting's velocity.json, with R0's outcome recorded here.
+- **The runs** (runs_hatexplain.tsv and runs_llama.tsv, scripts/v3_runs.py's template_second; named with the first
+  setting's cells), 3 seeds each, 450 updates: the k_3 base under AdamW (G = 8, 32 items) and under SGD, N = 64
+  (G = 8, 8 items) under both, and SGD's matched cell at k_m (b_sgd_m): 15 per setting.
+- **What is read** (`python -m evidence.tally --setting hatexplain`, or `--setting llama`): BN and BN-SGD at N = 64
+  on their final forms (velocity.json's choices, at 3 seeds) and BM-SGD on family_b's matched forms, by section 4's
+  rules; the N call by section 1's rule on them; and **SGD's absolute times as a criterion over N = 64 and 256**
+  (round 10; each cell's seed-median take-off within 1.5 of its forecast, with its chance when the forecasts are right
+  at 3 seeds in velocity.json's absolute_sgd), AdamW's reported. The paper reports each setting's call as a
+  replication beside the first setting's; they are not pooled. G, the rate cross, the dither, the ReDit contrast and
+  the clip are not run in these settings.
 
 ## 5. Family C: the trap (descriptive unless its condition holds; 3 seeds, 450 updates)
 
@@ -764,7 +774,8 @@ The paper prints the rates beside each result.
 
 ## 10. Order of work
 
-1. The ToxicSpans and HateXplain Qwen3-4B starting-model passes, which v2's addenda make (no training).
+1. The starting-model passes of ToxicSpans and HateXplain with Qwen3-4B and of ToxicSpans with Llama-3.1-8B-Instruct,
+   which v2's addenda make (no training).
 2. The predictions, by the code to be locked, on those passes: `python -m evidence.clock family-a`, written to
    protocol/v3/predictions/. They hold the levels, every predicted number and the chance rates, each with its provenance (the code id and the SHA-256 of the analysis files
    and of the pass files read).
@@ -798,12 +809,12 @@ The paper prints the rates beside each result.
    to predictions/velocity.json (R0, the forecasts with their intervals, and the choices' final forms and chance
    tables), with R0's outcome recorded here.
 3. The run lists: `python scripts/v3_runs.py` fills its templates' braces from the predictions into protocol/v3/runs.tsv
-   and, from predictions/hatexplain/, runs_hatexplain.tsv (section 4b; it refuses until family_a.json, sgd_rate.json
-   and noise_scale.json all exist in both).
+   and, from predictions/hatexplain/ and predictions/llama/, runs_hatexplain.tsv and runs_llama.tsv (section 4b; it
+   refuses until family_a.json, sgd_rate.json and noise_scale.json all exist in all three).
    A run that needs a value the predictions leave empty is not in it, and a --shadow that needs one is dropped.
 4. The lock: this file, the analysis code (clock.py, regime.py, tally.py, dials.py, curve.py, predict.py, velocity.py),
    v3's training
-   code, scripts/v3_runs.py, the predictions (both settings') and both run lists, in one commit
+   code, scripts/v3_runs.py, the predictions (every setting's) and the three run lists, in one commit
    (scripts/ci/check_lock.py --write v3). check_lock refuses predictions made by other code than the code it locks,
    and a run list that is not its template filled from them (v3_runs.resolved_text, as the locked script fills it), at the lock and at every check after. The lock comes before v2's first training run and before any of v2's evals.jsonl is
    opened. v2 gains one dated line under its "Changes after the lock".
@@ -813,10 +824,11 @@ The paper prints the rates beside each result.
    lock, runs.tsv and predictions (each checked against the lock's SHA-256), checks every finished run's config against
    its line of runs.tsv and the lock's code id (predict.checked_config), and computes every criterion above from the
    runs' saved replies and evaluations (tally.v3). Runs not finished and runs that failed are listed and left out.
-   The second setting's: the same with `--setting hatexplain` (runs_hatexplain.tsv against predictions/hatexplain/).
+   The replication settings': the same with `--setting hatexplain` or `--setting llama` (runs_<setting>.tsv against
+   predictions/<setting>/).
 
 If compute runs short, the cuts, in order: b_n64_half; b_dither_half; seeds 4 and 5 of b_dither, b_sgd_dither and
-b_redit; the second setting (section 4b) to 2 seeds; b_sgd_n64_quarter; b_n1024; b_g2 and b_sgd_g2; b_sgd_g16 (the G call's cause then
+b_redit; each replication setting (section 4b) to 2 seeds; b_sgd_n64_quarter; b_n1024; b_g2 and b_sgd_g2; b_sgd_g16 (the G call's cause then
 stays open); b_lr_half; seeds 4 and 5 of b_sgd_g8 and b_sgd_n64; family A to 4 seeds; the rest of family B, with
 b_sgd_n1024, b_sgd_n64, b_sgd_g8, b_sgd_m and b_m last (BN-SGD and BM-SGD, the readings of exposure that the noise
 cannot confound). A cut is written under "Changes after the lock" before the runs it removes would have started.
