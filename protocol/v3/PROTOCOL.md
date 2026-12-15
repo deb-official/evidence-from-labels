@@ -534,7 +534,9 @@ SGD); the rate cross reads half the rate alone.
     resolved" is never read as "no speed-up". The logged mixed-group share stays the rewards' own (grpo.update).
     With the noise every group's rewards differ, so AdamW skips no update, where the plain run skips its q0(256) of
     them: the replay carries this (it skips only zero gradients), exposure and the credited forms do not.
-  - **The ReDit contrast at k_4, BR4** (round 10). ReDit's rewards are dense; k_4 is the design's least rare level.
+  - **The ReDit contrast at k_4, BR4** (round 10). ReDit's starting models already solve much of their
+    tasks (test accuracy 39% to 85% before training, its Table 2), though it calls its rewards sparse and discrete; k_4,
+    the design's least rare level, is the nearest here.
     b_redit_k4: AdamW at k_4, N = 256, --reward-noise .05, 3 seeds, against family A's k_4 cell (5 seeds). As BR, at
     k_4: exposure 1, the credited forms from the k_4 pass samples, and the replay of the k_4 reward-noise measuring
     run against the k_4 G = 8, 32-item run; the direction reported (its power at 3 against 5 seeds, the same
