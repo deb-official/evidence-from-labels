@@ -351,14 +351,14 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
             "n": {"N64": row(3.0), "N1024": row(1.0)},
             "g": {"G2": row(3.0), "G16": row(0.7)},
             "dither": {"M1": row(1.1)},
-            "absolute": {"N64": 20.0, "N256": "no take-off"},
+            "absolute_feedback": {"N64": {"updates": 20.0}, "N256": {"updates": "no take-off"}},
         },
         "adamw": {
             "n": {"N64": row(1.05), "N1024": row(1.0)},
             "g": {"G2": row(1.0), "G16": row(1.0)},
             "dither": {"M1": row(1.6)},
             "redit": {"M1": row(1.0)},
-            "absolute": {},
+            "absolute_margin": {"N64": {"updates": 30.0}},
         },
     }
     scope["choices"] = velocity.final_choices(scope, fa["family_b"], noise)  # as velocity scope writes them
@@ -367,20 +367,20 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
     assert fb_f["replay_confirms"]["BN"] == "confirms flat" and "curve" in fb_f["BN"]["errors"]
     assert fb_f["BN_sgd"]["chances"] == scope["choices"]["BN_sgd"]["chances"]  # the table covers the forms chosen among
     assert fb_f["BM_sgd"]["chosen"] is None and fb_f["BM_sgd"]["description"]  # R0's drag a BN-SGD form: one decision
-    assert "within_1.5" in fb_f["absolute"]["sgd_N64"]
-    assert fb_f["absolute_sgd"]["met"] is None and fb_f["absolute_sgd"]["baselines"] == {}  # N = 1024 not run
+    assert "within_1.5" in fb_f["absolute"]["sgd_N64"] and fb_f["absolute"]["adamw_N64"]["forecast"] == 30.0
+    assert fb_f["absolute_sgd"]["met"] is None and set(fb_f["absolute_sgd"]["baselines"]) == {"naive"}  # no N = 1024
     assert fb_f["BR"]["description"] and fb_f["BR"]["direction"] == "slower"  # ReDit's lever, slower here (40 vs 20)
     assert fb_f["absolute"]["sgd_N256"]["forecast"] == "no take-off" and "censored" in fb_f["absolute"]["sgd_N256"]
     assert fb_f["absolute"]["sgd_N256"]["as_forecast"] == fb_f["absolute"]["sgd_N256"]["censored"]
     stuck = json.loads(json.dumps(scope))  # a forecast stall is as forecast if the runs stall, missed if they do not
     stuck["choices"]["absolute_sgd"]["cells"] = [64, 256]
-    absolute = stuck["forecasts"]["sgd"]["absolute"]
+    absolute = stuck["forecasts"]["sgd"]["absolute_feedback"]
     by_cell = fb_f["absolute"]
     seen = {n: by_cell[f"sgd_N{n}"]["observed"] for n in (64, 256)}
     assert all(math.isfinite(v) for v in seen.values())
 
     def when(at_64, at_256):
-        absolute.update({"N64": at_64, "N256": at_256})
+        absolute.update({"N64": {"updates": at_64}, "N256": {"updates": at_256}})
         return tally.v3(planned, runs, ["c1"], fa, fc, None, noise, stuck)["family_b"]["absolute_sgd"]["met"]
 
     assert when(seen[64], seen[256]) is True and when(seen[64], 2 * seen[256]) is False
@@ -485,6 +485,12 @@ def test_sgd_s_absolute_times_against_what_a_run_would_say():
     assert moved["carried_rate"]["times"][256] == 100.0  # half the rate, twice the updates
     late = tally.baselines({64: inf, 256: 100.0}, {64: 120.0, 256: 100.0})
     assert late["fit"]["loss"] == inf and not late["fit"]["replay_better"]  # censored: no one is nearer
+    more = tally.baselines(drag, drag, horizons={64: 450, 256: 450, 1024: 250}, first_order=drag, early=100.0)
+    assert more["naive"]["times"] == {64: 225.0, 256: 225.0, 1024: 125.0} and more["naive"]["replay_better"]
+    assert more["first_order"]["loss"] == 0 and not more["first_order"]["replay_better"]
+    assert more["early_slope"]["times"][64] == 100.0 and not more["early_slope"]["observed_not_forecast"]
+    assert tally.baselines(drag, drag, early=40.0)["early_slope"]["observed_not_forecast"]
+    assert tally.baselines(drag, drag, early="no take-off")["early_slope"]["replay_better"]
     assert "fit" not in tally.baselines({64: 90.0, 256: inf}, drag) and tally.baselines({}, {}) == {}
 
 

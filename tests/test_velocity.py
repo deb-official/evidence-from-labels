@@ -199,10 +199,12 @@ def test_when_s_forecast_is_picked_by_the_jackknife_s_spread(monkeypatch):
     steady = {"updates": 50.0, "jackknife": [45.0, 55.0]}
     cells = {f"N{n}": steady for n in (64, 256, 1024)}
     shared = {f"N{n}": 40.0 for n in (64, 256, 1024)}
-    assert velocity.when_rule({"absolute_item": cells}) == "absolute_item"
+    assert velocity.when_rule({"absolute_margin": cells}) == "absolute_feedback"
     for bad in ({"updates": 50.0, "jackknife": [35.0]}, {"updates": 50.0, "jackknife": ["no take-off"]}, None):
-        assert velocity.when_rule({"absolute_item": cells | {"N64": bad}}) == "absolute"
-    assert velocity.when_rule({"absolute_item": cells | {"N64": steady | {"updates": "no take-off"}}}) == "absolute"
+        assert velocity.when_rule({"absolute_margin": cells | {"N64": bad}}) == "absolute_feedback_shared"
+    stalled = cells | {"N64": steady | {"updates": "no take-off"}}
+    assert velocity.when_rule({"absolute_margin": stalled}) == "absolute_feedback_shared"
+    monkeypatch.setattr(velocity, "WHEN_FORECAST", "absolute")
     sgd = {"absolute": shared, "absolute_item": cells}
     assert velocity.when_time(sgd, 64) == 40.0 and velocity.when_time(sgd, 64, "absolute_item") == 50.0
     monkeypatch.setattr(velocity, "WHEN_FORECAST", "absolute_item")
@@ -339,14 +341,25 @@ def test_path_check_sets_the_trained_change_beside_the_replay_s(tmp_path, monkey
         def set_lora(self, state):
             self.state = state
 
-    monkeypatch.setattr(velocity, "probe_scalar", lambda policy, items, rows: float(policy.state["x.B"].sum()))
+    def margins(policy, items, rows):  # two items, the second moving twice as fast and starting at a gap of 3
+        b = float(policy.state["x.B"].sum())
+        return np.array([[b, b - 6.0], [b, 2 * b - 3.0]])
+
+    monkeypatch.setattr(velocity, "item_margins", margins)
     run = tmp_path / "run"
     (run / "adapters").mkdir(parents=True)
     (run / "config.json").write_text(json.dumps({"seed": 3, "optimizer": "sgd", "k": 8, "prompts": 8, "top_k": 16}))
     for m in velocity.PATH_MARKS:
         torch.save({"x.A": torch.ones(2), "x.B": torch.full((2,), m / 2)}, run / "adapters" / f"{m:04d}.pt")
-    got = velocity.observed_path(Fake(), [], run)
+    two = [velocity.ProbeItem(k, "", [], [], 0.0) for k in ("a", "b")]
+    got = velocity.observed_path(Fake(), two, run)
     assert got["n"] == 64 and got["start"] == 0.0 and got["change"] == {"16": 16.0, "32": 32.0, "64": 64.0}
+    assert got["start_margins"] == {"a": -6.0, "b": -3.0} and got["margins"]["32"] == {"a": 32.0, "b": 64.0}
+    early = velocity.early_slope([got], n=64)
+    assert early == {"3": {m: pytest.approx((6 + 1.5) / 2) for m in ("16", "32", "64")}}
+    assert velocity.early_slope([got]) == {}  # N = 256 only
+    torch.save({"x.A": torch.ones(2), "x.B": torch.full((2,), 64.0)}, run / "adapters" / "0128.pt")
+    assert velocity.observed_path(Fake(), two, run)["change"]["128"] == 128.0  # past the replay's reach, where kept
 
 
 def test_a_replay_form_confirms_a_first_order_form_within_1_25_or_is_added():
@@ -483,7 +496,8 @@ def test_the_final_choices_hold_every_form_the_tally_reads_with_tables():
     for stalls, judged in ((1, True), (2, False)):  # a forecast stall has no time to miss; one time alone, no call
         at = [50.0] * (3 - stalls) + ["no take-off"] * stalls
         stuck = scope | {
-            "forecasts": fc | {"sgd": fc["sgd"] | {"absolute": dict(zip(("N64", "N256", "N1024"), at, strict=True))}}
+            "forecasts": fc
+            | {"sgd": fc["sgd"] | {"absolute_feedback": dict(zip(("N64", "N256", "N1024"), at, strict=True))}}
         }
         rate = velocity.final_choices(stuck, fb, None, reduced=True)["absolute_sgd"]["chance_if_right"]["0.3"]
         assert (rate is not None and rate > got["absolute_sgd"]["chance_if_right"]["0.3"]) if judged else rate is None
@@ -655,6 +669,7 @@ def test_the_feedback_forecast_integrates_the_push_and_adds_no_constant():
         frozen = velocity.item_take_off({"a": gap, "b": gap}, cell)
         got = velocity.feedback_take_off(frozen, cell, 1.0, 8)
         assert got["updates"] == pytest.approx(closed(p0) / 0.1, rel=0.02)
+        assert got["gaps"] == frozen["gaps"] and got["start"] == frozen["start"]  # what tally.prompt_times reads
         assert frozen["updates"] / got["updates"] == pytest.approx(late, rel=0.03) and got["speed_up"] > 1
     still = {"v_items": {"a": 0.0, "b": 1e-6}, "start_items": {"a": -2.0, "b": -2.0}}
     frozen = velocity.item_take_off({"a": 1.0, "b": 1e-5}, still)
@@ -684,3 +699,7 @@ def test_every_sgd_cell_is_forecast_from_its_own_replay():
     assert cells["b_sgd_n64_quarter"]["feedback"] == pytest.approx(4 * cells["b_sgd_g8"]["feedback"], rel=1e-3)
     assert got["sgd"]["absolute_feedback"]["N256"]["updates"] == cells["b_sgd_g8"]["feedback"] < 40
     assert got["adamw"]["absolute_feedback"]["N256"] is None  # plain SGD only
+    shared = got["sgd"]["absolute_feedback_shared"]["N256"]["updates"]  # equal speeds: the two are one forecast
+    assert shared == pytest.approx(cells["b_sgd_g8"]["feedback"])
+    two = velocity.one_speed({"v_margins": {"a": 0.1, "b": 0.3}, "v_items": {"a": 1.0, "b": 2.0}})
+    assert two["v_margins"] == pytest.approx({"a": 0.2, "b": 0.2}) and velocity.one_speed(None) is None

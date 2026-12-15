@@ -601,16 +601,42 @@ SGD); the rate cross reads half the rate alone.
     350 updates in all three settings, with ABSOLUTE_HORIZONS and the run lists changed before the lock (the last updates
     given as 250 for these cells elsewhere in this file then read 350). If the hours for that are not available, the
     runs keep 250 updates and the chances above, which count the censoring, are quoted with the call. **Under AdamW reported only.**
-    **The per-item forecast** (velocity.item_take_off, "absolute_item"): each item crosses at gap_i/v_i, its own gap
-    over its own replayed velocity, never if v_i is not positive, and the forecast is the median crossing over the
-    same items, which is what the take-off measures (half of the unpaid items paid). One velocity for every item can
-    run early by up to 1.5 where the items' velocities spread. Which of the two the call "when" reads is fixed after
-    the development dry run of step 2d and before the lock, from the replays alone, before any run it forecasts: the
-    per-item one if, at SGD's N = 64, 256 and 1024 on development, each jackknife replicate lies within 1.25 of its
-    point; the shared velocity otherwise (velocity.when_rule; the choice is velocity.WHEN_FORECAST, recorded in
-    velocity.json). The other is reported beside it. Only these
-    forecasts extrapolate (64 updates' velocity carried to the take-off), and AdamW's
-    leaves A's motion out (the replay moves B only).
+    **Which forecast the call reads (round 12; written 2026-12-15, before any replay had been read).** The distance and
+    the speed are read on one quantity, the prompt's margin: the log-probability of its likeliest paid quote less that
+    of its likeliest unpaid one (velocity.item_margins), minus the gap at the start; the greedy quote turns paid where
+    it crosses 0. The paid class's log-odds, read before round 12, move at another speed. Two steps:
+    - *frozen* (velocity.item_take_off, "absolute_margin"): prompt i crosses at s_i = gap_i/v_i, v_i its margin's own
+      replayed speed, never if v_i is not positive; the forecast is the median crossing over the prompts with a positive
+      gap, which is what the take-off measures.
+    - *with the push growing* (velocity.feedback_take_off, "absolute_feedback"): the replay holds the starting model's
+      gradients, but under a plain gradient a prompt's expected push grows with the chance p of a rewarded reply, as
+      p(1 - p) times the clock's rate at group size G and the starting model's pass rate. Every speed is scaled by
+      R(s) = the prompts' mean push now over their mean push at the start, the prompts moving along the frozen path;
+      a crossing at s falls at the integral of ds/R from 0 to s. No constant is fitted. Assumed, and stated in the
+      paper: one factor for all prompts (they share LoRA's weights), and gradients whose direction stays the start's.
+    Under SGD the call reads the second; the frozen one is reported beside it, with the two forecasts read before round
+    12. If on development, at N = 64, 256 or 1024, a jackknife replicate of the frozen forecast lies beyond 1.25 of its
+    point, every prompt takes the prompts' mean speed instead ("absolute_feedback_shared"; velocity.when_rule; the
+    choice is velocity.WHEN_FORECAST, recorded in velocity.json). Under AdamW the frozen margin forecast is reported
+    (AdamW divides the push's size out), and it leaves A's motion out (the replay moves B only).
+    **Baselines added in round 12** (tally.baselines), none with a say in the call: *naive*, half of each cell's last
+    update; *first order*, the median gap over the first-order speed, no replay; *early slope*, seed 1's N = 256 run
+    extrapolated from its first 64 updates as item_take_off reads the replay, at the measuring run's own compute
+    (velocity.early_slope; where it falls at or before update 64 it is an observation, and marked so). An uninformed
+    forecast, log-uniform over 10, 20 or 40 to 250 updates, meets the 1.5 bar at all three N with chance .11 to .26
+    (per-run log-SD .3 or .45, a take-off the same at every N); a right one with .68 to .93.
+    **The calibration, reported (round 12; tally.calibration).** Every SGD cell with a replay of its own is forecast
+    the same way (velocity.forecasts' sgd_cells): N, G = 2 and 16, k_m, N = 64 at a quarter of the rate, dropout, ReDit
+    and the binding clip. Read: the least-squares slope of log observed on log forecast (if the forecasts span at least
+    a factor of 2) and the mean factor between the two, with 95% intervals over the seeds; 1 and 1 if the forecast is
+    right. Beside it, on the cells it covers, the N = 256 run's time scaled by the published ratios.
+    **Prompt by prompt, a criterion (round 12; tally.prompt_times).** Per SGD N cell, each prompt's forecast crossing
+    against the seed median of the first evaluation at which its greedy quote is paid, over the prompts unpaid at the start:
+    Spearman's correlation, beside that of two orderings with no replay, the gap alone and the starting paid share. Met
+    in a cell if the 95% interval over the prompts of the forecast's correlation less the gap's lies above 0. If it is
+    not met, the replayed speed adds nothing to the gap prompt by prompt, and the paper says so.
+    **How long the speed holds (round 12):** the runs of R0's N cells keep their adapters at 128 and 192 updates too, and
+    the observed margins are printed beside the two forecasts' paths.
   - **"AdamW" here is torch's AdamW with weight decay 0** (train.py; its other settings the defaults), in every run and
     replay: its step is Adam's.
 - **BN-curve**, a criterion: met if both of AdamW's observed N ratios lie within a factor of 1.5 of the curve's (a

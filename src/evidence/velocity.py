@@ -637,35 +637,62 @@ def scope_check(cells: dict, b: float, halvings: int = 0, after_doubling: bool =
     return out
 
 
-PATH_MARKS = (16, 32, 64)  # the trained runs keep their adapters after these updates (train --save-at)
+PATH_MARKS = (16, 32, 64)  # the trained runs' adapters after these updates (train --save-at), beside the replay's
+LONG_MARKS = (128, 192)  # and these, past the replay's reach (round 12): how long the early speed holds
 
 
 def observed_path(policy, items: Sequence[ProbeItem], run: object, marks=PATH_MARKS, rows: int = 128) -> dict:
     """One trained run's path, read with the probe: Λ̄_k at the start (B = 0, so the adapter adds nothing whatever A
     is) and at the adapters it kept after `marks` updates; change(t) = Λ̄_k(t) − Λ̄_k(0). The policy must hold an
-    adapter already (add_lora); each saved state replaces its A and B."""
+    adapter already (add_lora); each saved state replaces its A and B. Round 12: LONG_MARKS too where the run kept them,
+    and per item the margin at the start and its change at each mark (item_margins)."""
     import json
     from pathlib import Path
 
     folder = Path(run)
     config = json.loads((folder / "config.json").read_text())
+    marks = [*marks, *(m for m in LONG_MARKS if (folder / "adapters" / f"{m:04d}.pt").exists())]
     states = {m: torch.load(folder / "adapters" / f"{m:04d}.pt") for m in marks}
     zero = {n: (torch.zeros_like(t) if n.endswith(".B") else t) for n, t in states[marks[0]].items()}
     policy.set_lora(zero)
-    start = probe_scalar(policy, items, rows)
-    change = {}
+    keys = [x.key for x in items]
+    start = item_margins(policy, items, rows)
+    change, margins = {}, {}
     for m in marks:
         policy.set_lora(states[m])
-        change[str(m)] = probe_scalar(policy, items, rows) - start
+        moved = item_margins(policy, items, rows) - start
+        change[str(m)] = float(np.mean(moved[:, 0]))
+        margins[str(m)] = dict(zip(keys, moved[:, 1].tolist(), strict=True))
     return {
         "run": folder.name,
         "seed": config["seed"],
         "optimizer": config.get("optimizer", "adamw"),
         "n": config["k"] * config["prompts"],
         "level": config.get("top_k"),
-        "start": start,
+        "start": float(np.mean(start[:, 0])),
         "change": change,
+        "start_margins": dict(zip(keys, start[:, 1].tolist(), strict=True)),
+        "margins": margins,
     }
+
+
+def early_slope(observed: Sequence[dict], n: int = 256) -> dict:
+    """The rival at the replay's own cost (round 12): the take-off extrapolated from a trained SGD run's first updates.
+    Per run of the N cell and per mark m, each item's gap (minus its starting margin) over its margin's observed
+    change(m)/m, and the median crossing, exactly as item_take_off reads the replay. {seed: {mark: updates}}; a
+    crossing before its own mark is an observation, not a forecast, and the tally says so."""
+    out = {}
+    for r in observed:
+        if r["optimizer"] != "sgd" or r["n"] != n or "margins" not in r:
+            continue
+        gaps = {k: -x for k, x in r["start_margins"].items()}
+        out[str(r["seed"])] = {
+            m: item_take_off(
+                gaps, {"v_margins": {k: c / int(m) for k, c in moved.items() if gaps[k] > 0}}, "v_margins"
+            )["updates"]
+            for m, moved in r["margins"].items()
+        }
+    return out
 
 
 def path_check(observed: Sequence[dict], cells: dict, marks=PATH_MARKS) -> dict:
@@ -825,6 +852,18 @@ def item_take_off(gaps: dict[str, float], cell: dict | None, speed: str = "v_ite
     }
 
 
+def one_speed(cell: dict | None) -> dict | None:
+    """A replay's cell with every prompt at the prompts' mean speeds (the margin's and the log-odds')."""
+    if cell is None or cell.get("v_margins") is None:
+        return cell
+    out = dict(cell)
+    for k in ("v_margins", "v_items"):
+        out[k] = dict.fromkeys(cell[k], float(np.mean(list(cell[k].values()))))
+        jack = cell.get(f"{k}_jack") or []
+        out[f"{k}_jack"] = [dict.fromkeys(v, float(np.mean(list(v.values())))) for v in jack]
+    return out
+
+
 def feedback_take_off(forecast: dict | None, cell: dict | None, gate: float, g: int) -> dict | None:
     """The take-off forecast with the speed following the policy (round 12). The replay holds the starting model's
     gradients, so its speeds are frozen; but under a plain gradient a prompt's expected push grows with the chance p
@@ -861,6 +900,8 @@ def feedback_take_off(forecast: dict | None, cell: dict | None, gate: float, g: 
     return {
         "updates": mid if math.isfinite(mid) else "no take-off",
         "items": items,
+        "gaps": forecast["gaps"],
+        "start": forecast["start"],
         "speed_up": None if isinstance(frozen, str) else float(np.interp(frozen, grid, speed)),
     }
 
@@ -953,6 +994,13 @@ def forecasts(
                 else None
                 for n in (64, 256, 1024)
                 for c in [find(opt, n, 8)]
+            },
+            "absolute_feedback_shared": {  # the same with one speed, the prompts' mean, for every prompt
+                f"N{n}": feedback_take_off(item_take_off(item_gaps, c, "v_margins"), c, gate, 8)
+                if item_gaps and gate and opt == "sgd"
+                else None
+                for n in (64, 256, 1024)
+                for c in [one_speed(find(opt, n, 8))]
             },
             "absolute_first_order": {  # the same gap over L alone: what the second-order term changes (round 9)
                 f"N{n}": in_updates(gap, {"v_roll": c["L"]} if c and "L" in c else None)
@@ -1065,22 +1113,23 @@ def steep(form: dict) -> bool:
 ABSOLUTE_FACTOR = 1.5  # SGD's absolute times, a criterion since round 9: each N cell within this factor
 
 
-WHEN_FORECAST = "absolute"  # the call "when" reads this one, "absolute" (one velocity for every item) or
-# "absolute_item" (each item's own); fixed by when_rule after the development dry run, before the lock
+WHEN_FORECAST = "absolute_feedback"  # the call "when" reads this one, or "absolute_feedback_shared"; when_rule picks
+# between the two after the development dry run, before the lock
 
 
 def when_rule(sgd: dict) -> str:
-    """The rule of PROTOCOL.md section 4 on a development velocity.json's forecasts["sgd"]: "absolute_item" if at
-    N = 64, 256 and 1024 the per-item forecast is a time and each jackknife replicate lies within MERGE_FACTOR of it;
-    else "absolute"."""
-    rows = [(sgd.get("absolute_item") or {}).get(f"N{n}") or {} for n in (64, 256, 1024)]
+    """The rule of PROTOCOL.md section 4 (round 12, written before any replay was read), on a development
+    velocity.json's forecasts["sgd"]: "absolute_feedback", each prompt at its own gap's speed, if at N = 64, 256 and
+    1024 the frozen forecast on the margin is a time and each jackknife replicate lies within MERGE_FACTOR of it; else
+    "absolute_feedback_shared", the same with the prompts' mean speed for every prompt."""
+    rows = [(sgd.get("absolute_margin") or {}).get(f"N{n}") or {} for n in (64, 256, 1024)]
     for row in rows:
         point, reps = row.get("updates"), row.get("jackknife")
         if not isinstance(point, float) or not reps:
-            return "absolute"
+            return "absolute_feedback_shared"
         if any(isinstance(x, str) or abs(math.log(x / point)) > math.log(MERGE_FACTOR) for x in reps):
-            return "absolute"
-    return "absolute_item"
+            return "absolute_feedback_shared"
+    return "absolute_feedback"
 
 
 def when_time(fc_opt: dict | None, n: int, which: str | None = None) -> float | str | None:
@@ -1485,7 +1534,10 @@ def main(argv: list[str] | None = None) -> None:
             if key in cells:
                 raise ValueError(f"{f}: a second replay for {key}")
             cells[key] = r
-        (out / "path.json").write_text(json.dumps(path_check(observed, cells) | {"runs": observed}, indent=1) + "\n")
+        (out / "path.json").write_text(
+            json.dumps(path_check(observed, cells) | {"runs": observed, "early_slope": early_slope(observed)}, indent=1)
+            + "\n"
+        )
         return
     if a.command == "probe":
         levels = [int(k) for k in a.levels.split(",")]

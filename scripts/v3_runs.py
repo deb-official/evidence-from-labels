@@ -49,7 +49,7 @@ def grid(steps: int, thin: int | None = None) -> str:
     return ",".join(str(s) for s in at if s <= steps)
 
 
-SAVE_AT = " --save-at 16,32,64"  # R0's N cells: the replay's check against training (round 7)
+SAVE_AT = " --save-at 16,32,64,128,192"  # R0's N cells: the replay against training (round 7), and past it (12)
 SHADOW = " ".join(f"--shadow topk:{{k_{j}}},{{L}}" for j in (1, 2, 3, 4))
 
 

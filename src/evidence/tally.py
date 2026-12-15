@@ -1118,6 +1118,9 @@ def baselines(
     tau: float | None = None,
     rate: float | None = None,
     carried: Mapping | None = None,
+    horizons: Mapping[int, float] | None = None,
+    first_order: Mapping[int, float] | None = None,
+    early: float | str | None = None,
 ) -> dict:
     """SGD's absolute times against forecasts that need a run (round 11): observed and forecast take-offs by N. "fit":
     one constant fitted on this setting's own N = 256 cell, and no batch effect (Heckel et al.'s and Mroueh's time,
@@ -1125,7 +1128,10 @@ def baselines(
     setting's N = 256 cell, scored on every cell: its updates per unit of the clock's time tau ("carried"), and the
     same scaled by the SGD rates' ratio, as the first-order step scales ("carried_rate"). Each row: the summed squared
     log errors of the baseline and of the replay over the cells scored, and whether the replay's is smaller. A censored
-    median is an infinite error; where both are infinite the replay is not better."""
+    median is an infinite error; where both are infinite the replay is not better. Round 12, three more, scored on every
+    cell: "naive", half of each cell's horizon; "first_order", the median gap over the first-order speed, with no
+    replay; "early_slope", seed 1's N = 256 run extrapolated from its first 64 updates (velocity.early_slope), the same
+    compute as the measuring run."""
 
     def row(times: Mapping[int, float]) -> dict:
         def loss(f: Mapping[int, float]) -> float:
@@ -1144,6 +1150,16 @@ def baselines(
         out["carried"] = row(dict.fromkeys(cells, per * tau))
         if rate and carried.get("rate"):
             out["carried_rate"] = row(dict.fromkeys(cells, per * tau * carried["rate"] / rate))
+    if cells and horizons:
+        out["naive"] = row({n: horizons[n] / 2 for n in cells})
+    if cells and first_order and all(isinstance(first_order.get(n), float) for n in cells):
+        out["first_order"] = row({n: first_order[n] for n in cells})
+    if cells and early is not None:
+        out["early_slope"] = (
+            row(dict.fromkeys(cells, early)) | {"observed_not_forecast": early <= 64}
+            if not isinstance(early, str)
+            else {"times": early, "replay_better": True}  # it says "no take-off" where the cells have times
+        )
     return out
 
 
@@ -1162,6 +1178,7 @@ def v3(
     noise: Mapping | None = None,
     scope: Mapping | None = None,
     carried: Mapping | None = None,
+    path: Mapping | None = None,
 ) -> dict:
     """Every v3 tally from the finished runs, against the predictions commit (fa, fc, fd: clock.family_a, family_c,
     family_d). Family A: per level and seed the dev quote F1 and the paid share's take-off; A1 to A4 in their order
@@ -1172,7 +1189,8 @@ def v3(
     needs it. scope: R0 and the forecasts (velocity scope, predictions/velocity.json): AdamW's replayed N forecast is
     BN-curve's target, and every family B choice reads its final forms from its "choices" (velocity.final_choices),
     whose chance tables cover them; without it (development) the first-order forms. carried (a replication setting):
-    the first setting's absolute_sgd["constant"], for SGD's carried baselines (round 11)."""
+    the first setting's absolute_sgd["constant"], for SGD's carried baselines (round 11). path: velocity's path.json,
+    for the early-slope baseline (round 12)."""
     from evidence import curve, regime
     from evidence.velocity import DITHER, REWARD_NOISE, steep
 
@@ -1558,7 +1576,7 @@ def v3(
             ):
                 b_out[name]["reading"] = None  # round 10: "where it was" is not read against a resolved speed-up
                 b_out[name]["withheld"] = "the direction is faster"
-    from evidence.velocity import when_time
+    from evidence.velocity import ABSOLUTE_HORIZONS, when_time
 
     which = (final.get("absolute_sgd") or {}).get("forecast")  # the kind the predictions were made with
     absolute = {}  # round 8: absolute take-off times forecast by the replay, against the seed medians (reported)
@@ -1567,7 +1585,8 @@ def v3(
         ("sgd", {64: "b_sgd_n64", 256: "b_sgd_g8", 1024: "b_sgd_n1024"}),
     ):
         for n, cell in cells_n.items():
-            want = when_time(fcast.get(opt), n, which)
+            # the growing push is plain SGD's; AdamW's reported times read the margin at its frozen speed
+            want = when_time(fcast.get(opt), n, which if opt == "sgd" else "absolute_margin")
             beside = (((fcast.get(opt) or {}).get("absolute_deficit")) or {}).get(f"N{n}")
             seen = [v for v in took.get(cell, {}).values() if v is not None]
             if want and seen:
@@ -1607,7 +1626,8 @@ def v3(
         ("sgd", {64: "b_sgd_n64", 256: "b_sgd_g8", 1024: "b_sgd_n1024"}),
     ):
         for n, cell in cells_n.items():
-            item = ((fcast.get(opt) or {}).get("absolute_item") or {}).get(f"N{n}") or {}
+            kind = "absolute_feedback" if opt == "sgd" else "absolute_margin"
+            item = ((fcast.get(opt) or {}).get(kind) or {}).get(f"N{n}") or {}
             if not item.get("items") or not runs_b.get(cell):
                 continue
             paid = [first_paid(paid_by_step(f, xs, k3, L)) for _, (f, _) in sorted(runs_b[cell].items())]
@@ -1633,6 +1653,9 @@ def v3(
         tau_3,
         rate_sgd,
         carried,
+        dict(zip((64, 256, 1024), ABSOLUTE_HORIZONS, strict=True)),
+        {n: ((fcast.get("sgd") or {}).get("absolute_first_order") or {}).get(f"N{n}") for n in (64, 256, 1024)},
+        (((path or {}).get("early_slope") or {}).get("1") or {}).get("64"),
     )
     if N_FIT in timed and tau_3 and math.isfinite(tau_3) and math.isfinite(timed[N_FIT]["observed"]):
         b_out["absolute_sgd"]["constant"] = {  # what a replication setting's tally carries (--first)
@@ -1764,6 +1787,7 @@ def main(argv: list[str] | None = None) -> None:
         help="a replication setting (section 4b): runs_<setting>.tsv against predictions/<setting>/",
     )
     ap.add_argument("--first", type=Path, help="a replication setting: the first setting's tally, for SGD's baselines")
+    ap.add_argument("--path", type=Path, help="velocity's path.json of the trained runs, for the early-slope baseline")
     a = ap.parse_args(argv)
     lock = a.protocol / "lock.json"
     second = a.setting != "toxicspans"
@@ -1792,7 +1816,16 @@ def main(argv: list[str] | None = None) -> None:
         named["velocity"] = predict.check_named(lock, path)
         scope = json.loads(path.read_text())
     got = v3(
-        planned, a.runs, predict.allowed_codes(lock, a.codes), preds["a"], preds["c"], preds["d"], noise, scope, carried
+        planned,
+        a.runs,
+        predict.allowed_codes(lock, a.codes),
+        preds["a"],
+        preds["c"],
+        preds["d"],
+        noise,
+        scope,
+        carried,
+        json.loads(a.path.read_text()) if a.path else None,
     )
     got["inputs"] = named
     a.out.parent.mkdir(parents=True, exist_ok=True)
