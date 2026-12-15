@@ -507,7 +507,8 @@ SGD); the rate cross reads half the rate alone.
     exposure, 1 (under SGD named "the mean step", which forecasts 1 as well: SGD's 1 is not credited to exposure);
     reply-level credited exposure, 4 (a reply whose advantage is zeroed is not credited, so four times the replies);
     the count's credited exposure, 1/E[1 − z^m | the group wins] over the k_3 pass samples' winning groups of 8 with
-    m paid replies (clock.credited_count; between 1 and 4, near 4 when winning groups hold one paid reply); and the
+    m paid replies (clock.credited_count; between 1 and 4, near 4 when winning groups hold one paid reply; a group whose four replies
+    are all paid counts as winning here, as the count defines a win, though plain GRPO gives it no advantages); and the
     replay's V_roll(plain)/V_roll(dithered), merged as above. Under SGD the replay is near 1 and BD-SGD tests the mean
     step against both credited forms. **z's rule** (round 9): AdamW's forecast leaves 1.25 of exposure only for b
     above about 60 at z = .75 (22 at z = .875). z is set from development's b at k_3 (clock.pooled_noise on the three
