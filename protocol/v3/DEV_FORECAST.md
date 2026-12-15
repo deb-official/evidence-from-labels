@@ -46,3 +46,10 @@ From the replays of dev_meas_n64 (256 updates, four replays of 64; SGD file c819
 - AdamW, reported, not judged: frozen on the margin at N = 64, 130.0 updates (replicates 122.4 to 170.5).
 - Why N = 64 is unstable: the mean path under SGD rises by 8.9 nats in its first 8 updates, reaches 14.1 at update 32 and then falls
   back to 9.7 to 11.8. A prompt's first crossing on so uneven a path depends on the order of a few noisy steps.
+
+## AdamW at N = 256, and SGD with dropout on the advantages (written Tue 2026-12-15 18:13 EST; every pilot job pending)
+From the replays of dev_meas_n256 (AdamW, file 8627ddd68872689d) and dev_meas_n256_dither (SGD, file e21a7c6c479166ce).
+- AdamW, reported, not judged: frozen on the margin, 54.8 updates (replicates 48.7 to 64.1). With 130.0 at N = 64, the forecast ratio is
+  2.37; the clock's curve at the measured noise says 1.99, a count of rewarded replies 4.
+- SGD at N = 256 with three quarters of the advantages dropped, shared speed, push growing: 20.3 updates against 15.3 without. The
+  pilot has no such run.
