@@ -383,12 +383,24 @@ def test_the_final_choices_hold_every_form_the_tally_reads_with_tables():
     scope = {"forecasts": fc, "adamw": {"n_forecast": {"N64": 1.5, "N1024": 0.8}, "q0": {"N64": 0.65, "N256": 0.18}}}
     fb = {"clock": {"G2": 3.2, "G16": 0.72}, "count": {"G2": 0.3, "G16": 1.84}, "flat": {"G2": 1.0, "G16": 1.0}}
     got = velocity.final_choices(scope, fb, {"g_noise": {"G2": 0.8, "G16": 1.3}}, credited_half=1.4)
-    names = {"BN", "BN_sgd", "B1", "B1_sgd", "BD", "BD_sgd", "BD2", "BR", "BR_sgd", "BC", "BX", "BX_sgd"}
+    names = {"BN", "BN_sgd", "B1", "B1_sgd", "BD", "BD_sgd", "BD2", "BR", "BR_sgd", "BC", "BX", "BX_sgd", "BJ"}
     assert set(got) == names | {"calls", "absolute_sgd"}
     assert got["BD2"]["forms"]["credited_reply"]["M1"] == 2.0 and got["BD2"]["forms"]["credited_count"]["M1"] == 1.4
     assert got["BR"]["why"] == "confirms exposure" and got["BR"]["description"]  # the replay confirms 1: described
     assert got["BR_sgd"]["why"] == "confirms mean_step" and got["BR_sgd"]["seeds"] == 3
+    assert got["BJ"]["keys"] == ["X1", "X2"] and got["BJ"]["forms"]["exposure"] == {"X1": 4.0, "X2": 1.0}
+    joint = velocity.final_choices(scope, fb, None, credited_count=1.5)
+    assert joint["BX_sgd"]["forms"]["credited_count"] == {"X1": 4.0, "X2": 1.5}
+    fc["adamw"]["dither"]["M1"] = row(1.45, [1.2, 1.8])  # the noise account's replay near the count's credited 1.5
+    rival = velocity.final_choices(scope, fb, None, credited_count=1.5)["BD"]
+    assert rival["why"] == "coincides with credited_count" and rival["coincides"] == "credited_count"
+    assert "replay" in rival["forms"] and rival["confirms"] is None  # round 10: a rival's number is not a confirmation
+    fc["adamw"]["dither"]["M1"] = row(1.6, [1.3, 2.0])
+    credit = {"credited_reply": 0.5, "credited_count": 0.7}  # the noise credits all-paid groups: a speed-up
+    br = velocity.final_choices(scope, fb, None, noise_credit=credit)["BR"]
+    assert br["forms"]["credited_reply"] == {"M1": 0.5} and br["why"] == "confirms exposure" and not br["description"]
     reduced = velocity.final_choices(scope, fb, None, reduced=True)
+    assert all(reduced[n]["keys"] == ["N64"] for n in ("BN", "BN_sgd"))  # round 10: 4b's runs read N = 64 alone
     assert set(reduced) == {"BN", "BN_sgd", "calls", "absolute_sgd"} and reduced["calls"]["0.3"]["G"] is None
     assert reduced["absolute_sgd"]["cells"] == [64, 256] and got["absolute_sgd"]["cells"] == [64, 256, 1024]
     assert reduced["absolute_sgd"]["chance_if_right"]["0.3"] == pytest.approx(velocity.absolute_chance((3, 3)))

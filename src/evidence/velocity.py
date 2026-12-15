@@ -596,22 +596,35 @@ MERGE_FACTOR = 1.25  # a first-order form within this factor of the replay's rat
 REL_TOL = 1e-5  # a replay's rate or clip against the one in force (the run lists print six significant digits)
 
 
-def merged(forms: dict, replay: dict, intervals: dict | None = None) -> tuple[dict, str | None]:
-    """The choice's forms with the replay's added (round 8: always). Round 9: the point decides. If at every size a
-    first-order form lies within MERGE_FACTOR of the replay's ratio, the replay confirms it and is not added (of
-    several, the nearest by the largest log gap); returns (forms, the confirmed form or None). A form that lies only
-    inside the replay's interval is not excluded, which is not a confirmation: both stay (not_excluded lists it).
-    `intervals` is accepted for the caller's symmetry and not read here."""
+def nearest_within(forms: dict, replay: dict) -> str | None:
+    """The form nearest the replay's ratio by the largest log gap over the sizes, if within MERGE_FACTOR at every
+    size; else None."""
     if not replay or None in replay.values():
-        return forms, None
+        return None
     gaps = {
         f: max(abs(math.log(replay[k] / v[k])) for k in replay)
         for f, v in forms.items()
         if all(v.get(k) and v[k] > 0 for k in replay)
     }
     near = {f: g for f, g in gaps.items() if g <= math.log(MERGE_FACTOR)}
-    if near:
-        return forms, min(near, key=near.get)
+    return min(near, key=near.get) if near else None
+
+
+def merged(
+    forms: dict, replay: dict, intervals: dict | None = None, rivals: Sequence[str] = ()
+) -> tuple[dict, str | None]:
+    """The choice's forms with the replay's added (round 8: always). Round 9: the point decides. If at every size a
+    first-order form lies within MERGE_FACTOR of the replay's ratio, the replay confirms it and is not added (of
+    several, the nearest by the largest log gap); returns (forms, the confirmed form or None). A form that lies only
+    inside the replay's interval is not excluded, which is not a confirmation: both stay (not_excluded lists it).
+    Round 10: a replay nearest a rival account's form (rivals: an exposure account's credited forms, the count) does
+    not confirm it, a coincidence of numbers: both stay, and final_choices records that they coincide. `intervals`
+    is accepted for the caller's symmetry and not read here."""
+    if not replay or None in replay.values():
+        return forms, None
+    near = nearest_within(forms, replay)
+    if near and near not in rivals:
+        return forms, near
     return {**forms, "replay": replay}, None
 
 
@@ -787,10 +800,15 @@ def credited(zero_share: float) -> float:
 
 
 CHOICE_SEEDS = {"BN": 3, "BN_sgd": 3, "B1": 5, "B1_sgd": 3, "BD": 5, "BD_sgd": 5, "BC": 3, "BX": 5, "BX_sgd": 5}
-CHOICE_SEEDS |= {"BD2": 5, "BR": 5, "BR_sgd": 3}
+CHOICE_SEEDS |= {"BD2": 5, "BR": 5, "BR_sgd": 3, "BJ": 5}
 # the fewest seeds of a choice's arms (scripts/v3_runs.py): its chance tables are drawn at these; the dither's choices
 # also at 3 (seeds 4 and 5 of the dither cells are the second cut)
-CUT_SEEDS = {"BD": 3, "BD_sgd": 3, "BX": 3, "BX_sgd": 3}
+CUT_SEEDS = {"BD": 3, "BD_sgd": 3, "BX": 3, "BX_sgd": 3, "BJ": 3, "BR": 3}
+CREDITED = ("credited_reply", "credited_count")
+RIVALS = {  # round 10: forms of an account other than the replay's, which a replay near them does not confirm
+    **dict.fromkeys(("BN", "BN_sgd", "B1", "B1_sgd", "BC"), ("count",)),
+    **dict.fromkeys(("BD", "BD_sgd", "BD2", "BR", "BR_sgd", "BX", "BX_sgd", "BJ"), CREDITED),
+}
 
 
 def steep(form: dict) -> bool:
@@ -822,6 +840,7 @@ def final_choices(
     credited_count: float | None = None,
     credited_half: float | None = None,
     reduced: bool = False,
+    noise_credit: dict | None = None,
 ) -> dict:
     """Every family B choice's final forms, after the merge, and their chance tables (clock.b_chances at the choice's
     seeds, log-SD .3 and .45; the dither's choices at 3 seeds too), built once here and written by scope; the tally
@@ -844,7 +863,13 @@ def final_choices(
     - BD2 (round 9): AdamW at the second dither level DITHER2, as BD (credited_half the count's form there).
     - BR and BR-SGD (round 9), the ReDit contrast, T(reward noise)/T(plain): exposure (under SGD the mean step), 1, and
       the replay; a description if the replay confirms 1 (the direction against ReDit's speed-up is reported).
-    - reduced (the second setting): BN and BN-SGD only.
+    - reduced (section 4b's settings): BN and BN-SGD only, on N = 64 alone (the size their runs read; round 10).
+    - BJ (round 10), AdamW's dither read jointly with the batch, as BX-SGD reads SGD's: (T(64)/T(256),
+      T(dither)/T(256)) against exposure (4, 1), reply-level credited (4, credited(DITHER)), the count's credited
+      (4, credited_count) and the replays' pair. BX-SGD gains the count's credited pair.
+    - BR and BR-SGD (round 10) also carry the credited forms of noise_credit (clock.noise_credited: the noise credits
+      all-paid groups, a speed-up); a description only when every form lies within MERGE_FACTOR of 1.
+    - A replay nearest a rival account's form (RIVALS) keeps both: "coincides with <form>" (round 10).
     why: how the replay entered ("confirms <form>", "none confirmed", "R0's replay form", "no forecast", "velocity not
     positive"); not_excluded: forms inside the replay's interval. Also the N and G calls' chances (call_chances) and
     the chance of SGD's absolute-time criterion when its forecasts are right."""
@@ -863,6 +888,7 @@ def final_choices(
         return out | ({"credited_count": {"M1": count}} if count else {})
 
     ad, sg = fc["adamw"], fc["sgd"]
+    redit_forms = {f: {"M1": v} for f, v in (noise_credit or {}).items() if f in CREDITED and v}
     plan = {  # a choice whose forecast rows are absent (the reduced second setting; missing_forecasts refuses that
         # otherwise) is left out
         "BN": (nf | ({"curve": curve} if curve and None not in curve.values() else {}), ad.get("n")),
@@ -872,14 +898,15 @@ def final_choices(
         "BD": (dither_forms("exposure"), ad.get("dither")),
         "BD_sgd": (dither_forms("mean_step"), sg.get("dither")),
         "BD2": (dither_forms("exposure", DITHER2, credited_half), ad.get("dither_half")),
-        "BR": ({"exposure": {"M1": 1.0}}, ad.get("redit")),
-        "BR_sgd": ({"mean_step": {"M1": 1.0}}, sg.get("redit")),
+        "BR": ({"exposure": {"M1": 1.0}} | redit_forms, ad.get("redit")),
+        "BR_sgd": ({"mean_step": {"M1": 1.0}} | redit_forms, sg.get("redit")),
     }
-    if (sg.get("n") or {}).get("N64") and (sg.get("dither") or {}).get("M1"):
-        plan["BX_sgd"] = (
-            {"exposure": {"X1": count64, "X2": 1.0}, "credited_reply": {"X1": count64, "X2": reply}},
-            {"X1": sg["n"]["N64"], "X2": sg["dither"]["M1"]},
-        )
+    joint = {"exposure": {"X1": count64, "X2": 1.0}, "credited_reply": {"X1": count64, "X2": reply}}
+    if credited_count:
+        joint["credited_count"] = {"X1": count64, "X2": credited_count}
+    for name, opt in (("BX_sgd", sg), ("BJ", ad)):
+        if (opt.get("n") or {}).get("N64") and (opt.get("dither") or {}).get("M1"):
+            plan[name] = (joint, {"X1": opt["n"]["N64"], "X2": opt["dither"]["M1"]})
     plan = {name: (first, rows) for name, (first, rows) in plan.items() if rows}
     q0 = (scope.get("adamw") or {}).get("q0") or {}
     if fc["adamw"].get("x"):
@@ -891,8 +918,13 @@ def final_choices(
         plan["BX"] = (bx, fc["adamw"]["x"])
     if fc["sgd"].get("clip"):
         plan["BC"] = ({f: {"N64": v["N64"]} for f, v in nf.items()}, fc["sgd"]["clip"])
-    if reduced:
+    if reduced:  # round 10: on N = 64 alone, the one size section 4b's runs read
         plan = {name: plan[name] for name in ("BN", "BN_sgd") if name in plan}
+        plan = {
+            name: ({f: {"N64": v["N64"]} for f, v in first.items() if v.get("N64")}, {"N64": rows["N64"]})
+            for name, (first, rows) in plan.items()
+            if rows.get("N64")
+        }
     forced = {"BN": "adamw", "BN_sgd": "sgd"}
     out: dict = {}
     for name, (first, rows) in plan.items():
@@ -900,13 +932,15 @@ def final_choices(
         forms = {f: v for f, v in first.items() if all(v.get(k) and v[k] > 0 for k in keys)}
         points = {k: r["ratio"] for k, r in rows.items()}
         intervals = {k: r["interval"] for k, r in rows.items()}
+        near = None
         if whys := sorted({r["why"] for r in rows.values() if r["why"]}):
             got, confirmed, why = forms, None, whys[-1]  # "velocity not positive" before "no forecast"
         elif forced.get(name) in (scope.get("replay_forms") or ()):
             got, confirmed, why = {**forms, "replay": points}, None, "R0's replay form"
         else:
-            got, confirmed = merged(forms, points)
-            why = f"confirms {confirmed}" if confirmed else "none confirmed"
+            got, confirmed = merged(forms, points, rivals=RIVALS.get(name, ()))
+            near = nearest_within(forms, points)
+            why = f"confirms {confirmed}" if confirmed else f"coincides with {near}" if near else "none confirmed"
         table = {f: [v[k] for k in keys] for f, v in got.items()}
         sds = [(str(sd), CHOICE_SEEDS[name], sd) for sd in (B_SD, WIDE_SD)]
         sds += [(f"{sd}_{CUT_SEEDS[name]}seeds", CUT_SEEDS[name], sd) for sd in (B_SD, WIDE_SD) if name in CUT_SEEDS]
@@ -918,7 +952,13 @@ def final_choices(
             "not_excluded": not_excluded(forms, None if whys else intervals),
             "no_take_off": sorted({x for r in rows.values() for x in r.get("no_take_off", [])}),
             "seeds": CHOICE_SEEDS[name],
-            "description": (name == "BC" and confirmed == "flat") or (name in ("BR", "BR_sgd") and bool(confirmed)),
+            "coincides": near if why.startswith("coincides") else None,  # the replay and a rival form: one class
+            "description": (name == "BC" and confirmed == "flat")
+            or (
+                name in ("BR", "BR_sgd")
+                and bool(confirmed)
+                and all(abs(math.log(v["M1"])) <= math.log(MERGE_FACTOR) for f, v in forms.items())
+            ),
             "chances": {label: b_chances(table, seeds=s, sd=sd) if len(table) > 1 else None for label, s, sd in sds},
         }
     out["calls"] = call_chances(out)
@@ -1056,7 +1096,13 @@ def main(argv: list[str] | None = None) -> None:
         counts = level.get("credited_count") or {}
         got["reduced"] = a.reduced
         got["choices"] = final_choices(
-            got, fa["family_b"], noise, counts.get(str(DITHER)), counts.get(str(DITHER2)), a.reduced
+            got,
+            fa["family_b"],
+            noise,
+            counts.get(str(DITHER)),
+            counts.get(str(DITHER2)),
+            a.reduced,
+            level.get("credited_noise"),  # round 10: BR's credited forms
         )
         Path(a.out).write_text(json.dumps(got, indent=1) + "\n")
         return

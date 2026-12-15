@@ -803,6 +803,9 @@ def family_a(task: str, files: Sequence, L: int, out=None) -> dict:
             "a4b": {"log": quarter_ratio(gap, t_log), "linear": quarter_ratio(gap, t_lin), "count": 1.0},
             # the dither test's count-level credited exposure at the protocol's z and its fallback (round 9)
             "credited_count": {str(z): credited_count(h, of, z) for z in (0.5, 0.75, 0.875)} if of else None,
+            # the ReDit contrast's credited forms and the code's skip rule, read before the runs (round 10)
+            "credited_noise": noise_credited(h, of) if of else None,
+            "equal_groups": equal_groups(passes, h, of) if of else None,
         }
         if k == chosen["levels"][2]:  # family B's level, k_3
             forms = {
@@ -1213,6 +1216,52 @@ def credited_count(paid: Sequence[int], of: int, z: float, g: int = K) -> float 
             win += p
             credited += p * (1 - z**m)
     return win / credited if credited > 0 else None
+
+
+def noise_credited(paid: Sequence[int], of: int, g: int = K) -> dict[str, float | None]:
+    """The credited forecasts for the ReDit contrast (round 10): with reward noise before standardizing, a group whose
+    g replies are all paid gets advantages (from the noise) and its paid replies are credited, where plain GRPO gives
+    it none. Over each item's groups drawn without replacement from its `of` sampled replies (h paid), m paid in a
+    group: reply-level, T(noise)/T(plain) = E[m·1{m < g}]/E[m]; the count's, P(1 <= m <= g − 1)/P(m >= 1). Below 1
+    (a speed-up) when all-paid groups are common; None if no group can win."""
+    mean_m = credited_m = win = mixed = 0.0
+    for h in paid:
+        for m in range(1, min(int(h), g) + 1):
+            p = math.comb(int(h), m) * math.comb(of - int(h), g - m) / math.comb(of, g)
+            mean_m += p * m
+            win += p
+            if m < g:
+                credited_m += p * m
+                mixed += p
+    if win == 0:
+        return {"credited_reply": None, "credited_count": None}
+    return {"credited_reply": credited_m / mean_m, "credited_count": mixed / win}
+
+
+def equal_groups(passes: Sequence[int], paid: Sequence[int], of: int, g: int = K) -> dict[str, float] | None:
+    """The code's skip rule read before the runs (round 10): a group is equal when its g replies all fail the gate,
+    all pass it unpaid, or are all paid (rewards 0, 1, 2; grpo.update skips an update with no group whose rewards
+    differ). Per yes item from its sampled replies (passes passing the gate, paid of them paid), the chance that a
+    group drawn without replacement is equal, averaged over the items; q0 at N = 64 and 256 as that chance to the
+    power of the update's yes groups, and the skip factor √((1 − q0(256))/(1 − q0(64))). An upper bound on the code's
+    q0: the update's no items' groups must be equal too, and the passes do not hold them."""
+    if not passes or g > of:
+        return None
+    e = float(
+        np.mean(
+            [
+                (math.comb(of - int(n), g) + math.comb(int(n) - int(h), g) + math.comb(int(h), g)) / math.comb(of, g)
+                for n, h in zip(passes, paid, strict=True)
+            ]
+        )
+    )
+    q64, q256 = e ** (YES_GROUPS / 4), e**YES_GROUPS
+    return {
+        "equal_group": e,
+        "q0_N64": q64,
+        "q0_N256": q256,
+        "skip": math.sqrt((1 - q256) / (1 - q64)) if q64 < 1 else None,
+    }
 
 
 def win_from_samples(paid: Sequence[int], of: int, g: int = K) -> float:

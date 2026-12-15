@@ -483,6 +483,19 @@ def test_the_count_s_credited_exposure_lies_between_1_and_the_reply_level_foreca
     assert 1 < easy < 1.3 and clock.credited_count([0] * 5, 64, 0.75) is None  # about 6 paid of 8: 1/(1 - .75^6)
 
 
+def test_reward_noise_credits_all_paid_groups_and_the_skip_rule_counts_the_gate():
+    assert clock.noise_credited([1] * 20, 64) == {"credited_reply": 1.0, "credited_count": 1.0}  # none all paid
+    fast = clock.noise_credited([60] * 5, 64)  # most groups all paid: the noise credits them, a speed-up
+    assert fast["credited_reply"] < fast["credited_count"] < 0.5
+    assert clock.noise_credited([0] * 5, 64)["credited_reply"] is None
+    assert clock.equal_groups([64] * 5, [0] * 5, 64)["skip"] is None  # every reply passes unpaid: every group equal
+    mixed = clock.equal_groups([32] * 5, [0] * 5, 64)  # half pass the gate: a group is rarely equal
+    want = 2 * math.comb(32, 8) / math.comb(64, 8)
+    assert mixed["equal_group"] == pytest.approx(want) and mixed["q0_N256"] == pytest.approx(want**16)
+    gated = clock.equal_groups([56] * 5, [0] * 5, 64)  # the gate mostly passed, nothing paid: skips at N = 64
+    assert gated["q0_N64"] > gated["q0_N256"] and gated["skip"] > 1
+
+
 def test_root_and_log_and_count_and_exposure_as_classes():
     taus = [18.63, 13.63, 9.54, 6.78]
     forms = {

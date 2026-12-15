@@ -811,16 +811,27 @@ READINGS = {  # round 9: what each new choice's outcome says, fixed before the r
     },
     "BR": {
         "exposure": "ReDit's reward noise leaves AdamW's take-off where it was",
+        "credited_reply": "ReDit's reward noise speeds AdamW up by crediting the replies of groups that were all paid",
+        "credited_count": "ReDit's reward noise speeds AdamW up by crediting the groups that were all paid",
         "replay": "ReDit's reward noise moves AdamW's take-off by what the replayed steps say",
     },
     "BR_sgd": {
         "mean_step": "ReDit's reward noise leaves SGD's take-off where it was (its mean step is unchanged)",
+        "credited_reply": "ReDit's reward noise speeds SGD up by crediting the replies of groups that were all paid",
+        "credited_count": "ReDit's reward noise speeds SGD up by crediting the groups that were all paid",
         "replay": "ReDit's reward noise moves SGD's take-off by what the replayed steps say",
+    },
+    "BJ": {  # round 10: AdamW's dither read jointly with the batch
+        "replay": "AdamW's N = 64 and dithered runs are slowed as the replays say: its normalizer feels the noise",
+        "exposure": "AdamW's N = 64 is slower by its exposure and the dithered run is not (reply-level exposure)",
+        "credited_reply": "AdamW's N = 64 and dithered runs are both slower by what reply-level credited counts",
+        "credited_count": "AdamW's N = 64 is slower by its exposure and the dithered run by the groups still credited",
     },
     "BX_sgd": {
         "replay": "under SGD the dithered run is delayed as N = 64 is, as the replays say: a drag at fixed exposure",
         "exposure": "under SGD N = 64 is slower by its exposure and the dithered run is not (reply-level exposure)",
         "credited_reply": "under SGD both are slower by what credited exposure counts",
+        "credited_count": "under SGD N = 64 is slower by its exposure, the dithered run by the groups still credited",
     },
     "BX": {
         "skip": "AdamW's N = 64 is slower than the dithered run by its skipped updates alone",
@@ -1206,7 +1217,7 @@ def v3(
             "b_curve": [noise["curve"][f"N{n}"] for n in bn["N"]] if noise else None,
             "predicted": want,
             "within": within,
-            "met": len(want) == 2 and all(within),
+            "met": len(want) == (1 if (scope or {}).get("reduced") else 2) and all(within),  # 4b: N = 64 alone
             "chances": curve_chances(forecast) if replayed else (noise or {}).get("curve_chances"),
         }
     if mu.get("b_g8"):
@@ -1339,6 +1350,7 @@ def v3(
     bx = {  # round 9: the dither beside the batch; base 0, then the keys X1 (and X2)
         "BX_sgd": ("b_sgd_g8", "b_sgd_n64", "b_sgd_dither"),
         "BX": ("b_dither", "b_n64"),
+        "BJ": ("b_g8", "b_n64", "b_dither"),  # round 10: AdamW's dither with the batch, X1 = T(64)/T(256), X2
     }
     for name, cells_x in bx.items():
         if final.get(name) and all(took.get(c) for c in cells_x):
@@ -1357,7 +1369,26 @@ def v3(
         b_out["BC"] = got | {"clipped": {c: v for c, v in b_out["clipped"].items() if "_clip_" in c}}
     for name, sentences in READINGS.items():  # round 9: each new choice's reading, fixed before the runs
         if b_out.get(name) and b_out[name].get("chosen"):
-            b_out[name]["reading"] = sentences.get(b_out[name]["chosen"])
+            chosen = b_out[name]["chosen"]
+            b_out[name]["reading"] = sentences.get(chosen)
+            if (final.get(name) or {}).get("coincides") and chosen in ("replay", final[name]["coincides"]):
+                # round 10: the replay and a rival form that coincide are one class, named together
+                b_out[name]["reading"] = " / ".join(sentences.get(f) or f for f in ("replay", final[name]["coincides"]))
+                b_out[name]["coincide"] = ["replay", final[name]["coincides"]]
+            if (
+                name.startswith("BR")
+                and b_out[name].get("direction") == "faster"
+                and chosen in ("exposure", "mean_step")
+            ):
+                b_out[name]["reading"] = None  # round 10: "where it was" is not read against a resolved speed-up
+                b_out[name]["withheld"] = "the direction is faster"
+    if b_out.get("BD") and b_out.get("BD2"):  # round 10: AdamW's slowdown at the two dither levels (reported)
+        o1, o2 = (b_out[n]["observed"][0] for n in ("BD", "BD2"))
+        b_out["dither_order"] = {
+            "z_.75": o1[0] if o1 else None,
+            "z_.5": o2[0] if o2 else None,
+            "more_at_.75": o1[0] > o2[0] if o1 and o2 and o1[0] and o2[0] else None,
+        }
     absolute = {}  # round 8: absolute take-off times forecast by the replay, against the seed medians (reported)
     for opt, cells_n in (
         ("adamw", {64: "b_n64", 256: "b_g8", 1024: "b_n1024"}),

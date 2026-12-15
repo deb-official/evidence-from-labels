@@ -39,7 +39,8 @@ printed beside p at every level and named as the candidate share.
 
 **Three calls, each on its own evidence** (tally.calls; section 9 gives each its chance table):
 - **N, the headline** (BN under AdamW, BN-SGD under SGD; section 4). Supported if BN chooses a form less steep than
-  the count (flat, root, the replayed curve, or a replay form below the count at N = 64 by more than 1.25) and BN-SGD
+  the count (flat, root, or the replayed curve or a replay form, each below the count at N = 64 by more than 1.25: any
+  form within 1.25 of the count is steep, velocity.steep) and BN-SGD
   chooses flat; "supported, reworded" if BN-SGD chooses its replay form (R0's pooled drag). Read beside it: BN-curve (AdamW's N ratios against the curve the measured noise predicts), K (the paid
   replies seen by take-off, which the exposure laws hold constant and the clock lets grow with N), the matched-exposure
   pairs (BM, BM-SGD) and the rate cross (B-lr, and N = 64 at half the rate).
@@ -55,7 +56,7 @@ printed beside p at every level and named as the candidate share.
 
 | Call | Rows (tally.CALLS), read top down |
 |---|---|
-| N | BN no choice: no call. BN-SGD count: N·p even under SGD, refuted. BN-SGD root: not predicted. BN a replay form at or within 1.25 of the count at N = 64: AdamW not less steep than the count, as its replay forecast. BN-SGD replay (R0's pooled drag; it cannot be chosen when R0 passed): with BN count, AdamW follows N·p and SGD's noise delays take-off as replayed; otherwise **supported, reworded** ("the batch does not enter SGD's mean step; its noise delays take-off by what the replayed steps say"). BN count with BN-SGD flat: AdamW follows N·p, SGD does not. BN count, BN-SGD no choice: AdamW follows N·p, the SGD arm makes no call. BN flat, root, curve or a less steep replay with BN-SGD flat: **supported**. The same, BN-SGD no choice: AdamW only. |
+| N | BN no choice: no call. BN-SGD count: N·p even under SGD, refuted. BN-SGD root: not predicted. BN any chosen form at or within 1.25 of the count at N = 64 (velocity.steep; a replay or the curve): AdamW not less steep than the count, as its replay forecast. BN-SGD replay (R0's pooled drag; it cannot be chosen when R0 passed): with BN count, AdamW follows N·p and SGD's noise delays take-off as replayed; otherwise **supported, reworded** ("the batch does not enter SGD's mean step; its noise delays take-off by what the replayed steps say"). BN count with BN-SGD flat: AdamW follows N·p, SGD does not. BN count, BN-SGD no choice: AdamW follows N·p, the SGD arm makes no call. BN flat, root, curve or a less steep replay with BN-SGD flat: **supported**. The same, BN-SGD no choice: AdamW only. |
 | G | B1 no choice: no call. B1 replay reads as the noise form beyond 1.25 of 1, B1-SGD replay as the clock. B1 noise beyond 1.25 of 1 with B1-SGD clock: AdamW's response set by its noise, **the optimizer decides**; otherwise with that noise form: the SGD arm uninformative. B1 flat, or noise within 1.25, with B1-SGD clock: **the optimizer decides** (AdamW cancels G). The same with B1-SGD flat: G matters under neither. The same otherwise: the SGD arm uninformative. B1 clock: AdamW does not cancel G. B1 count: G follows the count. |
 | Dial | D2c no choice: no call. noise_scale.json's dial_near_np: a description. The clock's class with D2a met: **the clock** (on time if D2b is met, unless D2b is a description, section 3). The clock's class without D2a: ratios off. The N·p class: p enters steeply. Linear. Flat. |
 
@@ -68,8 +69,10 @@ printed beside p at every level and named as the candidate share.
   et al., arXiv 2110.00641, App. C, for policy optimization; McCandlish et al., arXiv 1812.06162). So at a fixed rate it
   feels N not at all when b ≪ N and as N^−1/2 when b ≫ N; with the rate retuned by the square-root rule (Malladi et al.,
   arXiv 2205.10287) the 1/N comes back. In the noise-limited limit with rare paid replies the step goes as
-  √(N·p·(G − 1)/G): exposure with half the exponent. At N = 64, where many updates hold no paid reply and AdamW
-  skips them, its forecast is steeper than that root by the skip factor √((1 − q0(256))/(1 − q0(64))); the claim
+  √(N·p·(G − 1)/G): exposure with half the exponent. At N = 64, where more updates hold no group whose rewards
+  differ (the gate included: grpo.update skips only those) and AdamW takes no step, its forecast is steeper than that
+  root by the skip factor √((1 − q0(256))/(1 − q0(64))), with q0 from R0's replays (family_a prints an upper bound
+  from the passes, clock.equal_groups); the claim
   states AdamW's N curve as the replay forecasts it, not as "a square root at most".
 - In every group with mixed rewards the squared standardized advantages sum to G − 1, whatever the reward (with the
   sample standard deviation this is Σ(r − r̄)² = (G − 1)·s², up to the 1e-4 in the denominator). AdamW's division
@@ -127,9 +130,9 @@ version can run them as they stand, and the tally reads them only if their runs 
 
 **Families and error rates.** Families A and H are each tested at .05, with their tests in a fixed order, a later
 test run only if every earlier one rejected (regime.in_order). D2a, D2b, D2c, D2d, A4b, A4c, B1, BN, BN-curve,
-B1-SGD, BN-SGD, BM, BM-SGD, B-lr, BD, BD-SGD, BD2, BR, BR-SGD, BX, BX-SGD, BC, SGD's absolute times and the replication
+B1-SGD, BN-SGD, BM, BM-SGD, B-lr, BD, BD-SGD, BD2, BR, BR-SGD, BX, BX-SGD, BJ, BC, SGD's absolute times and the replication
 settings' BN, BN-SGD, BM-SGD and SGD absolute times are criteria and choices, judged outside that order, with chance rates recorded in
-advance; each of BD, BD-SGD, BD2, BR, BR-SGD, BX, BX-SGD and BC has its reading for every form fixed here
+advance; each of BD, BD-SGD, BD2, BR, BR-SGD, BX, BX-SGD, BJ and BC has its reading for every form fixed here
 (tally.READINGS).
 
 **Seeds and missing runs.** Family A's statistics use the seeds that every level has finished; the others are listed.
@@ -478,13 +481,16 @@ SGD); the rate cross reads half the rate alone.
     depend on N). If at every size a first-order form lies within 1.25 of the replay's ratio (the point decides, round
     9), the replay confirms it and is not added (velocity.merged): "flat, as the replay confirms". A form that lies
     only inside the replay's interval is reported as not excluded ("the replay does not exclude flat"); both stay.
+    **A rival's number is not a confirmation** (round 10; velocity.RIVALS): a replay nearest a form of another account
+    (the count in BN, BN-SGD, B1, B1-SGD and BC; the credited forms in BD, BD-SGD, BD2, BR, BR-SGD, BX, BX-SGD and BJ)
+    keeps both ("coincides with <form>"), and the tally names the two together if either is chosen.
     R0's outcome sets the wording; for BN and BN-SGD its replay_forms also keep the form (above). B1 choosing "replay" reads as AdamW's measured response (the noise form's row), B1-SGD's
     as the clock's. BM-SGD is a description when BN-SGD holds the replay form (one decision for both).
   - **The forms and their tables, built once.** velocity.final_choices writes every choice's final forms, after the
     merge, into velocity.json's choices, with how the replay entered ("confirms <form>", "none confirmed", "no
     forecast", "velocity not positive", "R0's replay form"), the forms not excluded, and its chance tables
-    (clock.b_chances at the choice's fewest seeds: BN, BN-SGD, B1-SGD, BC and BR-SGD 3, B1, BD, BD-SGD, BD2, BR, BX
-    and BX-SGD 5, BD, BD-SGD, BX and BX-SGD also at 3 for the second cut; log-SD .3 and .45), the N and G calls' chances on those forms, and the
+    (clock.b_chances at the choice's fewest seeds: BN, BN-SGD, B1-SGD, BC and BR-SGD 3, B1, BD, BD-SGD, BD2, BR, BX,
+    BX-SGD and BJ 5, BD, BD-SGD, BR, BX, BX-SGD and BJ also at 3 for the second cut; log-SD .3 and .45), the N and G calls' chances on those forms, and the
     chance that SGD's absolute-time criterion is met when its forecasts are right. The tally chooses among exactly
     these forms.
   - **The dither test, BD and BD-SGD.** b_dither and b_sgd_dither: N = 256 at k_3, each reply's advantage zeroed with
@@ -508,24 +514,40 @@ SGD); the rate cross reads half the rate alone.
     dithered measuring run at .5 is replayed under AdamW. T(dither .5)/T(plain) against BD's forms at z = .5:
     exposure 1, reply-level credited exposure 2, the count's credited exposure at .5 (clock.credited_count), and the
     replay. With BD it gives AdamW's slowdown at two noise levels, which the noise account orders (more at .75) and
-    the exposure account does not (1 at both); the ordering is reported beside the choice.
+    the exposure account does not (1 at both); the ordering is reported beside the choice (tally's dither_order). The
+    credited accounts order the same way, so the ordering parts the noise only from plain exposure.
   - **The ReDit contrast, BR and BR-SGD** (round 9). ReDit (arXiv 2506.18631) adds zero-mean noise to GRPO's rewards
     before the group is standardized and reports faster convergence. b_redit and b_sgd_redit: uniform noise on
     [−.05, .05] on each reward before standardizing (grpo.update's reward_noise, --reward-noise .05; draws seeded per
     update), AdamW 5 seeds, SGD 3. A group whose rewards agree now has advantages from the noise alone, so the noise
     is added where the dither of BD only rescales. The rewarded replies per update do not change, so exposure (under
     SGD the mean step) forecasts T(noise)/T(plain) = 1; the replay of the reward-noise measuring run forecasts its
-    own ratio. BR and BR-SGD choose between the two (merged as above); a description if the replay confirms 1. The
-    direction is reported (tally: "faster" if the ratio's 95% seed interval lies below 1, "slower" above 1, else not
-    resolved); ReDit's speed-up is a ratio below 1. The logged mixed-group share stays the rewards' own (grpo.update).
+    own ratio. **Round 10: the credited forms.** A group whose replies are all paid gets advantages from the noise, so
+    its paid replies are credited where plain GRPO gives them none: reply-level credited exposure forecasts
+    E[m·1{m < 8}]/E[m] and the count's P(1 ≤ m ≤ 7)/P(m ≥ 1), m the paid replies in a group of 8, from the k_3 pass
+    samples (clock.noise_credited; below 1, ReDit's direction). BR and BR-SGD are three-way: a credited form faster,
+    exposure (the mean step) 1, the noise account's replay (merged as above). A description only if the replay
+    confirms 1 and every form lies within 1.25 of 1. The direction is reported (tally: "faster" if the ratio's 95%
+    seed interval lies below 1, "slower" above 1, else not resolved); ReDit's speed-up is a ratio below 1, and
+    exposure's sentence is not read when the direction is "faster". The direction rule's power (development's toy:
+    "faster" at a true ratio of .7 about a third of the time at 5 against 5 seeds) is printed beside it, so that "not
+    resolved" is never read as "no speed-up". The logged mixed-group share stays the rewards' own (grpo.update).
   - **The dither beside the batch, BX-SGD and BX** (round 9). At z = .75 the dithered N = 256 run has about N = 64's
     noise at N = 256's rewarded replies. Under SGD, (T(64)/T(256), T(dither)/T(256)) is one choice, BX-SGD: the
     noise account forecasts the replays' pair (R0's pooled ρ_64 and BD-SGD's replay), reply-level exposure (4, 1),
     reply-level credited exposure (4, 4). It is the design's test of a drag at fixed exposure. Under AdamW, BX reads
-    T(64)/T(dither): the skip factor √((1 − q0(256))/(1 − q0(64))) with R0's q0 (1.53 on development's skip rates),
+    T(64)/T(dither): the skip factor √((1 − q0(256))/(1 − q0(64))) with R0's q0,
     exposure 4, reply-level credited exposure 1, the count's credited 4/its factor, and the replay
     V_roll(dithered)/V_roll(64). Xia et al. (arXiv 2612.11064) used a dither
-    for forgetting with Adam's second moment frozen; here the moment is live and SGD is the control.
+    for forgetting with Adam's second moment frozen; here the moment is live and SGD is the control. BX-SGD also
+    carries the count's credited pair (4, its factor).
+  - **AdamW's dither read with the batch, BJ** (round 10). As BX-SGD under SGD: (T(64)/T(256), T(dither)/T(256)) is
+    one choice over b_g8, b_n64 and b_dither (5 seeds each, no new runs): exposure (4, 1), reply-level credited (4, 4),
+    the count's credited (4, its factor), and the replays' pair (BN's N = 64 replay, with its skips, and BD's
+    replay). Every exposure account puts the first key at 4 and the noise account near the b-curve; the second then
+    parts the exposure accounts. It is AdamW's reading of the dither; BD, BD2 and BX are reported beside it. On
+    development-like counts BD alone names the noise account in .25 to .59 of experiments where it is true, BJ in .97
+    to 1.00 (log-SD .3; a toy through clock.b_chances, to be printed from the predictions).
   - **The binding clip, BC.** b_sgd_clip_x8 and _x32: plain SGD clipped at half the k_3 N = 256 measuring run's median
     gradient norm, at twice SGD's rate in force (clock.sgd_rate's clip and clip_rate, so that a typical clipped step at
     N = 256 has the unclipped step's size), 3 seeds at N = 64 and 256. T(64)/T(256) against flat, root, the count and
@@ -635,7 +657,10 @@ the same locked code (scripts/v3_runs.py's REPLICATIONS names both):
   as in section 4) and `noise-scale` on all of them.
 - **Replays and R0.** The k_3 measuring runs at G = 8 with 8, 32 and 128 items, replayed under both optimizers, then
   `python -m evidence.velocity scope --reduced` (R0 and the N forecasts only; velocity.final_choices keeps BN and
-  BN-SGD), written to the setting's velocity.json, with R0's outcome recorded here.
+  BN-SGD, their forms, merge and chance tables on N = 64 alone, the one size the runs read; round 10), written to the
+  setting's velocity.json, with R0's outcome recorded here. At 3 seeds on one size a supported call is called .79 to
+  .89 of the time when it is true (log-SD .3; .63 to .78 at .45), against .99 in the first setting; the predictions
+  print the setting's own. BN-curve is read on N = 64.
 - **The runs** (runs_hatexplain.tsv and runs_llama.tsv, scripts/v3_runs.py's template_second; named with the first
   setting's cells), 3 seeds each, 450 updates: the k_3 base under AdamW (G = 8, 32 items) and under SGD, N = 64
   (G = 8, 8 items) under both, and SGD's matched cell at k_m (b_sgd_m): 15 per setting.
