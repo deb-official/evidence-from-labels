@@ -39,6 +39,14 @@ def ratios(times: Mapping, order: Sequence, base) -> list[float | None]:
 RATIO_DRAWS = 10_000
 
 
+def alike(a: Mapping | None, b: Mapping | None, keys: Sequence[str]) -> bool:
+    """Two forms within velocity.MERGE_FACTOR of each other at every key (round 11); False where a value is missing."""
+    from evidence.velocity import MERGE_FACTOR
+
+    pairs = [((a or {}).get(k), (b or {}).get(k)) for k in keys]
+    return bool(pairs) and all(x and y and abs(math.log(x / y)) <= math.log(MERGE_FACTOR) for x, y in pairs)
+
+
 def curve_met(within: Sequence[bool]) -> bool | None:
     """BN-curve's verdict: both of AdamW's N ratios (64 and 1024, in every setting) within the factor; None, no
     verdict, where one was not run (N = 1024 cut)."""
@@ -71,6 +79,7 @@ def ratio_intervals(times: Mapping, order: Sequence, base, seed: str, draws: int
     return out
 
 
+N_FIT = 256  # the N cell that SGD's fitted and carried baselines are fitted on (round 11)
 HORIZON = 450  # the runs' last update: a censored median is at least this
 
 
@@ -876,7 +885,12 @@ CALLS = {  # section 1's three calls, each on its own evidence
         "adamw_exposure": "AdamW follows N·p (the count), SGD does not",
         "adamw_exposure_only": "AdamW follows N·p (the count); the SGD arm makes no call",
         "sgd_exposure": "the take-off follows N·p even under plain SGD: refuted",
-        "sgd_root": "plain SGD feels N through a root: not predicted",
+        "sgd_root": "plain SGD feels N through a root: not predicted by the mean step (a time that counts only the "
+        "updates holding a rewarded reply would look like this)",
+        "sgd_coincident": "the count's form and SGD's replayed form coincide over the batches run: no call "
+        "between them",
+        "supported_no_split": "SGD ignores the replies per update and AdamW feels them less steeply than N·p, but "
+        "AdamW's own forecast is within 1.25 of flat: these batches cannot tell the two optimizers apart",
         "adamw_only": "AdamW does not follow N·p; the SGD arm makes no call",
         "adamw_steep": "AdamW's chosen form is at least as steep in N as N·p at N = 64: AdamW does not feel the batch "
         "less steeply than the count; SGD ignores the batch",
@@ -906,6 +920,12 @@ CALLS = {  # section 1's three calls, each on its own evidence
         "description": "the corrected clock is within 1.5 of an N·p law at the rarest level: the dial is a description",
         "no_call": "no call (D2c made no choice)",
     },
+    "when": {  # round 11: the third headline call; the dial is a criterion since
+        "on_time": "SGD's take-offs come when the starting model forecasts, with no fitted constant (each batch's "
+        "within 1.5)",
+        "missed": "SGD's take-offs do not all come within 1.5 of the forecast",
+        "no_call": "no call (a batch's forecast or runs are missing)",
+    },
 }
 
 
@@ -922,13 +942,19 @@ def calls(
     d2b_description: bool | None = None,
     r0_sgd: str | None = None,
     bn_steep: bool = False,
+    sgd_coincides: bool = False,
+    adamw_flat: bool = False,
+    when_met: bool | None = None,
 ) -> dict:
     """Section 1's three calls, each read on its own evidence: N (BN, BN-SGD) is the headline; G (B1, B1-SGD); the
     dial (D2a, D2c; "on time" if D2b is met as well). Round 6: B1's noise form reads "cancels" only if g_cancels
     (noise_scale: both ratios within 1.25 of 1); the dial is a description if dial_near_np; "on time" is not read if
     d2b_description (D2b's target lacks the noise factor that the corrected clock carries). Since the code check:
     bn_steep (BN chose a replay at least as steep as the count at N = 64) gives its own row; r0_sgd is R0's outcome
-    under SGD, and BN-SGD cannot choose its replay when R0 passed (the pooled ρ then merges into flat)."""
+    under SGD, and BN-SGD cannot choose its replay when R0 passed (the pooled ρ then merges into flat). Round 11:
+    sgd_coincides, SGD's replayed form lies within 1.25 of the count at every batch that ran (one N cell cut), so
+    neither is called over the other; adamw_flat, AdamW's own N forecast is within 1.25 of flat, so "supported" shows
+    no split; "when", SGD's absolute times (absolute_sgd's met), is a call, and the dial is read as a criterion."""
     from evidence.clock import SUBLINEAR
 
     if b1_form == "replay":  # round 8: AdamW's replayed G ratios, read as its measured response (not a cancellation:
@@ -937,6 +963,8 @@ def calls(
         b1_sgd = "clock"
     if bn_form is None:
         n = "no_call"
+    elif sgd_coincides and bn_sgd in ("count", "replay"):
+        n = "sgd_coincident"
     elif bn_sgd == "count":
         n = "sgd_exposure"
     elif bn_sgd == "root":
@@ -950,7 +978,7 @@ def calls(
     elif bn_form == "count":
         n = "adamw_exposure" if bn_sgd == "flat" else "adamw_exposure_only"
     else:
-        n = "supported" if bn_sgd == "flat" else "adamw_only"
+        n = ("supported_no_split" if adamw_flat else "supported") if bn_sgd == "flat" else "adamw_only"
     if b1_form is None:
         g = "no_call"
     elif b1_form == "noise" and g_cancels is False:  # the noise form far from 1: not a cancellation
@@ -967,6 +995,7 @@ def calls(
         d = "clock" if d2a_met else "ratios_off"
     else:
         d = {"np": "steep"}.get(d2c, d2c)
+    w = "no_call" if when_met is None else "on_time" if when_met else "missed"
     return {
         "N": {"row": n, "called": CALLS["N"][n], "inputs": [bn_form, bn_sgd]},
         "G": {"row": g, "called": CALLS["G"][g], "inputs": [b1_form, b1_sgd, g_cancels]},
@@ -977,7 +1006,43 @@ def calls(
             "on_time": bool(d2b_met) if d == "clock" and not d2b_description else None,
             "inputs": [d2a_met, d2c, d2b_met, dial_near_np, d2b_description],
         },
+        "when": {"row": w, "called": CALLS["when"][w], "inputs": [when_met]},
     }
+
+
+def baselines(
+    observed: Mapping[int, float],
+    forecast: Mapping[int, float],
+    tau: float | None = None,
+    rate: float | None = None,
+    carried: Mapping | None = None,
+) -> dict:
+    """SGD's absolute times against forecasts that need a run (round 11): observed and forecast take-offs by N. "fit":
+    one constant fitted on this setting's own N = 256 cell, and no batch effect (Heckel et al.'s and Mroueh's time,
+    whose step constant is free), scored on the other cells. Carried from the first setting's N = 256 cell, scored on
+    every cell: its updates per unit of the clock's time tau ("carried"), and the same scaled by the SGD rates'
+    ratio, as the first-order step scales ("carried_rate"). Each row: the summed squared log errors of the baseline
+    and of the replay over the cells scored, and whether the replay's is smaller. A censored median is an infinite
+    error; where both are infinite the replay is not better."""
+
+    def row(times: Mapping[int, float]) -> dict:
+        def loss(f: Mapping[int, float]) -> float:
+            return sum(math.log(observed[n] / f[n]) ** 2 for n in times)
+
+        own, theirs = loss(forecast), loss(times)
+        return {"times": dict(times), "loss": theirs, "replay_loss": own, "replay_better": own < theirs}
+
+    out: dict = {}
+    cells = [n for n in sorted(observed) if n in forecast]
+    others = [n for n in cells if n != N_FIT]
+    if others and math.isfinite(observed.get(N_FIT, math.inf)):
+        out["fit"] = row(dict.fromkeys(others, observed[N_FIT]))
+    if carried and cells and tau and math.isfinite(tau):
+        per = carried["updates_per_unit"]
+        out["carried"] = row(dict.fromkeys(cells, per * tau))
+        if rate and carried.get("rate"):
+            out["carried_rate"] = row(dict.fromkeys(cells, per * tau * carried["rate"] / rate))
+    return out
 
 
 def per_level(pred: Mapping, k: int) -> Mapping:
@@ -994,6 +1059,7 @@ def v3(
     fd: Mapping | None = None,
     noise: Mapping | None = None,
     scope: Mapping | None = None,
+    carried: Mapping | None = None,
 ) -> dict:
     """Every v3 tally from the finished runs, against the predictions commit (fa, fc, fd: clock.family_a, family_c,
     family_d). Family A: per level and seed the dev quote F1 and the paid share's take-off; A1 to A4 in their order
@@ -1003,7 +1069,8 @@ def v3(
     commit says so) and D3-b. Family D and O4 on the dev quote F1. A cell with no finished run is left out of what
     needs it. scope: R0 and the forecasts (velocity scope, predictions/velocity.json): AdamW's replayed N forecast is
     BN-curve's target, and every family B choice reads its final forms from its "choices" (velocity.final_choices),
-    whose chance tables cover them; without it (development) the first-order forms."""
+    whose chance tables cover them; without it (development) the first-order forms. carried (a replication setting):
+    the first setting's absolute_sgd["constant"], for SGD's carried baselines (round 11)."""
     from evidence import curve, regime
     from evidence.velocity import DITHER, REWARD_NOISE, steep
 
@@ -1055,6 +1122,7 @@ def v3(
             "D2a": d2a(take_c, (noise or {}).get("dial_clock") or fa["ratios_tau_log"], page_p),
             "D2b": d2b(take_c, {k: per_level(fa, k)["tau_log_no_gate"] for k in levels}),
             "c_dial": c_dial(take_c, tau),
+            "published_rarity": fa.get("published_rarity"),  # round 11: beside D2c's forms, never scored
             "D2c": d2c(take_c, {**fa["d2c_forms"], **({"clock": noise["dial_clock"]} if noise else {})}),
             "onset": {k: {s: onsets[k][s] for s in common} for k in levels},  # the second outcome (Lyu et al.'s)
             "D2c_onset": d2c({k: {s: onsets[k][s] for s in common} for k in levels}, fa["d2c_onset_forms"]),
@@ -1417,7 +1485,23 @@ def v3(
         "cells": judged,
         "met": all(r.get("within_1.5") for r in rows_sgd) if all(rows_sgd) else None,
         "chance_if_right": (final.get("absolute_sgd") or {}).get("chance_if_right"),
+        "chance_if_early": (final.get("absolute_sgd") or {}).get("chance_if_early"),
     }
+    timed = {n: r for n, r in zip(judged, rows_sgd, strict=True) if r and not isinstance(r["forecast"], str)}
+    tau_3 = per_level(fa, fa["levels"][2]).get("tau_log")
+    rate_sgd = (fcast.get("rates") or {}).get("sgd")
+    b_out["absolute_sgd"]["baselines"] = baselines(  # round 11: what one pilot run, or the first setting's, would say
+        {n: r["observed"] for n, r in timed.items()},
+        {n: r["forecast"] for n, r in timed.items()},
+        tau_3,
+        rate_sgd,
+        carried,
+    )
+    if N_FIT in timed and tau_3 and math.isfinite(tau_3) and math.isfinite(timed[N_FIT]["observed"]):
+        b_out["absolute_sgd"]["constant"] = {  # what a replication setting's tally carries (--first)
+            "updates_per_unit": timed[N_FIT]["observed"] / tau_3,
+            "rate": rate_sgd,
+        }
     if took.get("b_lr_half") or took.get("b_lr_twice"):  # the rate cross: T(rate)/T(5e-5) at k_3, N = 256
         lr_t = {1: took["b_g8"]}
         lr_t |= {0: took["b_lr_half"]} if took.get("b_lr_half") else {}
@@ -1451,6 +1535,9 @@ def v3(
     out["family_b"] = b_out
     bn_chosen = (b_out.get("BN") or {}).get("chosen")
     bn_forms = (final.get("BN") or {}).get("forms") or fb.get("n_forms") or {}
+    sgd_forms = (final.get("BN_sgd") or {}).get("forms") or {}
+    sgd_keys = [f"N{n}" for n in (b_out.get("BN_sgd") or {}).get("N") or ()]
+    target_n = forecast if replayed else (noise or {}).get("curve") or {}
     out["calls"] = calls(
         (a_out.get("D2a") or {}).get("met"),
         (a_out.get("D2c") or {}).get("chosen"),
@@ -1464,6 +1551,9 @@ def v3(
         (noise or {}).get("d2b_description"),
         r0_sgd=((scope or {}).get("sgd") or {}).get("outcome"),
         bn_steep=bn_chosen not in (None, "count") and steep(bn_forms.get(bn_chosen) or {}),
+        sgd_coincides=alike(sgd_forms.get("count"), sgd_forms.get("replay"), sgd_keys),
+        adamw_flat=alike(target_n, {"N64": 1.0, "N1024": 1.0}, ("N64", "N1024")),
+        when_met=(b_out.get("absolute_sgd") or {}).get("met"),
     )
 
     # family C (not run in v3 as cut; read if its runs and predictions exist)
@@ -1536,9 +1626,15 @@ def main(argv: list[str] | None = None) -> None:
         default="toxicspans",
         help="a replication setting (section 4b): runs_<setting>.tsv against predictions/<setting>/",
     )
+    ap.add_argument("--first", type=Path, help="a replication setting: the first setting's tally, for SGD's baselines")
     a = ap.parse_args(argv)
     lock = a.protocol / "lock.json"
     second = a.setting != "toxicspans"
+    carried = None
+    if second and a.first is None:
+        ap.error("--setting hatexplain or llama needs --first, the first setting's tally (SGD's carried baselines)")
+    if second:
+        carried = (json.loads(a.first.read_text())["family_b"].get("absolute_sgd") or {}).get("constant")
     planned = a.protocol / (f"runs_{a.setting}.tsv" if second else "runs.tsv")
     where = a.protocol / "predictions" / (a.setting if second else "")
     named = {"planned": predict.check_named(lock, planned)}
@@ -1558,7 +1654,9 @@ def main(argv: list[str] | None = None) -> None:
     if (path := where / "velocity.json").exists():  # R0's file (step 2d)
         named["velocity"] = predict.check_named(lock, path)
         scope = json.loads(path.read_text())
-    got = v3(planned, a.runs, predict.allowed_codes(lock, a.codes), preds["a"], preds["c"], preds["d"], noise, scope)
+    got = v3(
+        planned, a.runs, predict.allowed_codes(lock, a.codes), preds["a"], preds["c"], preds["d"], noise, scope, carried
+    )
     got["inputs"] = named
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(json.dumps(got, indent=1, default=str) + "\n")

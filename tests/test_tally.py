@@ -367,6 +367,7 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
     assert fb_f["BN_sgd"]["chances"] == scope["choices"]["BN_sgd"]["chances"]  # the table covers the forms chosen among
     assert fb_f["BM_sgd"]["chosen"] is None and fb_f["BM_sgd"]["description"]  # R0's drag a BN-SGD form: one decision
     assert "within_1.5" in fb_f["absolute"]["sgd_N64"]
+    assert fb_f["absolute_sgd"]["met"] is None and fb_f["absolute_sgd"]["baselines"] == {}  # N = 1024 not run
     assert fb_f["BR"]["description"] and fb_f["BR"]["direction"] == "slower"  # ReDit's lever, slower here (40 vs 20)
     assert fb_f["absolute"]["sgd_N256"]["forecast"] == "no take-off" and "censored" in fb_f["absolute"]["sgd_N256"]
     c = got["family_c"]
@@ -436,6 +437,37 @@ def test_the_three_calls_follow_section_1():
     assert c(True, "log", True, None, None, None, None, dial_near_np=True)["dial"]["row"] == "description"
     late = c(True, "log", True, None, None, None, None, d2b_description=True)["dial"]
     assert late["row"] == "clock" and late["on_time"] is None  # D2b's target lacks the noise factor
+
+
+def test_round_11_s_calls_the_split_the_coincidence_and_when():
+    c = tally.calls
+    base = (True, "log", None, "flat", None)
+    assert c(*base, "curve", "flat", adamw_flat=True)["N"]["row"] == "supported_no_split"
+    assert c(*base, "count", "flat", adamw_flat=True)["N"]["row"] == "adamw_exposure"  # only where it was supported
+    for form in ("count", "replay"):  # one N cell cut and the two forms alike: neither is called over the other
+        assert c(*base, "curve", form, sgd_coincides=True)["N"]["row"] == "sgd_coincident"
+    assert c(*base, "curve", "flat", sgd_coincides=True)["N"]["row"] == "supported"
+    rows = [c(*base, None, None, when_met=m)["when"]["row"] for m in (True, False, None)]
+    assert rows == ["on_time", "missed", "no_call"]
+    assert tally.alike({"N64": 4.0}, {"N64": 3.5}, ["N64"]) and not tally.alike({"N64": 4.0}, {"N64": 3.0}, ["N64"])
+    both = ["N64", "N1024"]
+    assert not tally.alike({"N64": 4.0, "N1024": 0.25}, {"N64": 3.9, "N1024": 0.85}, both)  # N = 1024 parts them
+    assert not tally.alike({"N64": 4.0}, None, ["N64"]) and not tally.alike({}, {}, [])
+
+
+def test_sgd_s_absolute_times_against_what_a_run_would_say():
+    inf = math.inf
+    drag = {64: 200.0, 256: 110.0, 1024: 100.0}  # the replay forecasts a drag at N = 64, and the runs follow it
+    got = tally.baselines(drag, {64: 190.0, 256: 100.0, 1024: 95.0})
+    assert set(got) == {"fit"} and got["fit"]["times"] == {64: 110.0, 1024: 110.0} and got["fit"]["replay_better"]
+    flat = tally.baselines({64: 100.0, 256: 100.0, 1024: 100.0}, {64: 70.0, 256: 70.0, 1024: 70.0})
+    assert not flat["fit"]["replay_better"]  # an early forecast loses to one pilot run where the batch does nothing
+    moved = tally.baselines(drag, drag, 10.0, 0.2, {"updates_per_unit": 5.0, "rate": 0.4})
+    assert moved["carried"]["times"] == {64: 50.0, 256: 50.0, 1024: 50.0} and moved["carried"]["replay_better"]
+    assert moved["carried_rate"]["times"][256] == 100.0  # half the rate, twice the updates
+    late = tally.baselines({64: inf, 256: 100.0}, {64: 120.0, 256: 100.0})
+    assert late["fit"]["loss"] == inf and not late["fit"]["replay_better"]  # censored: no one is nearer
+    assert "fit" not in tally.baselines({64: 90.0, 256: inf}, drag) and tally.baselines({}, {}) == {}
 
 
 def test_the_clipped_share_reads_the_run_s_own_clip(tmp_path):

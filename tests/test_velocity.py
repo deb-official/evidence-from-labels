@@ -537,3 +537,12 @@ def test_scope_writes_the_choices_and_refuses_a_missing_forecast_or_a_wrong_prob
         scope(files, probe=wrong)
     assert velocity.base_cell(reps[0], 16) and not velocity.base_cell(reps[-1], 16)  # the clipped replay is not a base
     assert not velocity.base_cell(reps[-3], 16)  # nor the dithered one
+
+
+def test_the_absolute_times_chance_counts_the_censoring_and_an_early_forecast():
+    free = velocity.absolute_chance()
+    assert velocity.absolute_chance(forecasts=(50, 50, 50)) == pytest.approx(free)  # far from every horizon
+    late = velocity.absolute_chance(forecasts=(50, 50, 230))  # N = 1024 ends at 250
+    assert late < free - 0.1 and velocity.absolute_chance(forecasts=(50, 50, 300)) < 0.35
+    assert free > velocity.absolute_chance(late=1.15) > velocity.absolute_chance(late=1.3) > 0.4
+    assert velocity.absolute_chance(late=1.5) < 0.2  # a forecast early by the bar itself

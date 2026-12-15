@@ -18,8 +18,9 @@ updates per unit is the one constant, fitted on development data, and only D2b's
 from __future__ import annotations
 
 import hashlib
+import itertools
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 import numpy as np
 
@@ -878,6 +879,10 @@ def family_a(task: str, files: Sequence, L: int, out=None) -> dict:
         "flat": [1.0] * len(taus),
     }
     result["d2c_forms"] = forms
+    result["published_rarity"] = published_rarity(  # round 11: beside D2c's forms, never scored
+        [list(result["per_level"][k]["item_gaps"].values()) for k in chosen["levels"]],
+        [paid_share[k] for k in chosen["levels"]],
+    )
     if "family_b" in result and k_match is not None:  # the matched-exposure pair and the rate cross (family B)
         k3 = chosen["levels"][2]
         t_m, t_3 = result["per_level"][k_match]["tau_log"], result["per_level"][k3]["tau_log"]
@@ -1236,6 +1241,49 @@ def noise_credited(paid: Sequence[int], of: int, g: int = K) -> dict[str, float 
     if win == 0:
         return {"credited_reply": None, "credited_count": None}
     return {"credited_reply": credited_m / mean_m, "credited_count": mixed / win}
+
+
+def group_weight(p: float, g: int | None = K) -> float:
+    """The rate at which GRPO's expected standardized step raises a prompt's log-odds at success rate p, in units of
+    its step constant: E[√(m(g − m))]/(g·p(1 − p)), m ~ Bin(g, p) (Okonkwo et al., arXiv 2609.38018, Prop. 1, on the
+    log-odds); g None: the limit of many replies, 1/√(p(1 − p)), Heckel et al.'s GRPO weight (arXiv 2602.11128, Prop.
+    3). Rare prompts: √(g − 1), a constant, at a finite group; 1/√p, growing, in the limit."""
+    if g is None:
+        return 1 / math.sqrt(p * (1 - p))
+    e = sum(math.comb(g, m) * p**m * (1 - p) ** (g - m) * math.sqrt(m * (g - m)) for m in range(1, g))
+    return e / (g * p * (1 - p))
+
+
+def published_rarity(gaps: Sequence[Sequence[float]], paid: Sequence[float], g: int = K) -> dict[str, list | None]:
+    """Round 11: what published accounts forecast for the dial's ratios to the densest level, printed beside D2c's
+    forms and never scored. gaps: each level's item gaps, a prompt's start being log-odds −gap; paid: its sampled paid
+    share. Heckel et al.'s time to .5 under their GRPO weight (an arcsine), run per prompt (the median over the
+    prompts not yet there) and pooled (the level's paid share as one prompt), the latter also with RLOO's weight (the
+    log-odds, as Mroueh, arXiv 2503.06639) and with the weight of a group of g; and the exponent that Razin et al.'s
+    lower bound allows (arXiv 2503.15477, Thm. 1), (p(1 − p))^(−1/3)."""
+
+    def arcsine(p: float) -> float:
+        return 2 * (math.asin(math.sqrt(0.5)) - math.asin(math.sqrt(p)))
+
+    def finite(p: float) -> float:
+        x = np.linspace(math.log(p / (1 - p)), 0.0, 801)
+        y = [1 / group_weight(1 / (1 + math.exp(-v)), g) for v in x]
+        return float(sum((a + b) / 2 * (x[1] - x[0]) for a, b in itertools.pairwise(y)))
+
+    def ratios(times: list) -> list | None:
+        return [t / times[-1] for t in times] if all(t is not None and 0 < t < math.inf for t in times) else None
+
+    def pooled(f: Callable[[float], float]) -> list | None:
+        return ratios([f(p) for p in paid]) if all(0 < p < 0.5 for p in paid) else None
+
+    each = [[arcsine(1 / (1 + math.exp(min(v, 700.0)))) for v in level if v > 0] for level in gaps]
+    return {
+        "heckel_grpo_per_prompt": ratios([float(np.median(v)) if v else None for v in each]),
+        "heckel_grpo_pooled": pooled(arcsine),
+        "log_odds_pooled": pooled(lambda p: -math.log(p / (1 - p))),
+        "finite_group_pooled": pooled(finite),
+        "razin_bound_exponent": pooled(lambda p: (p * (1 - p)) ** (-1 / 3)),
+    }
 
 
 def equal_groups(passes: Sequence[int], paid: Sequence[int], of: int, g: int = K) -> dict[str, float] | None:

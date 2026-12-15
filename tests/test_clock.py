@@ -619,3 +619,16 @@ def test_noise_scale_reads_every_measuring_cell(tmp_path):
     (folders[1] / "noise.json").write_text(json.dumps(exact_summary(-1.0, 2048.0, 256)))
     worse = clock.noise_scale(folders, fa)
     assert worse["levels"]["1"]["b"] == math.inf and worse["dial_clock"] is None and "[1]" in worse["fallback"]
+
+
+def test_the_published_rarity_forecasts():
+    rare = [clock.group_weight(p) for p in (1e-6, 1e-4)]
+    assert rare == pytest.approx([math.sqrt(7)] * 2, rel=1e-3)  # a finite group: a constant log-odds rate while rare
+    assert clock.group_weight(1e-4, None) == pytest.approx(100, rel=1e-3)  # the limit of many replies: it grows
+    assert clock.group_weight(0.3, 400) == pytest.approx(clock.group_weight(0.3, None), rel=0.01)
+    got = clock.published_rarity([[-1.0, 25.0, 30.0], [5.0, 6.0, 7.0]], [0.01, 0.1])
+    assert got["log_odds_pooled"] == pytest.approx([math.log(99) / math.log(9), 1.0])
+    assert got["heckel_grpo_per_prompt"][0] < 1.15  # run per prompt, a rare start costs almost nothing
+    assert 1 < got["heckel_grpo_pooled"][0] < got["finite_group_pooled"][0]
+    assert got["razin_bound_exponent"][0] == pytest.approx((0.0099 / 0.09) ** (-1 / 3))
+    assert clock.published_rarity([[], [1.0]], [0.0, 0.1]) == dict.fromkeys(got)  # nothing to time: no forecast

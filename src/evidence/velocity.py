@@ -832,14 +832,30 @@ def steep(form: dict) -> bool:
 ABSOLUTE_FACTOR = 1.5  # SGD's absolute times, a criterion since round 9: each N cell within this factor
 
 
-def absolute_chance(seeds: Sequence[int] = (5, 5, 3), sd: float = 0.3, sims: int = 200_000, seed: int = 20261214):
-    """The chance that SGD's absolute-time criterion is met when the forecasts are right: every N cell's seed-median
-    take-off within ABSOLUTE_FACTOR of its forecast, each run log-normal about it with log-SD sd (N = 64, 256 and 1024
-    at their seeds)."""
+ABSOLUTE_HORIZONS = (450, 450, 250)  # the last updates of the N = 64, 256 and 1024 cells, in every setting
+
+
+def absolute_chance(
+    seeds: Sequence[int] = (5, 5, 3),
+    sd: float = 0.3,
+    sims: int = 200_000,
+    seed: int = 20261214,
+    forecasts: Sequence[float] | None = None,
+    horizons: Sequence[float] = ABSOLUTE_HORIZONS,
+    late: float = 1.0,
+) -> float:
+    """The chance that SGD's absolute times are met: every N cell's seed-median take-off within ABSOLUTE_FACTOR of its
+    forecast, each run log-normal about `late` times the forecast with log-SD sd (N = 64, 256 and 1024 at their
+    seeds). late 1: the forecasts are right; above 1: they run early by that factor (round 11). forecasts, in
+    updates: a run past its cell's horizon is censored, and a censored median does not meet the bar; None leaves the
+    censoring out."""
     rng = np.random.default_rng(seed)
     ok = np.ones(sims, dtype=bool)
-    for s in seeds:
-        ok &= np.abs(np.median(rng.normal(0, sd, (sims, s)), axis=1)) <= math.log(ABSOLUTE_FACTOR)
+    for i, s in enumerate(seeds):
+        z = math.log(late) + rng.normal(0, sd, (sims, s))
+        if forecasts is not None:
+            z = np.where(z > math.log(horizons[i] / forecasts[i]), np.inf, z)
+        ok &= np.abs(np.median(z, axis=1)) <= math.log(ABSOLUTE_FACTOR)
     return float(ok.mean())
 
 
@@ -973,10 +989,17 @@ def final_choices(
             "chances": {label: b_chances(table, seeds=s, sd=sd) if len(table) > 1 else None for label, s, sd in sds},
         }
     out["calls"] = call_chances(out)
+    stated = [(sg.get("absolute") or {}).get(f"N{n}") for n in (64, 256, 1024)]
+    times = stated if all(isinstance(t, (int, float)) for t in stated) else None  # else "no take-off", or none read
     out["absolute_sgd"] = {  # every setting: N = 64 and 256 at 5 seeds, 1024 at 3 (section 4b from round 10)
         "factor": ABSOLUTE_FACTOR,
         "cells": [64, 256, 1024],
-        "chance_if_right": {str(sd): absolute_chance(sd=sd) for sd in (B_SD, WIDE_SD)},
+        "horizons": list(ABSOLUTE_HORIZONS),
+        "chance_if_right": {str(sd): absolute_chance(sd=sd, forecasts=times) for sd in (B_SD, WIDE_SD)},
+        "chance_if_early": {  # round 11: the forecasts early by these factors (the median-gap form may be, by 1.5)
+            str(late): {str(sd): absolute_chance(sd=sd, forecasts=times, late=late) for sd in (B_SD, WIDE_SD)}
+            for late in (1.15, 1.3, 1.5)
+        },
     }
     return out
 
