@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import math
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -297,7 +298,7 @@ def rollout(
     mean over the items, and the linear part is q·shadow. Gives {"marks", "change", "linear", "start", "steps_taken",
     "items", "final"} (items: each item's change at the last mark; with a read of two columns, item_margins', the first
     gives all of these, and the second "margins", each item's change at the last mark, and "margin_change", their mean
-    per mark; final: the shadow at the last update, not for
+    per mark; "items_at" and "margins_at", every mark's; final: the shadow at the last update, not for
     JSON)."""
     dev = q[0].device
     shadow = [torch.nn.Parameter(torch.zeros_like(s, dtype=torch.float32, device=dev)) for s in shapes]
@@ -324,16 +325,19 @@ def rollout(
             moved = np.atleast_1d(read(now)) - at0
             if both:
                 out["margins"] = moved[:, 1].tolist()
+                out.setdefault("margins_at", []).append(out["margins"])
                 out.setdefault("margin_change", []).append(float(np.mean(moved[:, 1])))
                 moved = moved[:, 0]
             out["change"].append(float(np.mean(moved)))
             out["items"] = moved.tolist()
+            out.setdefault("items_at", []).append(out["items"])
             out["linear"].append(float(sum((a * b).sum() for a, b in zip(q, now, strict=True))))
     out["final"] = [s.detach().clone() for s in shadow]
     return out
 
 
 SEGMENT = 64  # every cell is read at 64 updates; a 256-update cell is four replays of 64 (round 6's check)
+JACK_MARKS = 4  # the jackknife's replicates read the items' paths at this many marks
 SHARE_MARKS = (16, 32, 64)  # the drag's share is printed at these counts (the premise)
 
 
@@ -361,9 +365,10 @@ def replay_cell(
     per = SEGMENT // blocks
     start = read([torch.zeros_like(s, dtype=torch.float32, device=q[0].device) for s in shapes])
     full = [rollout(read, shapes, g, optimizer, lr, clip, q, marks_of(SEGMENT, blocks), start=start) for g in runs]
+    rep_marks = marks_of(SEGMENT - per, JACK_MARKS)
     reps = [
         [
-            rollout(read, shapes, g, optimizer, lr, clip, q, skip=range(j * per, (j + 1) * per), start=start)
+            rollout(read, shapes, g, optimizer, lr, clip, q, rep_marks, range(j * per, (j + 1) * per), start)
             for g in runs
         ]
         for j in range(blocks)
@@ -375,11 +380,19 @@ def replay_cell(
 
     both = np.ndim(start) == 2
     margins = {}
+
+    def path(rolled: list[dict], marks: Sequence[int], *what: str) -> dict:  # per item, the change at each mark
+        return {"marks": list(marks)} | {
+            w: np.mean([r[f"{w}_at"] for r in rolled], axis=0).T.tolist() for w in what if f"{w}_at" in rolled[0]
+        }
+
     if both:  # each item's margin, its velocity and replicates, as v_items
         margins = {
             "v_margins": each(full, SEGMENT, "margins"),
             "v_margins_jack": [each(rep, n_left, "margins") for rep in reps],
             "start_margins": np.asarray(start)[:, 1],
+            "path": path(full, marks_of(SEGMENT, blocks), "items", "margins"),
+            "path_jack": [path(rep, rep_marks, "margins") for rep in reps],
         }
 
     def mean(xs) -> float:
@@ -410,10 +423,63 @@ def replay_cell(
         "shares": shares,
         "q0": 1 - taken / len(grads),
         "start": float(np.mean(np.asarray(start)[:, 0] if both else start)),
-        "replay": [{k: v for k, v in r.items() if k not in ("final", "items", "margins")} for r in full],
+        "replay": [
+            {k: v for k, v in r.items() if k not in ("final", "items", "margins", "items_at", "margins_at")}
+            for r in full
+        ],
         "final": full[0]["final"],
         "start_items": np.asarray(start)[:, 0] if both else start,
     }
+
+
+def refine_items(
+    policy,
+    b_params: Sequence[torch.nn.Parameter],
+    items: Sequence[ProbeItem],
+    everything: Sequence[ProbeItem],
+    shadows: Sequence[list[torch.Tensor]],
+    rows: int = 128,
+) -> list[ProbeItem]:
+    """The items with the candidates that a replay makes likely added to those kept at the start (round 12): every
+    candidate is scored with B at each of `shadows`, and each class's likeliest there (kept_candidates) join. A replay
+    moves the model tens of nats, and an unpaid candidate too unlikely to be kept at the start can come to lead; the
+    shadows are the optimizer's on saved gradients and do not depend on what is read, so they are known beforehand."""
+    if [x.key for x in items] != [x.key for x in everything]:
+        raise ValueError("every item needs all of its candidates (items --full)")
+    paid, unpaid = [list(x.paid) for x in items], [list(x.unpaid) for x in items]
+    for shadow in shadows:
+        with torch.no_grad():
+            for p, s in zip(b_params, shadow, strict=True):
+                p.copy_(s.to(p.dtype))
+            try:
+                for i, x in enumerate(everything):
+                    lp = sequence_logps(policy, x.prompt, x.paid + x.unpaid, rows).float().cpu().numpy().astype(float)
+                    n = len(x.paid)
+                    kp, ku = kept_candidates(lp, np.arange(len(lp)) < n)
+                    paid[i] += [x.paid[j] for j in kp]
+                    unpaid[i] += [x.unpaid[j - n] for j in ku]
+            finally:
+                for p in b_params:
+                    p.zero_()
+    return [
+        ProbeItem(x.key, x.prompt, list(dict.fromkeys(a)), list(dict.fromkeys(b)), x.logit)
+        for x, a, b in zip(items, paid, unpaid, strict=True)
+    ]
+
+
+def shadows_at(shapes, grads, optimizer: str, lr: float, clip: float, q, marks: Sequence[int]) -> list[list]:
+    """The replay's shadows of B after each of `marks` updates, with nothing read."""
+    kept: list = []
+
+    def keep(now: list[torch.Tensor]) -> float:
+        kept.append([x.clone() for x in now])
+        return 0.0
+
+    rollout(keep, shapes, grads[: max(marks)], optimizer, lr, clip, q, marks, start=0.0)
+    return kept
+
+
+REFINE_AT, CHECK_AT = (16, 32, 64), (24, 48)  # updates where every candidate is scored; where the sets are checked
 
 
 def model_reader(policy, b_params: Sequence[torch.nn.Parameter], items: Sequence[ProbeItem], rows: int = 128):
@@ -820,13 +886,31 @@ def in_updates(x: float | None, cell: dict | None) -> float | str | None:
     return x / cell["v_roll"] if cell["v_roll"] > 0 else "no take-off"
 
 
+def crossing(need: np.ndarray, marks: Sequence[int], change: np.ndarray) -> np.ndarray:
+    """Per item the update at which its path reaches `need` > 0: the path goes from 0 through its change at each mark
+    (change: items by marks) in straight lines, and past the last mark goes on at its mean speed so far, so that an
+    item still short of `need` there crosses at need over change/mark, the rule before round 12; inf if never."""
+    t = np.array([0, *marks], dtype=float)
+    out = np.full(len(need), np.inf)
+    for i, (g, c) in enumerate(zip(need, change, strict=True)):
+        y = np.array([0.0, *c])
+        if len(hit := np.flatnonzero(y >= g)):
+            j = int(hit[0])
+            out[i] = t[j - 1] + (t[j] - t[j - 1]) * (g - y[j - 1]) / (y[j] - y[j - 1])
+        elif y[-1] > 0:
+            out[i] = t[-1] * g / y[-1]
+    return out
+
+
 def item_take_off(gaps: dict[str, float], cell: dict | None, speed: str = "v_items") -> dict | None:
     """The per-item take-off forecast (PROTOCOL.md section 4): each item crosses at its own gap over its own replayed
     velocity, gap_i/v_i, never if v_i <= 0; the forecast is the median crossing over the items not paid at the start
     (gap > 0), the update at which half of them are paid, "no take-off" if half never cross (an even count's two
     middle items: no finite mean, no take-off). With its jackknife replicates and the share of items whose velocity is
     not positive. speed: "v_items", the paid class's log-odds, or "v_margins", the gap's own closing speed (round 12).
-    None if the replay kept no per-item velocities."""
+    With the margin's speed and a replay that kept the items' paths, the crossing is read off the path (crossing): the
+    replayed path bends within 64 updates, and a take-off inside them is where it passes the gap, not where its mean
+    speed would. None if the replay kept no per-item velocities."""
     if cell is None or cell.get(speed) is None:
         return None
     want = sorted(k for k, g in gaps.items() if g > 0)
@@ -834,20 +918,29 @@ def item_take_off(gaps: dict[str, float], cell: dict | None, speed: str = "v_ite
         raise ValueError(f"the replay's {len(cell['v_items'])} items are not the {len(want)} with a positive gap")
     gap = np.array([gaps[k] for k in want])
 
-    def half(velocity: dict) -> float | str:
+    def times(velocity: dict, path: dict | None) -> np.ndarray:
+        if path:
+            return crossing(gap, path["marks"], np.array([path["margins"][k] for k in want]))
         v = np.array([velocity[k] for k in want])
         at = np.full(len(v), np.inf)
         np.divide(gap, v, out=at, where=v > 0)
+        return at
+
+    def half(at: np.ndarray) -> float | str:
         mid = float(np.median(at))
         return mid if math.isfinite(mid) else "no take-off"
 
-    each = {k: gaps[k] / cell[speed][k] if cell[speed][k] > 0 else None for k in want}
+    on_path = speed == "v_margins"
+    at = times(cell[speed], cell.get("path") if on_path else None)
+    jack = cell.get(f"{speed}_jack") or []
+    paths = (cell.get("path_jack") if on_path else None) or [None] * len(jack)
+    each = {k: float(t) if math.isfinite(t) else None for k, t in zip(want, at, strict=True)}
     return {
         "items": each,  # each prompt's own forecast update, None if it never crosses (tally.prompt_times)
         "gaps": {k: gaps[k] for k in want},
         "start": {k: cell["start_items"][k] for k in want} if cell.get("start_items") else None,
-        "updates": half(cell[speed]),
-        "jackknife": [half(v) for v in cell.get(f"{speed}_jack") or []],
+        "updates": half(at),
+        "jackknife": [half(times(v, p)) for v, p in zip(jack, paths, strict=True)],
         "not_rising": float(np.mean([cell[speed][k] <= 0 for k in want])),
     }
 
@@ -861,6 +954,16 @@ def one_speed(cell: dict | None) -> dict | None:
         out[k] = dict.fromkeys(cell[k], float(np.mean(list(cell[k].values()))))
         jack = cell.get(f"{k}_jack") or []
         out[f"{k}_jack"] = [dict.fromkeys(v, float(np.mean(list(v.values())))) for v in jack]
+
+    def level(path: dict) -> dict:
+        return {"marks": path["marks"]} | {
+            w: dict.fromkeys(path[w], np.mean(list(path[w].values()), axis=0).tolist())
+            for w in ("items", "margins")
+            if w in path
+        }
+
+    if cell.get("path"):
+        out |= {"path": level(cell["path"]), "path_jack": [level(x) for x in cell.get("path_jack") or []]}
     return out
 
 
@@ -883,9 +986,17 @@ def feedback_take_off(forecast: dict | None, cell: dict | None, gate: float, g: 
     x0 = np.array([cell["start_items"][k] for k in keys])
     v = np.array([cell["v_items"][k] for k in keys])
     table = clock.gated_rate(round(gate, 3), g)
+    bends = [0, *cell["path"]["marks"]] if cell.get("path") else None  # the log-odds' own path, where kept
+    ys = np.array([[0.0, *cell["path"]["items"][k]] for k in keys]) if bends else None
+
+    def moved(s: float) -> np.ndarray:
+        if bends is None or s >= bends[-1]:
+            return v * s
+        j = int(np.searchsorted(bends, s, side="right"))
+        return ys[:, j - 1] + (ys[:, j] - ys[:, j - 1]) * (s - bends[j - 1]) / (bends[j] - bends[j - 1])
 
     def push(s: float) -> float:
-        x = x0 + v * s
+        x = x0 + moved(s)
         return float(np.mean(np.interp(x, clock.LOGITS, table) * np.exp(-np.abs(x)) / (1 + np.exp(-np.abs(x))) ** 2))
 
     at = {k: t for k, t in forecast["items"].items() if t is not None}
@@ -1577,12 +1688,24 @@ def main(argv: list[str] | None = None) -> None:
     sums["updates"] = updates
     b_params = [params[i] for i in sums["keep"]]
     q = [x.to(policy.device) for x in torch.load(a.q)]
-    items, full_items = read_items(a.level, a.pruning_items)
-    read = model_reader(policy, b_params, items, a.rows)
+    items, full_items = read_items(a.level, 10**9)
     grads = load_grads(cell)
     if len(grads) != updates:
         raise ValueError(f"{cell}: {len(grads)} saved gradients for {updates} updates")
-    got = replay_cell(read, b_params, grads, a.optimizer, a.lr, a.clip, q)
+    rule = (a.optimizer, a.lr, a.clip, q)
+    clock_at = [time.time()]
+
+    def lap(what: str) -> None:
+        clock_at.append(time.time())
+        print(f"{what}: {clock_at[-1] - clock_at[-2]:.0f} s", flush=True)
+
+    items = refine_items(
+        policy, b_params, items, full_items, shadows_at(b_params, grads[:SEGMENT], *rule, REFINE_AT), a.rows
+    )
+    read = model_reader(policy, b_params, items, a.rows)
+    lap(f"every candidate scored at {len(REFINE_AT)} shadows")
+    got = replay_cell(read, b_params, grads, *rule)
+    lap("the replays")
     final, start = got.pop("final"), got.pop("start_items")
     from_start = np.stack([start, got.pop("start_margins")], axis=1)  # the two columns the later rollouts start from
     keys = [x.key for x in items]
@@ -1590,19 +1713,28 @@ def main(argv: list[str] | None = None) -> None:
     got["v_items_jack"] = [dict(zip(keys, v, strict=True)) for v in got["v_items_jack"]]
     got["v_margins"] = dict(zip(keys, got["v_margins"], strict=True))
     got["v_margins_jack"] = [dict(zip(keys, v, strict=True)) for v in got["v_margins_jack"]]
+    for path in (got["path"], *got["path_jack"]):
+        for w in ("items", "margins"):
+            if w in path:
+                path[w] = dict(zip(keys, path[w], strict=True))
     got["start_margins"] = dict(zip(keys, from_start[:, 1].tolist(), strict=True))
     got["start_items"] = dict(zip(keys, (float(x) for x in start), strict=True))
-    # the pruning check: on the first items, the change at the first run's last shadow over the kept candidates and
-    # over all of them (the kept sets are fixed at the start; a long walk can return mass to dropped candidates)
+    # the kept sets' check: on the first items, the margins' change over the kept candidates and over all of them, at
+    # updates whose shadows did not choose the sets; in a cell of several replays, the last one's
     n_check = min(a.pruning_items, len(items))
-    zero = [torch.zeros_like(x) for x in final]
     sub_read = model_reader(policy, b_params, items[:n_check], a.rows)
-    all_read = model_reader(policy, b_params, full_items, a.rows)
-    pruning = {
-        "items": n_check,
-        "kept": float(np.mean((sub_read(final) - sub_read(zero))[:, 0])),
-        "all": float(np.mean((all_read(final) - all_read(zero))[:, 0])),
-    }
+    all_read = model_reader(policy, b_params, full_items[:n_check], a.rows)
+    pruning = {"items": n_check, "candidates": int(sum(len(x.paid) + len(x.unpaid) for x in items)), "at": {}}
+    zero = [torch.zeros_like(x) for x in final]
+    sub0, all0 = sub_read(zero), all_read(zero)
+    for m, shadow in zip(CHECK_AT, shadows_at(b_params, grads[-SEGMENT:], *rule, CHECK_AT), strict=True):
+        some, every = sub_read(shadow) - sub0, all_read(shadow) - all0
+        pruning["at"][str(m)] = {
+            "kept": np.mean(some, axis=0).tolist(),  # the log-odds' mean change, then the margin's
+            "all": np.mean(every, axis=0).tolist(),
+            "largest": np.max(np.abs(some - every), axis=0).tolist(),
+        }
+    lap("the candidates' check")
     # the path's own share: the replay of the cell's mean gradient, no noise
     mean = [sum(sums["block_sum"][j][pos] for j in range(len(sums["block_sum"]))) / updates for pos in range(len(q))]
     path = rollout(read, b_params, [mean] * SEGMENT, a.optimizer, a.lr, a.clip, q, SHARE_MARKS, start=from_start)

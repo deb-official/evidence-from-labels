@@ -474,9 +474,14 @@ SGD); the rate cross reads half the rate alone.
       also halves the drag's share at every N, and it leaves the rate no longer matched to AdamW's first step; the
       paper says both. At a quarter of the matched rate the linear-rule arm runs at a sixteenth, and its horizon is
       checked against its forecast take-off before the runs.
-    - **Checks printed with it.** The pruning: on 32 items, the change at the first replay's last shadow over the kept
-      candidates against all of them (the kept sets are fixed at the start; a long walk returns mass to dropped
-      candidates, which understates the drag). The rounding: in the development dry run, marks 8 and 64 read once with
+    - **The candidates read (round 12, after the development dry run's first replay).** The sets kept at the start hold
+      .999 of each class's starting mass, a median of 6 unpaid candidates a prompt there of about 400. That replay moved
+      the log-odds by 21.4 nats on the kept sets and by 13.7 on all candidates (32 prompts, 64 updates): candidates too
+      unlikely to be kept came to lead. So every replay first scores every candidate with B at the first replay's
+      shadows after 16, 32 and 64 updates and adds each class's likeliest there by the same rule
+      (velocity.refine_items; the shadows do not depend on what is read).
+    - **Checks printed with it.** The candidates: on 32 items, the change over the sets read against all candidates at
+      updates 24 and 48 of the cell's last replay, whose shadows did not choose them. The rounding: in the development dry run, marks 8 and 64 read once with
       the model in float32 as well (the probe reads B through the adapter in bfloat16, and `linear` is exact).
   - **The replay against training.** R0's trained N cells (k_3, G = 8, both optimizers at N = 64, 256 and 1024: a_k3,
     b_n64, b_n1024, b_sgd_g8, b_sgd_n64, b_sgd_n1024) keep their adapters after 16, 32 and 64 updates (train
@@ -607,8 +612,10 @@ SGD); the rate cross reads half the rate alone.
     the speed are read on one quantity, the prompt's margin: the log-probability of its likeliest paid quote less that
     of its likeliest unpaid one (velocity.item_margins), minus the gap at the start; the greedy quote turns paid where
     it crosses 0. The paid class's log-odds, read before round 12, move at another speed. Two steps:
-    - *frozen* (velocity.item_take_off, "absolute_margin"): prompt i crosses at s_i = gap_i/v_i, v_i its margin's own
-      replayed speed, never if v_i is not positive; the forecast is the median crossing over the prompts with a positive
+    - *frozen* (velocity.item_take_off, "absolute_margin"): prompt i crosses at s_i, where its margin's replayed path
+      passes its gap (velocity.crossing: straight lines between the marks, and past update 64 on at the mean speed so
+      far, gap_i/v_i; never if it has not risen by then). The path bends within 64 updates on development, so that a
+      mean speed would misplace a crossing inside them; the forecast is the median crossing over the prompts with a positive
       gap, which is what the take-off measures.
     - *with the push growing* (velocity.feedback_take_off, "absolute_feedback"): the replay holds the starting model's
       gradients, but under a plain gradient a prompt's expected push grows with the chance p of a rewarded reply, as

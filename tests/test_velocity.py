@@ -705,3 +705,57 @@ def test_every_sgd_cell_is_forecast_from_its_own_replay():
     assert shared == pytest.approx(cells["b_sgd_g8"]["feedback"])
     two = velocity.one_speed({"v_margins": {"a": 0.1, "b": 0.3}, "v_items": {"a": 1.0, "b": 2.0}})
     assert two["v_margins"] == pytest.approx({"a": 0.2, "b": 0.2}) and velocity.one_speed(None) is None
+
+
+def test_a_crossing_is_read_off_the_path_and_past_it_at_the_mean_speed():
+    marks = [16, 32, 64]
+    change = np.array([[4.0, 10.0, 12.0], [4.0, 10.0, 12.0], [-1.0, -2.0, -3.0], [5.0, 2.0, 8.0]])
+    got = velocity.crossing(np.array([7.0, 24.0, 1.0, 5.0]), marks, change)
+    assert got.tolist() == pytest.approx([24.0, 128.0, math.inf, 16.0])  # inside; 64 * 24/12; never; the first pass
+    gaps = {"a": 7.0, "b": 24.0, "c": 1.0}
+    path = {"marks": marks, "items": {k: [4.0, 10.0, 12.0] for k in gaps}}
+    path["margins"] = dict(zip(gaps, change[:3].tolist(), strict=True))
+    speeds = {"v_margins": {"a": 12 / 64, "b": 12 / 64, "c": -3 / 64}, "v_items": dict.fromkeys(gaps, 12 / 64)}
+    cell = speeds | {"v_margins_jack": [speeds["v_margins"]], "path": path, "path_jack": [path]}
+    cell["start_items"] = dict.fromkeys(gaps, -30.0)
+    got = velocity.item_take_off(gaps, cell, "v_margins")
+    assert got["items"] == {"a": pytest.approx(24.0), "b": pytest.approx(128.0), "c": None}
+    assert got["updates"] == pytest.approx(128.0) and got["jackknife"] == [pytest.approx(128.0)]
+    assert velocity.item_take_off(gaps, cell)["items"]["a"] == pytest.approx(7 * 64 / 12)  # the log-odds: as before
+    # far below a half the push grows as e^x along the bent path: the integral of e^-x ds
+    grown = velocity.feedback_take_off(got, cell, 1.0, 8)["items"]["a"]
+    s = np.linspace(0, 24, 20001)
+    x = np.interp(s, [0, *marks], [0, 4, 10, 12])
+    y = np.exp(-x)
+    assert grown == pytest.approx(float(np.sum((y[1:] + y[:-1]) / 2 * np.diff(s))), rel=0.02)
+    assert velocity.one_speed(cell)["path"]["margins"]["a"] == pytest.approx([7 / 3, 6.0, 7.0])
+
+
+def test_refining_adds_a_candidate_that_comes_to_lead(adapted):
+    policy, params = adapted
+    b_params = [x for x in params if not x.detach().any()]
+    prompt = "Nota: fiebre y tos.\nRespuesta:"
+    whole = velocity.ProbeItem("n", prompt, ["fiebre", "fiebre y"], ["tos", "Nota", "y tos", "y"], 0.0)
+    zero = [torch.zeros_like(x) for x in b_params]
+    lp = velocity.sequence_logps(policy, prompt, whole.unpaid).detach()
+    first, last = whole.unpaid[int(lp.argmax())], whole.unpaid[int(lp.argmin())]
+    kept = velocity.ProbeItem("n", prompt, ["fiebre"], [first], 0.0)
+    # a shadow that raises the least likely unpaid quote
+    for x in b_params:
+        x.grad = None
+    up = velocity.sequence_logps(policy, prompt, [last, first])
+    (up[0] - up[1]).backward()
+    shadow = [5.0 * x.grad.detach().clone() / max(float(x.grad.norm()), 1e-9) for x in b_params]
+    policy_read = velocity.model_reader(policy, b_params, [whole])
+    before, after = policy_read(zero)[0], policy_read(shadow)[0]
+    (got,) = velocity.refine_items(policy, b_params, [kept], [whole], [shadow])
+    assert got.paid[0] == "fiebre" and got.unpaid[0] == first and not any(x.detach().any() for x in b_params)
+    refined = velocity.model_reader(policy, b_params, [got])(shadow)[0]
+    assert refined[1] == pytest.approx(after[1], abs=1e-4)  # the margin there is the one over every candidate
+    assert before.shape == (2,)
+    with pytest.raises(ValueError, match="all of its candidates"):
+        velocity.refine_items(policy, b_params, [kept], [], [shadow])
+    q = [torch.ones_like(x) for x in b_params]
+    grads = [[torch.ones_like(x) for x in b_params] for _ in range(4)]
+    a, b = velocity.shadows_at(b_params, grads, "sgd", 0.1, 0.0, q, (2, 4))
+    assert torch.allclose(a[0], torch.full_like(a[0], -0.2)) and torch.allclose(b[0], torch.full_like(b[0], -0.4))
