@@ -248,9 +248,11 @@ def test_r0_s_lower_rate_trigger_reads_nats_per_update_not_the_log_s_error():
     assert got["sgd"]["net_64"][1] > 0 and set(got["sgd"]["cell_L"]) == {"N64", "N256", "N1024"}
     assert got["adamw"]["n_forecast_tight"]
     stalled = sgd | {("sgd", 64): cell(0.14, 0.13, spread=0.1, seed=64)}  # L − D_64 about .01: not clearly above 0
-    got = velocity.scope_check(stalled | adamw, b)
+    got = velocity.scope_check(stalled | adamw, b)  # a positive point, its lower end below 0: the doubling first
+    assert not got["sgd"]["lower_rate"] and got["sgd"]["lower_rate_pending"] and got["sgd"]["outcome"] == "unresolved"
+    got = velocity.scope_check(stalled | adamw, b, after_doubling=True)
     assert got["sgd"]["lower_rate"] and got["branch"].startswith("halve")
-    assert "quarter" in velocity.scope_check(stalled | adamw, b, halvings=2)["branch"]  # no third halving
+    assert "quarter" in velocity.scope_check(stalled | adamw, b, halvings=2, after_doubling=True)["branch"]
 
 
 def test_path_check_sets_the_trained_change_beside_the_replay_s(tmp_path, monkeypatch):
@@ -298,8 +300,8 @@ def test_a_replay_form_confirms_a_first_order_form_within_1_25_or_is_added():
     assert confirmed is None and got["replay"] == {"N64": 1.5, "N1024": 0.9}
     assert velocity.merged(forms, {"N64": None}) == (forms, None)
     wide = {"N64": [1.2, 2.4], "N1024": [0.5, 1.1]}  # flat inside the interval at N1024 only; root at both
-    assert velocity.merged(forms, {"N64": 1.6, "N1024": 0.7}, wide) == (forms, "root")
-    assert velocity.merged(forms, {"N64": 1.6, "N1024": 0.7})[1] is None  # points alone: beyond 1.25 of both
+    assert velocity.merged(forms, {"N64": 1.6, "N1024": 0.7}, wide)[1] is None  # round 9: the point decides
+    assert velocity.not_excluded(forms, wide) == ["root"]  # reported as "does not exclude", not a confirmation
 
 
 def test_the_forecasts_read_every_cell_from_the_replays():
@@ -365,18 +367,29 @@ def test_the_final_choices_hold_every_form_the_tally_reads_with_tables():
             "dither": {"M1": row(1.6, [1.3, 2.0])},
         },
     }
-    scope = {"forecasts": fc, "adamw": {"n_forecast": {"N64": 1.5, "N1024": 0.8}}}
+    fc["adamw"]["x"] = {"X1": row(1.5)}
+    scope = {"forecasts": fc, "adamw": {"n_forecast": {"N64": 1.5, "N1024": 0.8}, "q0": {"N64": 0.65, "N256": 0.18}}}
     fb = {"clock": {"G2": 3.2, "G16": 0.72}, "count": {"G2": 0.3, "G16": 1.84}, "flat": {"G2": 1.0, "G16": 1.0}}
     got = velocity.final_choices(scope, fb, {"g_noise": {"G2": 0.8, "G16": 1.3}})
-    assert set(got) == {"BN", "BN_sgd", "B1", "B1_sgd", "BD", "BD_sgd", "BC", "calls"}
+    assert set(got) == {"BN", "BN_sgd", "B1", "B1_sgd", "BD", "BD_sgd", "BC", "BX", "BX_sgd", "calls", "absolute_sgd"}
+    assert set(got["BX_sgd"]["forms"]) == {"exposure", "credited_reply", "replay"} and got["BX_sgd"]["keys"] == [
+        "X1",
+        "X2",
+    ]
+    assert (
+        got["BX"]["forms"]["skip"]["X1"] == pytest.approx(math.sqrt(0.82 / 0.35))
+        and "0.3_3seeds" in got["BX"]["chances"]
+    )
+    assert 0.5 < got["absolute_sgd"]["chance_if_right"]["0.3"] < 1
     assert got["BN_sgd"]["why"] == "confirms flat" and "replay" not in got["BN_sgd"]["forms"]
     assert set(got["BN"]["forms"]) == {"flat", "root", "count", "curve", "replay"} and velocity.steep(
         got["BN"]["forms"]["replay"]
     )
     assert got["B1"]["why"] == "confirms flat" and got["B1_sgd"]["why"] == "confirms clock"
-    assert set(got["BD"]["forms"]) == {"exposure", "credited", "replay"} and got["BD"]["forms"]["credited"]["M1"] == 4.0
-    assert got["BD_sgd"]["why"] == "confirms exposure" and got["BC"]["description"]  # the clipped replay is flat
-    for name in ("BN", "BN_sgd", "B1", "B1_sgd", "BD", "BD_sgd", "BC"):
+    assert set(got["BD"]["forms"]) == {"exposure", "credited_reply", "replay"}
+    assert got["BD"]["forms"]["credited_reply"]["M1"] == 4.0 and got["BD"]["not_excluded"] == []
+    assert got["BD_sgd"]["why"] == "confirms mean_step" and got["BC"]["description"]  # the clipped replay is flat
+    for name in ("BN", "BN_sgd", "B1", "B1_sgd", "BD", "BD_sgd", "BC", "BX", "BX_sgd"):
         table = got[name]["chances"]["0.3"]
         assert set(table) == set(got[name]["forms"]) and all(set(v) == set(table) for v in table.values())
     calls = got["calls"]["0.3"]
@@ -385,6 +398,12 @@ def test_the_final_choices_hold_every_form_the_tally_reads_with_tables():
     bn = got["BN"]["chances"]["0.3"]["flat"]
     want = (1 - bn["count"] - bn["replay"]) * got["BN_sgd"]["chances"]["0.3"]["flat"]["flat"]
     assert flat_flat["supported"] == pytest.approx(want) and flat_flat["reworded"] == 0.0
+    forced = velocity.final_choices(scope | {"replay_forms": ["sgd"]}, fb, None, credited_count=1.5)
+    assert forced["BN_sgd"]["why"] == "R0's replay form" and "replay" in forced["BN_sgd"]["forms"]  # R0's rule governs
+    assert (
+        forced["BD_sgd"]["forms"]["credited_count"]["M1"] == 1.5
+        and forced["BX"]["forms"]["credited_count"]["X1"] == 4 / 1.5
+    )
     fc["adamw"]["dither"]["M1"] = {"ratio": None, "interval": None, "why": "no forecast", "label": "x"}
     assert velocity.final_choices(scope, fb, None)["BD"]["why"] == "no forecast"
 

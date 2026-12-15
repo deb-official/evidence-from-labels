@@ -773,6 +773,56 @@ def d2d(
     return {"met": all(v["within"] for v in levels.values()), "levels": levels, "c": c, "chances": chances}
 
 
+STALLED = {"chosen": None, "description": True, "reading": "no take-off, as the replay forecast"}
+
+
+def replay_stall(final_row: Mapping | None, take_off: Mapping) -> bool:
+    """Round 9: the choice's replay forecast no take-off ("velocity not positive") and one of its cells is censored in
+    most of its seeds. The choice is then a description: no form can explain a stall the replay forecast."""
+    if not final_row or final_row.get("why") != "velocity not positive":
+        return False
+    return any(
+        2 * sum(not math.isfinite(v) for v in seeds.values()) > len(seeds) for seeds in take_off.values() if seeds
+    )
+
+
+READINGS = {  # round 9: what each new choice's outcome says, fixed before the runs
+    "BD": {
+        "exposure": "AdamW's take-off does not move when the update noise grows at fixed exposure",
+        "credited_reply": "AdamW's take-off counts only the replies whose advantage is kept (reply-level credited "
+        "exposure)",
+        "credited_count": "AdamW's take-off counts the groups still credited (the count's credited exposure)",
+        "replay": "AdamW is slowed by the noise its normalizer feels, by what the replayed steps say",
+    },
+    "BD_sgd": {
+        "mean_step": "SGD's take-off does not move when the noise grows at a fixed mean step (exposure forecasts the "
+        "same)",
+        "credited_reply": "SGD's take-off counts only the replies whose advantage is kept (reply-level credited "
+        "exposure)",
+        "credited_count": "SGD's take-off counts the groups still credited (the count's credited exposure)",
+        "replay": "SGD is delayed by the noise's drag, by what the replayed steps say",
+    },
+    "BX_sgd": {
+        "replay": "under SGD the dithered run is delayed as N = 64 is, as the replays say: a drag at fixed exposure",
+        "exposure": "under SGD N = 64 is slower by its exposure and the dithered run is not (reply-level exposure)",
+        "credited_reply": "under SGD both are slower by what credited exposure counts",
+    },
+    "BX": {
+        "skip": "AdamW's N = 64 is slower than the dithered run by its skipped updates alone",
+        "exposure": "AdamW's N = 64 is slower than the dithered run by its exposure (reply-level exposure)",
+        "credited_reply": "AdamW's two cells take off together, as reply-level credited exposure says",
+        "credited_count": "AdamW's two cells differ as the count's credited exposure says",
+        "replay": "AdamW's two cells differ as the replays say",
+    },
+    "BC": {
+        "flat": "the clipped step's take-off does not move with N",
+        "root": "a normalized step lets the batch enter through its noise, towards a root; it does not bring the count",
+        "count": "the clipped step follows N·p, which the noise account does not forecast",
+        "replay": "the clipped step follows N as its replayed steps say",
+    },
+}
+
+
 def clipped_share(folder: object, upto: float, clip: float = 1.0) -> float | None:
     """The share of a run's updates up to `upto` (its take-off; all if censored) whose gradient norm was clipped."""
     import json
@@ -796,8 +846,11 @@ CALLS = {  # section 1's three calls, each on its own evidence
         "sgd_exposure": "the take-off follows N·p even under plain SGD: refuted",
         "sgd_root": "plain SGD feels N through a root: not predicted",
         "adamw_only": "AdamW does not follow N·p; the SGD arm makes no call",
-        "adamw_steep": "AdamW's replayed steps forecast a take-off at least as steep in N as N·p at N = 64, and the "
-        "runs chose that forecast: AdamW does not feel the batch less steeply than the count",
+        "adamw_steep": "AdamW's chosen form is at least as steep in N as N·p at N = 64: AdamW does not feel the batch "
+        "less steeply than the count; SGD ignores the batch",
+        "adamw_steep_reworded": "AdamW's chosen form is at least as steep in N as N·p at N = 64; under SGD the batch's "
+        "noise delays take-off by what the replayed steps say",
+        "adamw_steep_only": "AdamW's chosen form is at least as steep in N as N·p at N = 64; the SGD arm makes no call",
         "no_call": "no call (BN made no choice)",
     },
     "G": {
@@ -856,13 +909,11 @@ def calls(
         n = "sgd_exposure"
     elif bn_sgd == "root":
         n = "sgd_root"
-    elif bn_steep:
-        n = "adamw_steep"
-    elif bn_sgd == "replay":
-        if r0_sgd == "passed":
-            raise ValueError(
-                "BN-SGD chose its replay form though R0 passed under SGD (it merges into flat then)"
-            )  # R0 added SGD's replay form and BN-SGD chose it: the claim as reworded before the runs
+    elif bn_sgd == "replay" and r0_sgd == "passed":
+        raise ValueError("BN-SGD chose its replay form though R0 passed under SGD (it merges into flat then)")
+    elif bn_steep:  # round 9: whatever BN chose, if as steep as the count at N = 64; split by BN-SGD's reading
+        n = {"flat": "adamw_steep", "replay": "adamw_steep_reworded"}.get(bn_sgd, "adamw_steep_only")
+    elif bn_sgd == "replay":  # BN-SGD chose its replay form: the claim as reworded before the runs
         n = "adamw_exposure_reworded" if bn_form == "count" else "supported_reworded"
     elif bn_form == "count":
         n = "adamw_exposure" if bn_sgd == "flat" else "adamw_exposure_only"
@@ -1020,7 +1071,7 @@ def v3(
         "b_lr_half": ("adamw", 8, 32, k3, 2.5e-5),
         "b_lr_twice": ("adamw", 8, 32, k3, 1e-4),
         "b_n64_half": ("adamw", 8, 8, k3, 2.5e-5),
-        "b_dither": ("adamw", 8, 32, k3, 5e-5),  # round 8: the dither test (--dither 1)
+        "b_dither": ("adamw", 8, 32, k3, 5e-5),  # round 8: the dither test (--dither .75)
         "b_sgd_dither": ("sgd", 8, 32, k3, None),
         "b_sgd_clip_x8": ("sgd", 8, 8, k3, None),  # round 8: SGD with a clip that binds
         "b_sgd_clip_x32": ("sgd", 8, 32, k3, None),
@@ -1110,6 +1161,8 @@ def v3(
             b_out[name] = b1(t, forms, base=base, key=key, horizon=horizon)
             if name in final:
                 b_out[name] |= {"why": final[name]["why"], "chances": final[name]["chances"]}
+            if replay_stall(final.get(name), t):
+                b_out[name] |= STALLED
     forecast = ((scope or {}).get("adamw") or {}).get("n_forecast") or {}
     replayed = bool(forecast) and None not in forecast.values() and bool(scope["adamw"].get("n_forecast_tight"))
     if (noise or replayed) and b_out.get("BN"):  # BN-curve: AdamW's N ratios against its first-order forecast, the
@@ -1238,16 +1291,35 @@ def v3(
     }
     b_out["replay_confirms"] = confirms  # round 8: the first-order form each replay confirmed, if any
     for name, top, base in (("BD", "b_dither", "b_g8"), ("BD_sgd", "b_sgd_dither", "b_sgd_g8")):  # BD (round 8):
-        # exposure (1), credited exposure (1/(1 − z)) and the replay, as velocity.final_choices built them
+        # exposure or the mean step (1), credited exposure by reply and by the count, and the replay
         if took.get(top) and took.get(base) and final.get(name):
-            got = b1({1: took[top], 0: took[base]}, final[name]["forms"], 0, "M")
+            t = {1: took[top], 0: took[base]}
+            got = b1(t, final[name]["forms"], 0, "M", horizon={1: last.get(top, HORIZON)})
             b_out[name] = got | {"why": final[name]["why"], "chances": final[name]["chances"]}
+            if replay_stall(final[name], t):
+                b_out[name] |= STALLED
+    bx = {  # round 9: the dither beside the batch; base 0, then the keys X1 (and X2)
+        "BX_sgd": ("b_sgd_g8", "b_sgd_n64", "b_sgd_dither"),
+        "BX": ("b_dither", "b_n64"),
+    }
+    for name, cells_x in bx.items():
+        if final.get(name) and all(took.get(c) for c in cells_x):
+            t = {i: took[c] for i, c in enumerate(cells_x)}
+            got = b1(t, final[name]["forms"], 0, "X", horizon={i: last.get(c, HORIZON) for i, c in enumerate(cells_x)})
+            b_out[name] = got | {"why": final[name]["why"], "chances": final[name]["chances"]}
+            if replay_stall(final[name], t):
+                b_out[name] |= STALLED
     if took.get("b_sgd_clip_x8") and took.get("b_sgd_clip_x32") and final.get("BC"):  # BC (round 8)
         got = b1({64: took["b_sgd_clip_x8"], 256: took["b_sgd_clip_x32"]}, final["BC"]["forms"], 256, "N")
         got |= {"why": final["BC"]["why"], "chances": final["BC"]["chances"]}
         if final["BC"]["description"]:  # the clipped replay confirms flat: a choice between flat and root on noise
             got |= {"chosen": None, "description": True}
+        if replay_stall(final["BC"], {0: took["b_sgd_clip_x8"], 1: took["b_sgd_clip_x32"]}):
+            got |= STALLED
         b_out["BC"] = got | {"clipped": {c: v for c, v in b_out["clipped"].items() if "_clip_" in c}}
+    for name, sentences in READINGS.items():  # round 9: each new choice's reading, fixed before the runs
+        if b_out.get(name) and b_out[name].get("chosen"):
+            b_out[name]["reading"] = sentences.get(b_out[name]["chosen"])
     absolute = {}  # round 8: absolute take-off times forecast by the replay, against the seed medians (reported)
     for opt, cells_n in (
         ("adamw", {64: "b_n64", 256: "b_g8", 1024: "b_n1024"}),
@@ -1269,6 +1341,11 @@ def v3(
                     }
                 absolute[f"{opt}_N{n}"] = row
     b_out["absolute"] = absolute
+    rows_sgd = [absolute.get(f"sgd_N{n}") for n in (64, 256, 1024)]
+    b_out["absolute_sgd"] = {  # round 9: a criterion under SGD (each N cell within 1.5); AdamW's reported only
+        "met": all(r.get("within_1.5") for r in rows_sgd) if all(rows_sgd) else None,
+        "chance_if_right": (final.get("absolute_sgd") or {}).get("chance_if_right"),
+    }
     if took.get("b_lr_half") or took.get("b_lr_twice"):  # the rate cross: T(rate)/T(5e-5) at k_3, N = 256
         lr_t = {1: took["b_g8"]}
         lr_t |= {0: took["b_lr_half"]} if took.get("b_lr_half") else {}
@@ -1300,6 +1377,8 @@ def v3(
         "sgd_N": (b_out.get("BN_sgd") or {}).get("chosen"),
     }
     out["family_b"] = b_out
+    bn_chosen = (b_out.get("BN") or {}).get("chosen")
+    bn_forms = (final.get("BN") or {}).get("forms") or fb.get("n_forms") or {}
     out["calls"] = calls(
         (a_out.get("D2a") or {}).get("met"),
         (a_out.get("D2c") or {}).get("chosen"),
@@ -1312,7 +1391,7 @@ def v3(
         (noise or {}).get("dial_near_np"),
         (noise or {}).get("d2b_description"),
         r0_sgd=((scope or {}).get("sgd") or {}).get("outcome"),
-        bn_steep=(b_out.get("BN") or {}).get("chosen") == "replay" and steep(final["BN"]["forms"]["replay"]),
+        bn_steep=bn_chosen not in (None, "count") and steep(bn_forms.get(bn_chosen) or {}),
     )
 
     # family C (not run in v3 as cut; read if its runs and predictions exist)

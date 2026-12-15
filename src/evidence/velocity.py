@@ -409,7 +409,7 @@ def ratio_row(point: float | None, se: float | None, form: float) -> dict:
     }
 
 
-def scope_check(cells: dict, b: float, halvings: int = 0) -> dict:
+def scope_check(cells: dict, b: float, halvings: int = 0, after_doubling: bool = False) -> dict:
     """R0 (PROTOCOL.md section 4), with no model. cells: {(optimizer, N): replay_cell's numbers} for level k_3, G = 8
     and the base rate, both optimizers at N = 64, 256 and 1024 (raises otherwise). Every cell is read at 64 updates.
     SGD: L pooled over the three cells (weights 1 : 1 : 4, the replies replayed: N = 64 holds four replays of 64; the
@@ -424,7 +424,9 @@ def scope_check(cells: dict, b: float, halvings: int = 0) -> dict:
     the form at some N (a large drag read loosely is still a large drag). Under SGD, L − D_64 at or below 0 at the
     point or at its interval's lower end asks for a lower rate. Also the noise drag's check (D_64 − D_256)/(D_256 −
     D_1024), 4 if the drag goes as 1/N. halvings: R0's halvings of the SGD rate already in force (sgd_rate.json); at
-    clock.R0_HALVINGS the lower-rate branch no longer halves: the cells run at a quarter and R0 is reported as read."""
+    clock.R0_HALVINGS the lower-rate branch no longer halves: the cells run at a quarter and R0 is reported as read.
+    Round 9: a positive L − D_64 whose interval's lower end is at or below 0 asks for the doubling first (the SGD leg
+    is then at most unresolved); the lower rate is asked for on that case only after_doubling."""
     from evidence.clock import JACK_Z, N_SIZES, R0_HALVINGS, noise_curve
 
     need = [(o, n) for o in ("sgd", "adamw") for n in (64, 256, 1024)]
@@ -451,7 +453,9 @@ def scope_check(cells: dict, b: float, halvings: int = 0) -> dict:
     low = pooled - sgd[64]["D"]  # nats per update; its error on its own scale (round 8: never the log's)
     low_end = low - JACK_Z * lin_se([pooled_j[j] - sgd[64]["D_jack"][j] for j in range(blocks)])
     out["sgd"] = {"pooled_L": pooled, "cell_L": {f"N{n}": sgd[n]["L"] for n in sgd}, "ratios": rows}
-    out["sgd"] |= {"net_64": [low, low_end], "lower_rate": low <= 0 or low_end <= 0}
+    pending = low > 0 and low_end <= 0 and not after_doubling
+    out["sgd"] |= {"net_64": [low, low_end], "lower_rate": low <= 0 or (low_end <= 0 and after_doubling)}
+    out["sgd"]["lower_rate_pending"] = pending
     span = sgd[256]["D"] - sgd[1024]["D"]
     out["sgd"]["drag_check"] = {"observed": (sgd[64]["D"] - sgd[256]["D"]) / span if span else None, "if_1_over_N": 4.0}
     adam = {n: cells[("adamw", n)] for n in (64, 256, 1024)}
@@ -476,6 +480,7 @@ def scope_check(cells: dict, b: float, halvings: int = 0) -> dict:
         rows[f"N{n}"] = ratio_row(f2, se2, 1.0)
         rows[f"N{n}"]["v_ratio"] = base["v_roll"] / c["v_roll"] if base["v_roll"] > 0 and c["v_roll"] > 0 else None
     out["adamw"] = {"ratios": rows, "b_curve_premise": premise}
+    out["adamw"]["q0"] = {f"N{n}": adam[n].get("q0") for n in (64, 256, 1024)}  # BX's skip factor (round 9)
     out["adamw"]["n_forecast"] = {k: v["ratio"] for k, v in premise.items()}  # BN's "curve" form (rounds 7-8)
     out["adamw"]["n_forecast_tight"] = all(  # BN-curve's target only if every interval is within 1.25 of its point
         v["interval"] is not None
@@ -488,6 +493,8 @@ def scope_check(cells: dict, b: float, halvings: int = 0) -> dict:
         out[opt]["outcome"] = (
             "failed" if "failed" in got else "passed" if all(g == "passed" for g in got) else "unresolved"
         )
+        if opt == "sgd" and pending and out[opt]["outcome"] == "passed":
+            out[opt]["outcome"] = "unresolved"  # the doubling first (round 9)
         far = [
             r["ratio"] is not None and abs(math.log(r["ratio"] / r["form"])) > math.log(SCOPE_FACTOR)
             for r in out[opt]["ratios"].values()
@@ -590,25 +597,33 @@ REL_TOL = 1e-5  # a replay's rate or clip against the one in force (the run list
 
 
 def merged(forms: dict, replay: dict, intervals: dict | None = None) -> tuple[dict, str | None]:
-    """The choice's forms with the replay's added (round 8: always). If at every size a first-order form lies within
-    MERGE_FACTOR of the replay's ratio or inside its jackknife interval, the replay confirms that form and is not
-    added (of several, the nearest by the largest log gap); returns (forms, the confirmed form or None)."""
+    """The choice's forms with the replay's added (round 8: always). Round 9: the point decides. If at every size a
+    first-order form lies within MERGE_FACTOR of the replay's ratio, the replay confirms it and is not added (of
+    several, the nearest by the largest log gap); returns (forms, the confirmed form or None). A form that lies only
+    inside the replay's interval is not excluded, which is not a confirmation: both stay (not_excluded lists it).
+    `intervals` is accepted for the caller's symmetry and not read here."""
     if not replay or None in replay.values():
         return forms, None
-    intervals = intervals or {}
-
-    def near(k: str, v: float) -> bool:
-        iv = intervals.get(k)
-        return abs(math.log(replay[k] / v)) <= math.log(MERGE_FACTOR) or (iv is not None and iv[0] <= v <= iv[1])
-
     gaps = {
         f: max(abs(math.log(replay[k] / v[k])) for k in replay)
         for f, v in forms.items()
-        if all(v.get(k) and v[k] > 0 and near(k, v[k]) for k in replay)
+        if all(v.get(k) and v[k] > 0 for k in replay)
     }
-    if gaps:
-        return forms, min(gaps, key=gaps.get)
+    near = {f: g for f, g in gaps.items() if g <= math.log(MERGE_FACTOR)}
+    if near:
+        return forms, min(near, key=near.get)
     return {**forms, "replay": replay}, None
+
+
+def not_excluded(forms: dict, intervals: dict | None) -> list[str]:
+    """The forms inside the replay's jackknife interval at every size: the replay "does not exclude" them (reported)."""
+    if not intervals or None in intervals.values():
+        return []
+    return [
+        f
+        for f, v in forms.items()
+        if f != "replay" and all(v.get(k) and intervals[k][0] <= v[k] <= intervals[k][1] for k in intervals)
+    ]
 
 
 def base_cell(r: dict, level: int, rates: dict | None = None) -> bool:
@@ -703,7 +718,15 @@ def forecasts(
             "dither": {"M1": ratio_of(base, find(opt, 256, 8, dither=DITHER), f"{opt} dithered")},
             "absolute": {f"N{n}": in_updates(gap, find(opt, n, 8)) for n in (64, 256, 1024)},
             "absolute_deficit": {f"N{n}": in_updates(deficit, find(opt, n, 8)) for n in (64, 256, 1024)},
+            "absolute_first_order": {  # the same gap over L alone: what the second-order term changes (round 9)
+                f"N{n}": in_updates(gap, {"v_roll": c["L"]} if c and "L" in c else None)
+                for n in (64, 256, 1024)
+                for c in [find(opt, n, 8)]
+            },
         }
+    out["adamw"]["x"] = {  # BX (round 9): AdamW's T(64)/T(dithered) = V_roll(dithered)/V_roll(64)
+        "X1": ratio_of(find("adamw", 256, 8, dither=DITHER), find("adamw", 64, 8), "adamw N64 over dithered")
+    }
     if sgd_n is not None:
         out["sgd"]["n_per_cell"] = out["sgd"]["n"]
         out["sgd"]["n"] = {
@@ -742,8 +765,10 @@ def credited(zero_share: float) -> float:
     return 1 / (1 - zero_share)
 
 
-CHOICE_SEEDS = {"BN": 3, "BN_sgd": 3, "B1": 5, "B1_sgd": 3, "BD": 5, "BD_sgd": 5, "BC": 3}  # the fewest seeds of a
-# choice's arms (scripts/v3_runs.py): its chance tables are drawn at these
+CHOICE_SEEDS = {"BN": 3, "BN_sgd": 3, "B1": 5, "B1_sgd": 3, "BD": 5, "BD_sgd": 5, "BC": 3, "BX": 5, "BX_sgd": 5}
+# the fewest seeds of a choice's arms (scripts/v3_runs.py): its chance tables are drawn at these; the dither's choices
+# also at 3 (seeds 4 and 5 of the dither cells are the second cut)
+CUT_SEEDS = {"BD": 3, "BD_sgd": 3, "BX": 3, "BX_sgd": 3}
 
 
 def steep(form: dict) -> bool:
@@ -754,57 +779,111 @@ def steep(form: dict) -> bool:
     return bool(form.get("N64")) and form["N64"] >= (N_BASE / 64) / MERGE_FACTOR
 
 
-def final_choices(scope: dict, family_b: dict, noise: dict | None) -> dict:
+ABSOLUTE_FACTOR = 1.5  # SGD's absolute times, a criterion since round 9: each N cell within this factor
+
+
+def absolute_chance(seeds: Sequence[int] = (5, 5, 3), sd: float = 0.3, sims: int = 200_000, seed: int = 20261214):
+    """The chance that SGD's absolute-time criterion is met when the forecasts are right: every N cell's seed-median
+    take-off within ABSOLUTE_FACTOR of its forecast, each run log-normal about it with log-SD sd (N = 64, 256 and 1024
+    at their seeds)."""
+    rng = np.random.default_rng(seed)
+    ok = np.ones(sims, dtype=bool)
+    for s in seeds:
+        ok &= np.abs(np.median(rng.normal(0, sd, (sims, s)), axis=1)) <= math.log(ABSOLUTE_FACTOR)
+    return float(ok.mean())
+
+
+def final_choices(scope: dict, family_b: dict, noise: dict | None, credited_count: float | None = None) -> dict:
     """Every family B choice's final forms, after the merge, and their chance tables (clock.b_chances at the choice's
-    seeds, log-SD .3 and .45), built once here and written by scope; the tally chooses among these forms (the code
-    check: the tables then cover what the tally chooses among). BN: flat, root, count, AdamW's replayed first-order
-    curve and its replay; BN-SGD: flat, root, count and R0's pooled ρ_N; B1: clock, count, flat, AdamW's noise form
-    (noise_scale) and its replay; B1-SGD: clock, count, flat and its replay; BD and BD-SGD: exposure (1), credited
-    exposure (credited(DITHER)) and the replay; BC: flat, root and count at N = 64 and the clipped replay, a
-    description if the replay confirms flat. why: how the replay entered ("confirms <form>", "none confirmed", "no
-    forecast", "velocity not positive"). Also the N and G calls' chances under each pair of truths (call_chances)."""
-    from evidence.clock import B_SD, WIDE_SD, b_chances, n_forms
+    seeds, log-SD .3 and .45; the dither's choices at 3 seeds too), built once here and written by scope; the tally
+    chooses among exactly these forms.
+    - BN: flat, root, count, AdamW's replayed first-order curve and its replay; BN-SGD: flat, root, count and R0's
+      pooled ρ_N. Round 9: for an optimizer in R0's replay_forms the replay form stays whatever the merge says (R0's
+      far-point rule governs).
+    - B1: clock, count, flat, AdamW's noise form (noise_scale) and its replay; B1-SGD: clock, count, flat and its
+      replay.
+    - BD (AdamW) and BD-SGD, T(dithered)/T(plain): exposure (under SGD named the mean step, which forecasts 1 as well),
+      reply-level credited exposure (credited(DITHER)), the count's credited exposure (clock.credited_count, from the
+      k_3 pass samples) and the replay.
+    - BX-SGD (round 9), the dither beside the batch under SGD: (T(64)/T(256), T(dithered)/T(256)), keys X1 and X2.
+      The noise account forecasts the replays' pair (the dithered run has about N = 64's noise at N = 256's rewarded
+      replies); reply-level exposure (4, 1); reply-level credited exposure (4, credited(DITHER)).
+    - BX (round 9), AdamW's T(64)/T(dithered): the skip factor √((1 − q0(256))/(1 − q0(64))) (R0's q0), exposure 4,
+      reply-level credited exposure 4/credited(DITHER), the count's 4/credited_count, and the replay.
+    - BC: flat, root and count at N = 64 (anchors: they carry no skip factor) and the clipped replay; a description if
+      the replay confirms flat.
+    why: how the replay entered ("confirms <form>", "none confirmed", "R0's replay form", "no forecast", "velocity not
+    positive"); not_excluded: forms inside the replay's interval. Also the N and G calls' chances (call_chances) and
+    the chance of SGD's absolute-time criterion when its forecasts are right."""
+    from evidence.clock import B_SD, N_BASE, WIDE_SD, b_chances, n_forms
 
     fc = scope["forecasts"]
     nf = n_forms()
+    count64 = N_BASE / 64
     curve = (scope.get("adamw") or {}).get("n_forecast") or {}
     g_first = {f: family_b[f] for f in ("clock", "count", "flat") if family_b.get(f)}
     g_noise = (noise or {}).get("g_noise")
-    dither = {"exposure": {"M1": 1.0}, "credited": {"M1": credited(DITHER)}}
+    reply = credited(DITHER)
+
+    def dither_forms(one: str) -> dict:
+        out = {one: {"M1": 1.0}, "credited_reply": {"M1": reply}}
+        return out | ({"credited_count": {"M1": credited_count}} if credited_count else {})
+
     plan = {
         "BN": (nf | ({"curve": curve} if curve and None not in curve.values() else {}), fc["adamw"]["n"]),
         "BN_sgd": (nf, fc["sgd"]["n"]),
         "B1": (g_first | ({"noise": g_noise} if g_noise else {}), fc["adamw"]["g"]),
         "B1_sgd": (g_first, fc["sgd"]["g"]),
-        "BD": (dither, fc["adamw"]["dither"]),
-        "BD_sgd": (dither, fc["sgd"]["dither"]),
+        "BD": (dither_forms("exposure"), fc["adamw"]["dither"]),
+        "BD_sgd": (dither_forms("mean_step"), fc["sgd"]["dither"]),
+        "BX_sgd": (
+            {"exposure": {"X1": count64, "X2": 1.0}, "credited_reply": {"X1": count64, "X2": reply}},
+            {"X1": fc["sgd"]["n"]["N64"], "X2": fc["sgd"]["dither"]["M1"]},
+        ),
     }
+    q0 = (scope.get("adamw") or {}).get("q0") or {}
+    if fc["adamw"].get("x"):
+        bx = {"exposure": {"X1": count64}, "credited_reply": {"X1": count64 / reply}}
+        if credited_count:
+            bx["credited_count"] = {"X1": count64 / credited_count}
+        if q0.get("N64") is not None and q0.get("N256") is not None and q0["N64"] < 1:
+            bx["skip"] = {"X1": math.sqrt((1 - q0["N256"]) / (1 - q0["N64"]))}
+        plan["BX"] = (bx, fc["adamw"]["x"])
     if fc["sgd"].get("clip"):
         plan["BC"] = ({f: {"N64": v["N64"]} for f, v in nf.items()}, fc["sgd"]["clip"])
+    forced = {"BN": "adamw", "BN_sgd": "sgd"}
     out: dict = {}
     for name, (first, rows) in plan.items():
         keys = list(rows)
         forms = {f: v for f, v in first.items() if all(v.get(k) and v[k] > 0 for k in keys)}
+        points = {k: r["ratio"] for k, r in rows.items()}
+        intervals = {k: r["interval"] for k, r in rows.items()}
         if whys := sorted({r["why"] for r in rows.values() if r["why"]}):
             got, confirmed, why = forms, None, whys[-1]  # "velocity not positive" before "no forecast"
+        elif forced.get(name) in (scope.get("replay_forms") or ()):
+            got, confirmed, why = {**forms, "replay": points}, None, "R0's replay form"
         else:
-            points = {k: r["ratio"] for k, r in rows.items()}
-            got, confirmed = merged(forms, points, {k: r["interval"] for k, r in rows.items()})
+            got, confirmed = merged(forms, points)
             why = f"confirms {confirmed}" if confirmed else "none confirmed"
         table = {f: [v[k] for k in keys] for f, v in got.items()}
+        sds = [(str(sd), CHOICE_SEEDS[name], sd) for sd in (B_SD, WIDE_SD)]
+        sds += [(f"{sd}_{CUT_SEEDS[name]}seeds", CUT_SEEDS[name], sd) for sd in (B_SD, WIDE_SD) if name in CUT_SEEDS]
         out[name] = {
             "keys": keys,
             "forms": got,
             "why": why,
             "confirms": confirmed,
+            "not_excluded": not_excluded(forms, None if whys else intervals),
+            "no_take_off": sorted({x for r in rows.values() for x in r.get("no_take_off", [])}),
             "seeds": CHOICE_SEEDS[name],
             "description": name == "BC" and confirmed == "flat",
-            "chances": {
-                str(sd): b_chances(table, seeds=CHOICE_SEEDS[name], sd=sd) if len(table) > 1 else None
-                for sd in (B_SD, WIDE_SD)
-            },
+            "chances": {label: b_chances(table, seeds=s, sd=sd) if len(table) > 1 else None for label, s, sd in sds},
         }
     out["calls"] = call_chances(out)
+    out["absolute_sgd"] = {
+        "factor": ABSOLUTE_FACTOR,
+        "chance_if_right": {str(sd): absolute_chance(sd=sd) for sd in (B_SD, WIDE_SD)},
+    }
     return out
 
 
@@ -882,6 +961,7 @@ def main(argv: list[str] | None = None) -> None:
     scope.add_argument("--family-a", required=True, help="family_a.json (k_3)")
     scope.add_argument("--sgd-rate", required=True, help="sgd_rate.json")
     scope.add_argument("--probe", required=True, help="the probe's probe_k{k_3}.json (its median deficit)")
+    scope.add_argument("--after-doubling", action="store_true", help="R0 read again after the doubling (round 9)")
     scope.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     if a.command == "scope":
@@ -910,15 +990,25 @@ def main(argv: list[str] | None = None) -> None:
         noise = json.loads(Path(a.noise).read_text())
         inputs = [Path(f) for f in (*a.replays, a.noise, a.family_a, a.sgd_rate, a.probe)]
         sgd_clip = {"clip": rate_file["clip"], "rate": rate_file["clip_rate"]} if rate_file.get("clip") else None
-        got = scope_check(cells, noise["b"], halvings(rate_file))
+        got = scope_check(cells, noise["b"], halvings(rate_file), a.after_doubling)
         got |= {"sgd_rate": rates["sgd"], "provenance": provenance(inputs)}
-        levels = fa["per_level"]
-        gaps = list((levels.get(str(k3)) or levels.get(k3))["item_gaps"].values())
+        level = fa["per_level"].get(str(k3)) or fa["per_level"].get(k3)
+        gaps = list(level["item_gaps"].values())
         fc = forecasts(replays, k3, rates, sgd_clip, probe.get("median_deficit"), gaps, got["sgd"]["ratios"])
         if missing := missing_forecasts(fc):
             raise ValueError(f"no replay, or no finite ratio, for the planned forecasts: {', '.join(missing)}")
+        units = {"tau_log": level.get("tau_log"), "tau_log_no_gate": level.get("tau_log_no_gate")}
+        fc["implied_updates_per_unit"] = {  # beside D2b's 13 (round 9): the absolute N = 256 forecast over k_3's τ
+            opt: {
+                u: fc[opt]["absolute"]["N256"] / t
+                for u, t in units.items()
+                if t and isinstance(fc[opt]["absolute"]["N256"], float)
+            }
+            for opt in ("sgd", "adamw")
+        }
         got["forecasts"] = fc
-        got["choices"] = final_choices(got, fa["family_b"], noise)
+        credited = (level.get("credited_count") or {}).get(str(DITHER))
+        got["choices"] = final_choices(got, fa["family_b"], noise, credited)
         Path(a.out).write_text(json.dumps(got, indent=1) + "\n")
         return
     from evidence.lm import Policy

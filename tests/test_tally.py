@@ -357,7 +357,7 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
     }
     scope["choices"] = velocity.final_choices(scope, fa["family_b"], noise)  # as velocity scope writes them
     fb_f = tally.v3(planned, runs, ["c1"], fa, fc, None, noise, scope)["family_b"]
-    assert "replay" in fb_f["BN_sgd"]["errors"] and fb_f["replay_confirms"]["BN_sgd"] == "none confirmed"
+    assert "replay" in fb_f["BN_sgd"]["errors"] and fb_f["replay_confirms"]["BN_sgd"] == "R0's replay form"
     assert fb_f["replay_confirms"]["BN"] == "confirms flat" and "curve" in fb_f["BN"]["errors"]
     assert fb_f["BN_sgd"]["chances"] == scope["choices"]["BN_sgd"]["chances"]  # the table covers the forms chosen among
     assert fb_f["BM_sgd"]["chosen"] is None and fb_f["BM_sgd"]["description"]  # R0's drag a BN-SGD form: one decision
@@ -409,7 +409,9 @@ def test_the_three_calls_follow_section_1():
     assert c(True, "log", None, "flat", None, "count", "replay")["N"]["row"] == "adamw_exposure_reworded"
     assert c(True, "log", None, "flat", None, "curve", "flat")["N"]["row"] == "supported"  # AdamW as its replay says
     steep = c(True, "log", None, "flat", None, "replay", "flat", bn_steep=True)["N"]["row"]
-    assert steep == "adamw_steep"  # a replay as steep as the count at N = 64 is not "less steeply than N·p"
+    assert steep == "adamw_steep"  # a form as steep as the count at N = 64 is not "less steeply than N·p"
+    assert c(True, "log", None, "flat", None, "curve", "replay", bn_steep=True)["N"]["row"] == "adamw_steep_reworded"
+    assert c(True, "log", None, "flat", None, "curve", None, bn_steep=True)["N"]["row"] == "adamw_steep_only"
     with pytest.raises(ValueError, match="R0 passed"):  # the pooled ρ merges into flat when R0 passes
         c(True, "log", None, "flat", None, "flat", "replay", r0_sgd="passed")
     assert c(True, "log", None, "clock", None, None, None)["G"]["row"] == "adamw_scales"
@@ -432,6 +434,14 @@ def test_the_clipped_share_reads_the_run_s_own_clip(tmp_path):
     (tmp_path / "steps.jsonl").write_text(rows)
     assert tally.clipped_share(tmp_path, 100, 0.15) == 1.0  # the binding clip, half the median norm: every update
     assert tally.clipped_share(tmp_path, 100) == 0.0 and tally.clipped_share(tmp_path, 100, math.inf) == 0.0
+
+
+def test_a_stall_the_replay_forecast_is_a_description():
+    inf = float("inf")
+    row = {"why": "velocity not positive"}
+    assert tally.replay_stall(row, {0: {1: 10.0, 2: 12.0}, 1: {1: inf, 2: inf, 3: 30.0}})
+    assert not tally.replay_stall(row, {0: {1: 10.0}, 1: {1: inf, 2: 30.0, 3: 31.0}})  # censored in a minority
+    assert not tally.replay_stall({"why": "none confirmed"}, {1: {1: inf}})
 
 
 def test_a_choice_needs_two_forms_scored():

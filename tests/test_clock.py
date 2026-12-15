@@ -475,6 +475,14 @@ def test_sgd_rate_is_the_geometric_mean_of_the_measuring_run_s_rates(tmp_path):
         clock.sgd_rate(tmp_path, fa)
 
 
+def test_the_count_s_credited_exposure_lies_between_1_and_the_reply_level_forecast():
+    reply = 1 / (1 - 0.75)
+    hard = clock.credited_count([1] * 20, 64, 0.75)  # one paid sample of 64: a winning group holds one paid reply
+    assert hard == pytest.approx(reply)
+    easy = clock.credited_count([48] * 20, 64, 0.75)  # most samples paid: a winning group holds many
+    assert 1 < easy < 1.3 and clock.credited_count([0] * 5, 64, 0.75) is None  # about 6 paid of 8: 1/(1 - .75^6)
+
+
 def test_root_and_log_and_count_and_exposure_as_classes():
     taus = [18.63, 13.63, 9.54, 6.78]
     forms = {

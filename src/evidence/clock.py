@@ -801,6 +801,8 @@ def family_a(task: str, files: Sequence, L: int, out=None) -> dict:
             # the items not paid at the start (the runs' test items are read from V's runs; the tally recomputes it on
             # them from these per-item times); the count's is 1
             "a4b": {"log": quarter_ratio(gap, t_log), "linear": quarter_ratio(gap, t_lin), "count": 1.0},
+            # the dither test's count-level credited exposure at the protocol's z and its fallback (round 9)
+            "credited_count": {str(z): credited_count(h, of, z) for z in (0.75, 0.875)} if of else None,
         }
         if k == chosen["levels"][2]:  # family B's level, k_3
             forms = {
@@ -1198,6 +1200,21 @@ def group_ratios(
     return {f"G{g}": tau(g) / base for g in sizes}
 
 
+def credited_count(paid: Sequence[int], of: int, z: float, g: int = K) -> float | None:
+    """The count's credited forecast for the dither test (round 9): a group of g wins if it holds a paid reply; with
+    each advantage zeroed with chance z, a winning group with m paid replies stays credited with chance 1 − z^m. So
+    T(dithered)/T(plain) = P(win)/P(win and credited), over each item's groups drawn without replacement from its `of`
+    sampled replies (h paid). Near 1/(1 − z) when winning groups hold one paid reply, near 1 when they hold many. None
+    if no group can win."""
+    win = credited = 0.0
+    for h in paid:
+        for m in range(1, min(int(h), g) + 1):
+            p = math.comb(int(h), m) * math.comb(of - int(h), g - m) / math.comb(of, g)
+            win += p
+            credited += p * (1 - z**m)
+    return win / credited if credited > 0 else None
+
+
 def win_from_samples(paid: Sequence[int], of: int, g: int = K) -> float:
     """The chance that a group of g holds a paid reply, from each item's count of paid replies among its `of` sampled
     ones: the share of the g-subsets of the samples that hold one (unbiased for 1 - (1 - q)^g), over the items."""
@@ -1307,8 +1324,8 @@ def sgd_rate(run: object, family_a: dict, out=None, factors: Sequence[tuple[floa
     result = {
         "rate": rate,
         # the binding-clip arm (round 8): clipped at half the median gradient norm, at twice the rate, so that a typical
-        # clipped step at N = 256 has the unclipped step's size; it binds in about half the updates at N = 256 and,
-        # where the noise is material, in more at N = 64 (the clipped share is reported per run, with its own clip)
+        # clipped step at N = 256 has the unclipped step's size; it binds in nearly every update that has a gradient
+        # (the clipped share is reported per run, with its own clip)
         "clip": clip,
         "clip_rate": rate / CLIP_SHARE if clip else None,
         "matched": matched,
