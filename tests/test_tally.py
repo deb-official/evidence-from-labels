@@ -333,6 +333,8 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
     scope["adamw"]["n_forecast_tight"] = True
     fb_s = tally.v3(planned, runs, ["c1"], fa, fc, None, noise, scope)["family_b"]
     assert fb_s["BN_curve"]["target"] == "replay" and fb_s["BN_curve"]["predicted"] == [1.8]
+    assert fb_s["BN_curve"]["met"] is None and tally.curve_met([True]) is None  # N = 1024 not run: no verdict
+    assert tally.curve_met([True, True]) is True and tally.curve_met([True, False]) is False
     assert fb_s["BN_curve"]["b_curve"] == [1.5] and set(fb_s["BN_curve"]["chances"]) >= {"flat", "root", "curve"}
     assert "replay" not in fb_s["BN_sgd"]["errors"]  # no choices in the scope (development): the first-order forms
     assert "BM_sgd_onset" in fb_s and not fb_s["BM_sgd"].get("description")

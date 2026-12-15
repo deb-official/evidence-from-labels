@@ -39,6 +39,12 @@ def ratios(times: Mapping, order: Sequence, base) -> list[float | None]:
 RATIO_DRAWS = 10_000
 
 
+def curve_met(within: Sequence[bool]) -> bool | None:
+    """BN-curve's verdict: both of AdamW's N ratios (64 and 1024, in every setting) within the factor; None, no
+    verdict, where one was not run (N = 1024 cut)."""
+    return all(within) if len(within) == 2 else None
+
+
 def ratio_intervals(times: Mapping, order: Sequence, base, seed: str, draws: int = RATIO_DRAWS) -> list[list[float]]:
     """A seed bootstrap of ratios(): each key's seeds and base's resampled with replacement (draws seeded by `seed`),
     the 95% percentile interval (order statistics) of the ratio of the medians; a resample with a censored median
@@ -1217,7 +1223,7 @@ def v3(
             "b_curve": [noise["curve"][f"N{n}"] for n in bn["N"]] if noise else None,
             "predicted": want,
             "within": within,
-            "met": len(want) == (1 if (scope or {}).get("reduced") else 2) and all(within),  # 4b: N = 64 alone
+            "met": curve_met(within),
             "chances": curve_chances(forecast) if replayed else (noise or {}).get("curve_chances"),
         }
     if mu.get("b_g8"):
@@ -1403,7 +1409,9 @@ def v3(
                     }
                 absolute[f"{opt}_N{n}"] = row
     b_out["absolute"] = absolute
-    judged = (final.get("absolute_sgd") or {}).get("cells", [64, 256, 1024])  # round 10: 64 and 256 in section 4b
+    judged = (final.get("absolute_sgd") or {}).get(
+        "cells", [64, 256, 1024]
+    )  # in every setting; met None if one was not run
     rows_sgd = [absolute.get(f"sgd_N{n}") for n in judged]
     b_out["absolute_sgd"] = {  # round 9: a criterion under SGD (each N cell within 1.5); AdamW's reported only
         "cells": judged,

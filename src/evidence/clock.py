@@ -801,8 +801,8 @@ def family_a(task: str, files: Sequence, L: int, out=None) -> dict:
             # the items not paid at the start (the runs' test items are read from V's runs; the tally recomputes it on
             # them from these per-item times); the count's is 1
             "a4b": {"log": quarter_ratio(gap, t_log), "linear": quarter_ratio(gap, t_lin), "count": 1.0},
-            # the dither test's count-level credited exposure at the protocol's z and its fallback (round 9)
-            "credited_count": {str(z): credited_count(h, of, z) for z in (0.5, 0.75, 0.875)} if of else None,
+            # the dither test's count-level credited exposure at the protocol's two z, .75 and .875 (round 9)
+            "credited_count": {str(z): credited_count(h, of, z) for z in (0.75, 0.875)} if of else None,
             # the ReDit contrast's credited forms and the code's skip rule, read before the runs (round 10)
             "credited_noise": noise_credited(h, of) if of else None,
             "equal_groups": equal_groups(passes, h, of) if of else None,

@@ -401,7 +401,14 @@ def test_the_final_choices_hold_every_form_the_tally_reads_with_tables():
     credit = {"credited_reply": 0.5, "credited_count": 0.7}  # the noise credits all-paid groups: a speed-up
     br = velocity.final_choices(scope, fb, None, noise_credit=credit)["BR"]
     assert br["forms"]["credited_reply"] == {"M1": 0.5} and br["why"] == "confirms exposure" and not br["description"]
-    assert {"BD", "BJ"} <= set(velocity.final_choices(scope, fb, None, reduced=True))  # the dither where it is run
+    second = velocity.final_choices(scope, fb, None, reduced=True)  # 4b: the dither where it is run, at 3 seeds
+    assert second["BD"]["seeds"] == second["BJ"]["seeds"] == 3 and got["BD"]["seeds"] == got["BJ"]["seeds"] == 5
+    assert second["BD"]["chances"]["0.3"] == got["BD"]["chances"]["0.3_3seeds"] != got["BD"]["chances"]["0.3"]
+    fc["adamw"]["dither"]["M1"] = {"ratio": None, "interval": None, "why": "velocity not positive", "label": "x"}
+    assert {"BD", "BJ"} <= set(velocity.final_choices(scope, fb, None, reduced=True))  # stalled, but run: kept
+    fc["adamw"]["redit_k4"] = {"M1": row(1.0, [0.9, 1.1])}
+    k4 = [velocity.final_choices(scope, fb, None, noise_credit_k4={"credited_reply": x})["BR4"] for x in (0.9, 0.6)]
+    assert [x["why"] for x in k4] == ["confirms exposure"] * 2 and [x["description"] for x in k4] == [True, False]
     fc["adamw"]["dither"]["M1"] = {"ratio": None, "interval": None, "why": "no forecast", "label": "x"}  # none run
     reduced = velocity.final_choices(scope, fb, None, reduced=True)
     assert reduced["BN"]["keys"] == ["N64", "N1024"]  # 4b: N = 64 and 1024 (round 10)

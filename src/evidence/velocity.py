@@ -930,7 +930,9 @@ def final_choices(
     if fc["sgd"].get("clip"):
         plan["BC"] = ({f: {"N64": v["N64"]} for f, v in nf.items()}, fc["sgd"]["clip"])
     if reduced:  # section 4b: the N call (N = 64 and 1024, round 10), and AdamW's dither where it is run
-        keep = ("BN", "BN_sgd") + (("BD", "BJ") if not (ad.get("dither") or {}).get("M1", {}).get("why") else ())
+        # (a stalled dither replay, "velocity not positive", was run: its choices stay, as in the first setting)
+        ran = (ad.get("dither") or {}).get("M1", {}).get("why") != "no forecast"
+        keep = ("BN", "BN_sgd") + (("BD", "BJ") if ran else ())
         plan = {name: plan[name] for name in keep if name in plan}
     forced = {"BN": "adamw", "BN_sgd": "sgd"}
     out: dict = {}
@@ -949,8 +951,10 @@ def final_choices(
             near = nearest_within(forms, points)
             why = f"confirms {confirmed}" if confirmed else f"coincides with {near}" if near else "none confirmed"
         table = {f: [v[k] for k in keys] for f, v in got.items()}
-        sds = [(str(sd), CHOICE_SEEDS[name], sd) for sd in (B_SD, WIDE_SD)]
-        sds += [(f"{sd}_{CUT_SEEDS[name]}seeds", CUT_SEEDS[name], sd) for sd in (B_SD, WIDE_SD) if name in CUT_SEEDS]
+        cut = CUT_SEEDS.get(name)
+        seeds = cut if reduced and cut else CHOICE_SEEDS[name]  # 4b: HateXplain's dither runs 3 seeds
+        sds = [(str(sd), seeds, sd) for sd in (B_SD, WIDE_SD)]
+        sds += [(f"{sd}_{cut}seeds", cut, sd) for sd in (B_SD, WIDE_SD) if cut and cut != seeds]
         out[name] = {
             "keys": keys,
             "forms": got,
@@ -958,11 +962,11 @@ def final_choices(
             "confirms": confirmed,
             "not_excluded": not_excluded(forms, None if whys else intervals),
             "no_take_off": sorted({x for r in rows.values() for x in r.get("no_take_off", [])}),
-            "seeds": CHOICE_SEEDS[name],
+            "seeds": seeds,
             "coincides": near if why.startswith("coincides") else None,  # the replay and a rival form: one class
             "description": (name == "BC" and confirmed == "flat")
             or (
-                name in ("BR", "BR_sgd")
+                name in ("BR", "BR_sgd", "BR4")
                 and bool(confirmed)
                 and all(abs(math.log(v["M1"])) <= math.log(MERGE_FACTOR) for f, v in forms.items())
             ),
