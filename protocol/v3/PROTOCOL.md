@@ -637,7 +637,8 @@ SGD); the rate cross reads half the rate alone.
     **The call's chances with the noise measured (round 12; velocity.directional_noise, absolute_chance).** Every replay
     records b_q, the noise scale along the probe's own gradient: replies times the variance over the squared mean of
     q·g_t. On development it is about 900 replies, against b = 17,878 for the whole gradient. Seed-median chances are
-    given with a first passage of squared coefficient of variation b_q/(N T) at each N and the forecast's own relative
+    given with a first passage of squared coefficient of variation b_q/(N T) at each N (exact only for a steady speed; as the
+    push grows with the reward, the noise also delays the mean, in one direction, proved for one prompt alone) and the forecast's own relative
     error, one draw for the three cells (they share the gaps and SGD's first-order speed, so they are not three
     independent tests, and the paper says so), beside the chances without them.
     **The calibration, reported (round 12; tally.calibration).** Every SGD cell with a replay of its own is forecast
@@ -657,8 +658,9 @@ SGD); the rate cross reads half the rate alone.
     b_sgd_g8, b_sgd_k4; 5 seeds each) against D2c's forms at those levels, the nearest chosen as D2c chooses: the
     logarithm (development 2.72 and 1.39), the root (4.26 and 1.61), 1/p (the count 15.0 and 2.34, the exposure law
     19.8 and 2.66, one class), linear, flat. SGD's push is proportional to p(1 - p) times the clock's rate, so for one
-    prompt learning alone the wait would go as 1/p at a finite group; the logarithm is what prompts give whose push
-    does not depend on their own p. b_sgd_k1 runs 900 updates, and a censored median there is a lower bound at 900. The
+    prompt learning alone the wait would go as 1/p at a finite group; a steady push from elsewhere, however small,
+    turns the wait into the logarithm once p is low enough. So the law chosen says at which rarity the one gives way to
+    the other, not whether prompts learn from themselves or from each other. b_sgd_k1 runs 900 updates, and a censored median there is a lower bound at 900. The
     forecast's own two ratios (the push growing) are printed beside the laws and are not one of them.
     **How long the speed holds (round 12):** the runs of R0's N cells keep their adapters at 128 and 192 updates too, and
     the observed margins are printed beside the two forecasts' paths.
