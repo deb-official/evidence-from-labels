@@ -243,8 +243,8 @@ def test_the_probe_matches_the_passes_scoring_and_its_gradient_a_finite_differen
     u = [torch.randn_like(x) for x in b_params]
     eps = 1e-3
     read = velocity.model_reader(policy, b_params, items, rows=4)
-    each = read([eps * x for x in u]) - read([-eps * x for x in u])
-    assert each.shape == (2,)  # one value per item; their mean is the probe
+    each = (read([eps * x for x in u]) - read([-eps * x for x in u]))[:, 0]
+    assert each.shape == (2,)  # one log-odds per item (the margins are column 1); their mean is the probe
     diff = float(np.mean(each))
     assert diff == pytest.approx(2 * eps * float(sum((a * b).sum() for a, b in zip(q_b, u, strict=True))), rel=0.01)
     assert all(float(x.detach().abs().sum()) == 0 for x in b_params)  # B is put back to 0
@@ -609,3 +609,30 @@ def test_the_absolute_times_chance_counts_the_censoring_and_an_early_forecast():
     assert late < free - 0.1 and velocity.absolute_chance(forecasts=(50, 50, 300)) < 0.35
     assert free > velocity.absolute_chance(late=1.15) > velocity.absolute_chance(late=1.3) > 0.4
     assert velocity.absolute_chance(late=1.5) < 0.2  # a forecast early by the bar itself
+
+
+def test_the_replay_reads_each_item_s_margin_beside_its_log_odds(adapted):
+    policy, params = adapted
+    b_params = [x for x in params if not x.detach().any()]
+    items = [
+        velocity.ProbeItem("a", "Nota: fiebre y tos.\nRespuesta:", ["fiebre", "fiebre y"], ["tos", "Nota"], 0.0),
+        velocity.ProbeItem("b", "Nota: dolor.\nRespuesta:", ["dolor"], ["Nota"], 0.0),
+    ]
+    got = velocity.item_margins(policy, items, rows=3)
+    assert got[:, 0] == pytest.approx(velocity.probe_values(policy, items))
+    with torch.no_grad():
+        s = velocity.sequence_logps(policy, items[0].prompt, items[0].paid + items[0].unpaid)
+    assert got[0, 1] == pytest.approx(float(s[:2].max() - s[2:].max()), abs=1e-5)
+    assert got[1, 0] == pytest.approx(got[1, 1], abs=1e-5)  # one quote a side: the two are one quantity
+    read = velocity.model_reader(policy, b_params, items)
+    _, q = velocity.probe_grad(policy, b_params, items)
+    grads = [[-x for x in q] for _ in range(64)]
+    cell = velocity.replay_cell(read, b_params, grads, "sgd", 1e-3, 0.0, q)
+    alone = velocity.replay_cell(lambda b: read(b)[:, 0], b_params, grads, "sgd", 1e-3, 0.0, q)
+    for k in ("v_roll", "L", "D", "v_items", "start", "v_roll_jack"):  # the second column changes nothing else
+        assert cell[k] == pytest.approx(alone[k], rel=1e-4, abs=1e-7)
+    assert cell["v_margins"][1] == pytest.approx(cell["v_items"][1], rel=1e-3) and len(cell["v_margins_jack"]) == 8
+    assert cell["start_margins"] == pytest.approx(got[:, 1], abs=1e-5) and "v_margins" not in alone
+    assert len(cell["replay"][0]["margin_change"]) == 8 and "margins" not in cell["replay"][0]
+    took = velocity.item_take_off({"a": 2.0}, {"v_items": {"a": 0.1}, "v_margins": {"a": 0.4}}, "v_margins")
+    assert took["updates"] == pytest.approx(5.0) and took["items"] == {"a": pytest.approx(5.0)}
