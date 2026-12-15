@@ -106,25 +106,40 @@ def probe_items(
     return out
 
 
-def sequence_logps(policy, prompt: str, quotes: Sequence[str], rows: int = 32) -> torch.Tensor:
+def sequence_logps(policy, prompt: str, quotes: Sequence[str], rows: int = 128) -> torch.Tensor:
     """Each quote's log-probability as the whole reply after the prompt (' "<quote>"' and the end token, as
-    curve.logprobs scores it), with a graph if grad is on; rows quotes per forward pass."""
-    ids, att = policy.encode([prompt])
+    curve.logprobs scores it), with a graph if grad is on. The prompt is read once per `rows` quotes: one sequence
+    holds the prompt and then the replies one after another, each at the positions right after the prompt, under a mask
+    that lets a reply's token see the prompt and its own reply alone."""
+    ids, _ = policy.encode([prompt])
+    n_prompt = ids.shape[1]
+    dev = policy.device
     replies = policy.tok([' "' + q + '"' for q in quotes], add_special_tokens=False).input_ids
     seqs = [[*r, policy.stop] for r in replies]
     out = []
     for i in range(0, len(seqs), rows):
         part = seqs[i : i + rows]
-        width = max(len(s) for s in part)
-        reply = torch.tensor([s + [policy.stop] * (width - len(s)) for s in part], device=policy.device)
-        mask = torch.tensor([[j < len(s) for j in range(width)] for s in part], device=policy.device)
-        n = len(part)
-        flat = policy.logprobs(ids.expand(n, -1), att.expand(n, -1), reply, mask).float()
-        out += [p.sum() for p in flat.split(mask.sum(1).tolist())]
-    return torch.stack(out)
+        flat = torch.tensor([t for s in part for t in s], device=dev)
+        owner = torch.tensor([k for k, s in enumerate(part) for _ in s], device=dev)
+        place = torch.tensor([j for s in part for j in range(len(s))], device=dev)
+        # whose a token is (-1: the prompt): it sees the prompt and its own reply, up to itself
+        whose = torch.cat([torch.full((n_prompt,), -1, device=dev), owner])
+        sees = ((whose[None] == -1) | (whose[None] == whose[:, None])).tril()
+        pos = torch.cat([torch.arange(n_prompt, device=dev), n_prompt + place])
+        h = policy.model.model(
+            input_ids=torch.cat([ids[0], flat])[None],
+            attention_mask=sees[None, None],
+            position_ids=pos[None],
+            use_cache=False,
+        ).last_hidden_state[0]
+        at = torch.arange(n_prompt, n_prompt + len(flat), device=dev) - 1  # the token before, which predicts this one
+        at = torch.where(place == 0, n_prompt - 1, at)  # a reply's first: the prompt's last token
+        logp = policy.head(h[at]).log_softmax(-1).gather(-1, flat[:, None])[:, 0]
+        out.append(torch.zeros(len(part), device=dev, dtype=logp.dtype).index_add(0, owner, logp))
+    return torch.cat(out)
 
 
-def class_logodds(policy, item: ProbeItem, rows: int = 32) -> float:
+def class_logodds(policy, item: ProbeItem, rows: int = 128) -> float:
     """The item's paid class's log-odds against the rest over its kept candidates, at the current weights."""
     with torch.no_grad():
         s = sequence_logps(policy, item.prompt, item.paid + item.unpaid, rows)
@@ -132,17 +147,17 @@ def class_logodds(policy, item: ProbeItem, rows: int = 32) -> float:
     return float(torch.logsumexp(s[:n], 0) - torch.logsumexp(s[n:], 0))
 
 
-def probe_values(policy, items: Sequence[ProbeItem], rows: int = 32) -> np.ndarray:
+def probe_values(policy, items: Sequence[ProbeItem], rows: int = 128) -> np.ndarray:
     """Each item's log-odds, in the items' order, forward only."""
     return np.array([class_logodds(policy, x, rows) for x in items])
 
 
-def probe_scalar(policy, items: Sequence[ProbeItem], rows: int = 32) -> float:
+def probe_scalar(policy, items: Sequence[ProbeItem], rows: int = 128) -> float:
     """The level's mean log-odds over its items, forward only."""
     return float(np.mean(probe_values(policy, items, rows)))
 
 
-def probe_grad(policy, params: Sequence[torch.nn.Parameter], items: Sequence[ProbeItem], rows: int = 32):
+def probe_grad(policy, params: Sequence[torch.nn.Parameter], items: Sequence[ProbeItem], rows: int = 128):
     """The level's mean log-odds and its gradient on params (LoRA's B). The log-odds' gradient is the paid class's
     softmax-weighted gradients less the unpaid class's, so the weights come from a forward pass and the backward runs
     over rows quotes at a time. Gives (value, [gradient per param])."""
@@ -319,7 +334,7 @@ def replay_cell(
     }
 
 
-def model_reader(policy, b_params: Sequence[torch.nn.Parameter], items: Sequence[ProbeItem], rows: int = 32):
+def model_reader(policy, b_params: Sequence[torch.nn.Parameter], items: Sequence[ProbeItem], rows: int = 128):
     """read(shadow) for rollout: each item's log-odds with LoRA's B set to the shadow, B put back to 0 afterwards."""
 
     def read(shadow: list[torch.Tensor]) -> np.ndarray:
@@ -543,7 +558,7 @@ def scope_check(cells: dict, b: float, halvings: int = 0, after_doubling: bool =
 PATH_MARKS = (16, 32, 64)  # the trained runs keep their adapters after these updates (train --save-at)
 
 
-def observed_path(policy, items: Sequence[ProbeItem], run: object, marks=PATH_MARKS, rows: int = 32) -> dict:
+def observed_path(policy, items: Sequence[ProbeItem], run: object, marks=PATH_MARKS, rows: int = 128) -> dict:
     """One trained run's path, read with the probe: Λ̄_k at the start (B = 0, so the adapter adds nothing whatever A
     is) and at the adapters it kept after `marks` updates; change(t) = Λ̄_k(t) − Λ̄_k(0). The policy must hold an
     adapter already (add_lora); each saved state replaces its A and B."""
@@ -1141,7 +1156,7 @@ def main(argv: list[str] | None = None) -> None:
         p.add_argument("--task", required=True)
         p.add_argument("--files", required=True, help="the setting's pass files (a glob)")
         p.add_argument("--model", required=True)
-        p.add_argument("--rows", type=int, default=32)
+        p.add_argument("--rows", type=int, default=128, help="quotes per forward pass (memory only)")
         p.add_argument("--checkpointing", action="store_true")
         p.add_argument("--dtype", default="bfloat16", help="float32 for the development run's rounding check")
         p.add_argument("--out", required=True)
