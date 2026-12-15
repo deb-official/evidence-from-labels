@@ -27,3 +27,22 @@ From the replay of dev_meas_n256 with every candidate quote scored at updates 16
   cell's mean gradient, with no noise, loses the same share (40.0% against 40.2%): the path itself bends. The mean change runs
   ahead of first order at first (by 27% at update 32), reaches 15.3 nats at update 40, and then stays near 16. So noise
   costs almost nothing at N = 256, and a take-off much past update 40 would rest on an extrapolation the path does not support.
+
+## N = 64, and which forecast the call reads (written Tue 2026-12-15 17:43 EST; every pilot job pending, no output folder exists)
+From the replays of dev_meas_n64 (256 updates, four replays of 64; SGD file c81912cc860553f5, AdamW file c2e21d08b8a78521).
+
+| Forecast, plain SGD | N = 64 | N = 256 (from above) |
+|---|---|---|
+| Frozen, each prompt; its jackknife replicates | 23.8; 24.1 to 72.4 | 35.3; 29.2 to 37.4 |
+| Push growing, each prompt (absolute_feedback) | 9.7 | 18.9 |
+| **Push growing, one speed for all (absolute_feedback_shared): the one the call reads** | **22.3** | **15.3** |
+| Frozen, one speed for all; its replicates | 85.9; 66.8 to 91.2 | 45.2; 39.8 to 54.1 |
+
+- when_rule, written before any replay was read: at N = 64 a replicate lies 3.0-fold from the frozen point, beyond 1.25, so
+  every N reads the shared speed. N = 1024 cannot change that. The N = 256 entry's first row therefore no longer stands as the
+  call's; its second row does.
+- Read as on time, SGD's seed-median take-off: at N = 64, 14.9 to 33.5 updates; at N = 256, 10.2 to 23.0.
+- Also on record, with no say: the forecast says N = 64 takes off 1.46 times later than N = 256.
+- AdamW, reported, not judged: frozen on the margin at N = 64, 130.0 updates (replicates 122.4 to 170.5).
+- Why N = 64 is unstable: the mean path under SGD rises by 8.9 nats in its first 8 updates, reaches 14.1 at update 32 and then falls
+  back to 9.7 to 11.8. A prompt's first crossing on so uneven a path depends on the order of a few noisy steps.
