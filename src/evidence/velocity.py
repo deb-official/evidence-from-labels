@@ -872,7 +872,7 @@ def final_choices(
       the replay confirms flat.
     - BR4 (round 10): AdamW's ReDit contrast at k_4, as BR (noise_credit_k4 its credited forms there).
     - BR and BR-SGD (round 9), the ReDit contrast, T(reward noise)/T(plain): exposure (under SGD the mean step), 1, and
-      the replay; a description if the replay confirms 1 (the direction against ReDit's speed-up is reported).
+      the replay (the direction against ReDit's speed-up is reported; round 10 below).
     - reduced (section 4b's settings): BN and BN-SGD, and BD and BJ where AdamW's dither is run (HateXplain).
     - BJ (round 10), AdamW's dither read jointly with the batch, as BX-SGD reads SGD's: (T(64)/T(256),
       T(dither)/T(256)) against exposure (4, 1), reply-level credited (4, credited(DITHER)), the count's credited

@@ -442,8 +442,10 @@ SGD); the rate cross reads half the rate alone.
       the rate over 16; velocity replay --horizon) agree by construction under frozen gradients, up to non-Gaussian
       terms: they check the replay's arithmetic only. The test of rate/N in training is the linear-rule arm,
       b_sgd_n64_quarter.
-    - **The rate.** If L − D_64 under SGD is at or below 0 at the point or at its 90% interval's lower end (the
-      jackknife's error of L − D_64 on its own scale, nats per update), the SGD rate is halved (at most twice), R0 is
+    - **The rate.** If L − D_64 under SGD is at or below 0 at the point, or still at or below 0 at its 90% interval's
+      lower end after the doubling (the jackknife's error of L − D_64 on its own scale, nats per update; a positive
+      point whose lower end is at or below 0 asks for the doubling first, and the SGD leg is until then at most
+      unresolved; round 9, scope --after-doubling), the SGD rate is halved (at most twice), R0 is
       read again at the new rate, and the change is dated here: `python -m evidence.clock sgd-rate ... --factor 0.5
       "<reason>" <date>` (every factor in force, repeated, in order) writes the rate in force into sgd_rate.json with
       the matched rate and the list of factors, reasons and dates (YYYY-MM-DD; an R0 halving is a factor of .5 whose
@@ -529,6 +531,8 @@ SGD); the rate cross reads half the rate alone.
     exposure's sentence is not read when the direction is "faster". The direction rule's power (development's toy:
     "faster" at a true ratio of .7 about a third of the time at 5 against 5 seeds) is printed beside it, so that "not
     resolved" is never read as "no speed-up". The logged mixed-group share stays the rewards' own (grpo.update).
+    With the noise every group's rewards differ, so AdamW skips no update, where the plain run skips its q0(256) of
+    them: the replay carries this (it skips only zero gradients), exposure and the credited forms do not.
   - **The ReDit contrast at k_4, BR4** (round 10). ReDit's rewards are dense; k_4 is the design's least rare level.
     b_redit_k4: AdamW at k_4, N = 256, --reward-noise .05, 3 seeds, against family A's k_4 cell (5 seeds). As BR, at
     k_4: exposure 1, the credited forms from the k_4 pass samples, and the replay of the k_4 reward-noise measuring
@@ -826,14 +830,16 @@ The paper prints the rates beside each result.
    development replay is read for the drag before the lock and the reading recorded here (R0 on ToxicSpans still
    decides the forms); the rate is not doubled again without reading the ratio again.
    **The development dry run of step 2d** (round 9): development measuring runs at G = 8 with 8, 32 and 128 items
-   and the dithered one, then one replay of 64 updates timed first, then step 2d on them (both optimizers at N = 64
-   and 256, the dithered run, the clipped pair). Printed and recorded here: the time per probe read and step 2d's
-   projected hours, b at k_3 (which sets z, section 4), q0, the dither's noise factor, the clipped share and the
-   drag's block spread.
+   and the dithered and reward-noise ones, then one replay of 64 updates timed first, then step 2d on them (both
+   optimizers at N = 64 and 256, the dithered run, the reward-noise run, the clipped pair). Printed and recorded
+   here: the time per probe read and step 2d's projected hours, b at k_3 (which sets z, section 4), q0 beside
+   clock.equal_groups' bound, the dither's and the reward noise's noise factors, the clipped share and the drag's
+   block spread. z is fixed at .75 in velocity.DITHER and scripts/v3_runs.py: if the rule gives .875, both change,
+   with their tests, before the lock.
 2d. The second-order check and round 8's forecasts (section 4), after 2b and before 3: `python -m evidence.velocity
    probe` and `... replay` on the measuring runs' saved gradients (about 140 GB on the cluster's scratch; checked
-   before 2b): every k_3 cell under both optimizers, the dithered run and the reward-noise run under both, the run
-   dithered at .5 under AdamW, N = 64 and 256 under SGD at the binding clip; then `... scope --probe probe_k{k_3}.json` (k_3's probe at seed 0; scope refuses another), written
+   before 2b): every k_3 cell under both optimizers, the dithered run and the reward-noise run under both, k_4's
+   G = 8, 32-item run and its reward-noise run under AdamW, N = 64 and 256 under SGD at the binding clip; then `... scope --probe probe_k{k_3}.json` (k_3's probe at seed 0; scope refuses another), written
    to predictions/velocity.json (R0, the forecasts with their intervals, and the choices' final forms and chance
    tables), with R0's outcome recorded here.
 3. The run lists: `python scripts/v3_runs.py` fills its templates' braces from the predictions into protocol/v3/runs.tsv
