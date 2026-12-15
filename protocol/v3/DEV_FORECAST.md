@@ -1,0 +1,25 @@
+# The development pilot's forecasts, written before its runs (exploratory)
+
+The pilot (CodiEsp, level k = 16, plain SGD at rate 1.01188 unclipped, G = 8; seeds 1 to 3 at N = 64 and 256, and one run at
+G = 2) was submitted at 15:20 EST on 2026-12-15. When each entry below was written, no run of it had started or no output had been opened, as
+the entry says. Nothing here is a confirmatory test; it checks the method before the lock.
+
+## N = 256 (written Tue 2026-12-15 16:13 EST; every pilot job pending, no output folder exists)
+From the replay of dev_meas_n256 with every candidate quote scored at updates 16, 32 and 64 (file's SHA-256 starts 6735c70cf5c2bef3).
+
+| Forecast | Updates to the median prompt's crossing | Over the eight jackknife replicates |
+|---|---|---|
+| The push growing, each prompt at its own speed (absolute_feedback; the one the call reads if when_rule holds) | 18.9 | not computed |
+| The push growing, one speed for all (absolute_feedback_shared) | 15.3 | not computed |
+| Frozen, each prompt (absolute_margin) | 35.3 | 29.2 to 37.4 |
+| Frozen, one speed for all | 45.2 | 39.8 to 54.1 |
+
+- when_rule at this N: every replicate within 1.25 of 35.3 (the farthest 1.21), so the first row stands here; N = 64 and 1024
+  are still to be read.
+- Read as on time: the seed-median take-off within 1.5-fold of 18.9, that is 12.6 to 28.4 updates.
+- The frozen row is on record too: a take-off near 35 would say that the push does not grow as assumed.
+- 15.0% of the prompts have a replayed speed that is not positive: the frozen forecast says they never cross.
+- The class log-odds' speed is .248 nats per update against .415 to first order: the drag takes 40% by update 64. An earlier
+  replay that scored few candidates read .351 and 15%; it was wrong, since most of what becomes likely was not among them.
+- The check that the candidates scored are enough: at update 48, 13.30 and 13.60 nats over the scored set against 13.37 and
+  13.69 over all, on 32 prompts.
