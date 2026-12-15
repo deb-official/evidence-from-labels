@@ -1250,6 +1250,9 @@ NOISE_BLOCKS = 8  # grpo.GradSums' blocks of updates: the jackknife's units
 JACK_Z = 1.895  # the noise scale's interval: 90%, on the log scale, Student's t with 7 degrees (8 blocks; round 6)
 
 
+CLIP_SHARE = 0.5  # the binding clip: this share of the measuring run's median gradient norm
+
+
 def sgd_rate(run: object, family_a: dict, out=None, factors: Sequence[tuple[float, str, str]] = ()) -> dict:
     """Family B's SGD rate, one for every arm: from the measuring run (train --arm topk --top-k k_3 --k 8 --prompts 32
     --optimizer sgd --clip 0 --lr 0 --steps SGD_BATCHES, by this code), the geometric mean over its updates of the
@@ -1279,8 +1282,15 @@ def sgd_rate(run: object, family_a: dict, out=None, factors: Sequence[tuple[floa
         if f <= 0 or not why or not when:
             raise ValueError(f"a rate factor ({f}) must be positive and carry its reason and its date")
     matched = float(np.exp(np.mean(np.log(rates))))
+    rate = matched * math.prod(f for f, _, _ in factors)
+    norms = [r["grad_norm"] for r in rows if r.get("grad_norm")]  # updates with a gradient (a mixed group)
+    clip = CLIP_SHARE * float(np.median(norms)) if norms else None
     result = {
-        "rate": matched * math.prod(f for f, _, _ in factors),
+        "rate": rate,
+        # the binding-clip arm (round 8): clipped at half the median gradient norm, at twice the rate, so that a typical
+        # clipped step at N = 256 has the unclipped step's size; it binds in most updates at N = 64 and 256
+        "clip": clip,
+        "clip_rate": rate / CLIP_SHARE if clip else None,
         "matched": matched,
         "factors": [{"factor": f, "reason": why, "dated": when} for f, why, when in factors],
         "rates": rates,

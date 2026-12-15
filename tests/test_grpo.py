@@ -107,3 +107,15 @@ def test_adam_ratio_is_one_for_a_steady_gradient_and_none_for_sgd():
         opt.step()
     assert grpo.adam_ratio(opt, [p]) < 0.5
     assert grpo.adam_ratio(torch.optim.SGD([p], lr=0.1), [p]) is None
+
+
+def test_the_dither_keeps_the_expected_advantage_and_is_seeded():
+    import torch
+
+    adv = torch.tensor([1.0, -1.0, 0.5, 0.0] * 4000)
+    g = torch.Generator().manual_seed(7)
+    got = grpo.dithered(adv, 1.0, g)
+    assert set(torch.unique(got / adv.where(adv != 0, torch.ones_like(adv))).tolist()) <= {0.0, 2.0}
+    assert float(got.mean()) == pytest.approx(float(adv.mean()), abs=0.03)
+    again = grpo.dithered(adv, 1.0, torch.Generator().manual_seed(7))
+    assert torch.equal(got, again)

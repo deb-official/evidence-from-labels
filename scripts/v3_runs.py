@@ -94,6 +94,16 @@ def template() -> str:
     for seed in range(1, 4):  # the rate cross under AdamW at k_3: half the rate (twice cut, round 5); N = 64 at half
         lines.append(run(f"v3_b_lr_half_s{seed}", f"{k3} --k 8 --prompts 32", seed, lr="2.5e-5"))
         lines.append(run(f"v3_b_n64_half_s{seed}", f"{k3} --k 8 --prompts 8", seed, steps=900, lr="2.5e-5"))
+    for seed in range(1, 6):  # the dither test (round 8): N = 256 at k_3, every advantage times 0 or 2 at random
+        lines.append(run(f"v3_b_dither_s{seed}", f"{k3} --k 8 --prompts 32 --dither 1", seed))
+        arm = f"{sgd} --k 8 --prompts 32 --dither 1"
+        lines.append(run(f"v3_b_sgd_dither_s{seed}", arm, seed, lr="{sgd_lr}"))
+    clipped = f"{k3} --optimizer sgd --clip {{sgd_clip}}"
+    for seed in range(1, 4):  # SGD with a clip that binds (round 8): N = 64 and 256, at the clip's rate
+        for items in (8, 32):
+            lines.append(
+                run(f"v3_b_sgd_clip_x{items}_s{seed}", f"{clipped} --k 8 --prompts {items}", seed, lr="{sgd_lr_clip}")
+            )
     # Families C and D and O4 are not run (cut after novelty round 3: descriptive, off the lead; PROTOCOL.md).
     return "\n".join(lines) + "\n"
 
@@ -109,6 +119,9 @@ def values(folder: Path) -> dict[str, object] | None:
     out["k_m"] = a.get("k_match")  # the matched-exposure level
     out["sgd_lr"] = f"{json.loads(rate.read_text())['rate']:.6g}"
     out["sgd_lr_quarter"] = f"{json.loads(rate.read_text())['rate'] / 4:.6g}"  # the linear-rule arm (round 6)
+    got = json.loads(rate.read_text())
+    out["sgd_clip"] = f"{got['clip']:.6g}" if got.get("clip") else None  # the binding-clip arm (round 8)
+    out["sgd_lr_clip"] = f"{got['clip_rate']:.6g}" if got.get("clip_rate") else None
     return out
 
 

@@ -25,6 +25,13 @@ def advantages(rewards: torch.Tensor) -> torch.Tensor:
     return (rewards - rewards.mean(1, keepdim=True)) / (rewards.std(1, keepdim=True) + 1e-4)
 
 
+def dithered(adv: torch.Tensor, dither: float, generator: torch.Generator) -> torch.Tensor:
+    """Protocol v3's dither test (round 8): each reply's advantage times 1 + dither·s, s = ±1 at random with equal
+    chance, so the expected step is unchanged and only its noise grows (Xia et al., arXiv 2612.11064)."""
+    signs = torch.randint(0, 2, adv.shape, generator=generator).to(adv) * 2 - 1
+    return adv * (1 + dither * signs)
+
+
 def update(
     policy: Policy,
     optimizer: torch.optim.Optimizer,
@@ -36,13 +43,18 @@ def update(
     budget: int = 16000,
     keep: torch.Tensor | None = None,
     before_step: Callable[[list[nn.Parameter]], dict[str, float]] | None = None,
+    dither: float = 0.0,
+    generator: torch.Generator | None = None,
 ) -> dict[str, float]:
     """One optimizer step on one batch. `budget` bounds the tokens (with padding) in each forward pass, not the
     gradient. keep: if given, a mask of the reply tokens that the loss reads (protocol v3b's --loss-on verdict); the
     mean is still over every reply token, so a reply's weight does not grow when fewer of its tokens are kept.
     before_step: if given, called on the clipped gradient just before the step (match_first_step); what it gives is
-    logged."""
-    adv = advantages(rewards).flatten().to(policy.device)
+    logged. dither: if above 0, the advantages are dithered (`dithered`, signs from `generator`)."""
+    adv = advantages(rewards).flatten()
+    if dither > 0:
+        adv = dithered(adv, dither, generator)
+    adv = adv.to(policy.device)
     mixed = (rewards.amax(1) > rewards.amin(1)).repeat_interleave(rewards.shape[1]).to(policy.device)
     info = {"mixed_groups": float(mixed.float().mean()), "grad_norm": 0.0}
     if not bool(mixed.any()):  # every group agrees with itself: there is nothing to learn from this batch

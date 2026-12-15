@@ -164,7 +164,14 @@ def test_v3_s_lock_names_its_predictions_made_by_the_locked_code_and_the_runs_fi
         "d": {"provenance": prov, "share": 0.35},
     }
     put(tmp_path, {f"protocol/v3/predictions/family_{f}.json": json.dumps(v) for f, v in made.items()})
-    put(tmp_path, {"protocol/v3/predictions/sgd_rate.json": json.dumps({"provenance": prov, "rate": 0.8})})
+    put(
+        tmp_path,
+        {
+            "protocol/v3/predictions/sgd_rate.json": json.dumps(
+                {"provenance": prov, "rate": 0.8, "clip": 0.05, "clip_rate": 1.6}
+            )
+        },
+    )
     assert v3_runs().resolved_text(tmp_path / "protocol" / "v3") is None  # noise_scale.json is needed too
     put(tmp_path, {"protocol/v3/predictions/noise_scale.json": json.dumps({"provenance": prov, "b": 100.0})})
     runs = v3_runs().resolved_text(tmp_path / "protocol" / "v3")
@@ -190,7 +197,7 @@ def test_v3_s_lock_names_its_predictions_made_by_the_locked_code_and_the_runs_fi
     git(tmp_path, "init", "-q")
     git(tmp_path, "add", "-A")
     git(tmp_path, "commit", "-qm", "v3")
-    assert lock.main([], tmp_path) == 0 and "77 runs on the list" in capsys.readouterr().out
+    assert lock.main([], tmp_path) == 0 and "93 runs on the list" in capsys.readouterr().out
     put(tmp_path, {"protocol/v3/predictions/family_a.json": json.dumps(dict(made["a"], levels=[1, 2, 8, 64]))})
     assert lock.main([], tmp_path) == 1 and "family_a.json has changed since the v3 lock" in capsys.readouterr().out
     put(tmp_path, {"protocol/v3/predictions/family_a.json": json.dumps(made["a"])})

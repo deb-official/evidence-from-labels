@@ -596,6 +596,81 @@ def path_check(observed: Sequence[dict], cells: dict, marks=PATH_MARKS) -> dict:
     return out
 
 
+MERGE_FACTOR = 1.25  # a replay form within this factor of a first-order form, at every size, confirms it (round 8)
+
+
+def merged(forms: dict, replay: dict) -> tuple[dict, str | None]:
+    """The choice's forms with the replay's added (round 8: always). If the replay's ratios lie within MERGE_FACTOR of
+    a first-order form's at every size, the replay confirms that form and is not added (the nearest such form, by
+    the largest log gap); returns (forms, the confirmed form or None)."""
+    if not replay or None in replay.values():
+        return forms, None
+    gaps = {
+        f: max(abs(math.log(replay[k] / v[k])) for k in replay)
+        for f, v in forms.items()
+        if all(v.get(k) and v[k] > 0 and replay[k] > 0 for k in replay)
+    }
+    near = {f: g for f, g in gaps.items() if g <= math.log(MERGE_FACTOR)}
+    if near:
+        return forms, min(near, key=near.get)
+    return {**forms, "replay": replay}, None
+
+
+def forecasts(replays: Sequence[dict], level: int, rates: dict, sgd_clip: dict | None, deficit: float | None) -> dict:
+    """Round 8's forecasts from the replays at level k_3, all read before the runs (PROTOCOL.md section 4).
+    rates: {"sgd": the rate in force, "adamw": 5e-5}; sgd_clip: {"clip": c, "rate": r} for the binding-clip arm.
+    - n, g: per optimizer, T(N)/T(256) = V_roll(256)/V_roll(N) (N = 64, 1024 at G = 8) and T(G)/T(8) = V_roll(8)/
+      V_roll(G) (G = 2, 16 at N = 256), at the base rate and clip (AdamW 1.0, SGD unclipped), no dither;
+    - dither: per optimizer T(dithered)/T(plain) at N = 256, G = 8 = V_roll(plain)/V_roll(dithered);
+    - clip: SGD at the binding clip, T(64)/T(256);
+    - absolute: per base cell, the median probe item's log-odds deficit over V_roll, in updates (no fitted constant).
+    A ratio whose velocity is not positive is None."""
+
+    def find(opt: str, n: int, g: int, dither: float = 0.0, clip: float | None = None, lr: float | None = None):
+        want_clip = (1.0 if opt == "adamw" else 0.0) if clip is None else clip
+        want_lr = rates[opt] if lr is None else lr
+        got = [
+            r
+            for r in replays
+            if r["level"] == level
+            and r["optimizer"] == opt
+            and r["n"] == n
+            and r["g"] == g
+            and math.isclose(r.get("dither", 0.0), dither)
+            and math.isclose(r["clip"], want_clip)
+            and math.isclose(r["lr"], want_lr)
+        ]
+        if len(got) > 1:
+            raise ValueError(f"two replays for {opt}, N {n}, G {g}, dither {dither}, clip {want_clip}")
+        return got[0] if got else None
+
+    def ratio(base, other) -> float | None:
+        if base is None or other is None or base["v_roll"] <= 0 or other["v_roll"] <= 0:
+            return None
+        return base["v_roll"] / other["v_roll"]
+
+    out: dict = {"level": level, "rates": rates, "sgd_clip": sgd_clip, "median_deficit": deficit}
+    for opt in ("sgd", "adamw"):
+        base = find(opt, 256, 8)
+        out[opt] = {
+            "n": {f"N{n}": ratio(base, find(opt, n, 8)) for n in (64, 1024)},
+            "g": {f"G{g}": ratio(base, find(opt, 256, g)) for g in (2, 16)},
+            "dither": ratio(base, find(opt, 256, 8, dither=DITHER)),
+            "absolute": {
+                f"N{n}": deficit / c["v_roll"] if deficit is not None and c and c["v_roll"] > 0 else None
+                for n in (64, 256, 1024)
+                for c in [find(opt, n, 8)]
+            },
+        }
+    if sgd_clip:
+        at = {n: find("sgd", n, 8, clip=sgd_clip["clip"], lr=sgd_clip["rate"]) for n in (64, 256)}
+        out["sgd"]["clip"] = {"N64": ratio(at[256], at[64])}
+    return out
+
+
+DITHER = 1.0  # the dither test's δ: each advantage times 0 or 2, at random (the update noise's variance doubled)
+
+
 def form_chances(scope: dict) -> dict:
     """The N choices' chance tables with R0's forms added (clock.b_chances, 3 seeds, log-SD .3 and .45): BN with the
     replay's first-order curve ("curve") always, and with "replay" when R0 adds it; BN-SGD with "replay" when added."""
@@ -656,16 +731,20 @@ def main(argv: list[str] | None = None) -> None:
     scope.add_argument("--noise", required=True, help="noise_scale.json")
     scope.add_argument("--family-a", required=True, help="family_a.json (k_3)")
     scope.add_argument("--sgd-rate", required=True, help="sgd_rate.json")
+    scope.add_argument("--probe", required=True, help="the probe's probe_k{k_3}.json (its median deficit)")
     scope.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     if a.command == "scope":
         k3 = json.loads(Path(a.family_a).read_text())["family_b"]["level"]
         rates = {"sgd": json.loads(Path(a.sgd_rate).read_text())["rate"], "adamw": 5e-5}
         cells: dict = {}
-        for f in a.replays:
-            r = json.loads(Path(f).read_text())
+        replays = [json.loads(Path(f).read_text()) for f in a.replays]
+        for f, r in zip(a.replays, replays, strict=True):
+            base_clip = 1.0 if r["optimizer"] == "adamw" else 0.0
             if r["level"] != k3 or r["g"] != 8 or not math.isclose(r["lr"], rates[r["optimizer"]]):
                 continue  # R0 reads k_3, G = 8 at the base rate only
+            if r.get("dither", 0.0) or not math.isclose(r["clip"], base_clip):
+                continue  # and neither the dither test's nor the binding clip's replays
             key = (r["optimizer"], r["n"])
             if key in cells:
                 raise ValueError(f"{f}: a second replay for {key}")
@@ -674,7 +753,12 @@ def main(argv: list[str] | None = None) -> None:
         from evidence.clock import provenance
 
         inputs = [Path(f) for f in (*a.replays, a.noise, a.family_a, a.sgd_rate)]
+        rate_file = json.loads(Path(a.sgd_rate).read_text())
+        sgd_clip = {"clip": rate_file["clip"], "rate": rate_file["clip_rate"]} if "clip" in rate_file else None
+        deficit = json.loads(Path(a.probe).read_text()).get("median_deficit")
+        inputs.append(Path(a.probe))
         got = scope_check(cells, noise["b"]) | {"sgd_rate": rates["sgd"], "provenance": provenance(inputs)}
+        got["forecasts"] = forecasts(replays, k3, rates, sgd_clip, deficit)
         Path(a.out).write_text(json.dumps(got, indent=1) + "\n")
         return
     from evidence.lm import Policy
@@ -714,6 +798,7 @@ def main(argv: list[str] | None = None) -> None:
             info = {"level": k, "items": len(items[k]), "value": value, "seed": a.seed}
             info |= {"task": a.task, "model": a.model, "dtype": a.dtype}
             info["clock_logit"] = float(np.mean([x.logit for x in items[k]])) if items[k] else None
+            info["median_deficit"] = float(np.median([max(0.0, -x.logit) for x in items[k]])) if items[k] else None
             info["kept"] = int(sum(len(x.paid) + len(x.unpaid) for x in items[k]))
             (out / f"probe_k{k}.json").write_text(json.dumps(info, indent=1) + "\n")
         return
@@ -767,6 +852,7 @@ def main(argv: list[str] | None = None) -> None:
         "optimizer": a.optimizer,
         "lr": a.lr,
         "clip": a.clip,
+        "dither": config.get("dither") or 0.0,
         "seed": config["seed"],
         "dtype": a.dtype,
         "items": len(items),

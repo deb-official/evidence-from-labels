@@ -95,6 +95,8 @@ def scripted(monkeypatch):
         ("gate", []),
         ("random", ["--random-rate", "0.5"]),
         ("topk", ["--top-k", "2", "--top-words", "4"]),
+        ("topk", ["--top-k", "2", "--top-words", "4", "--dither", "1"]),
+        ("topk", ["--top-k", "2", "--top-words", "4", "--optimizer", "sgd", "--clip", "0.01"]),
         ("power", ["--power", "4"]),
         ("trap", ["--trap-words", "1", "--trap-bonus", "0.5"]),
         ("mixw", ["--mix-share", "0.9"]),

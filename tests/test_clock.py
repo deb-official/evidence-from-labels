@@ -448,10 +448,13 @@ def test_sgd_rate_is_the_geometric_mean_of_the_measuring_run_s_rates(tmp_path):
     (tmp_path / "config.json").write_text(json.dumps(config))
     rates = [0.5, 2.0] * (clock.SGD_BATCHES // 2)
     (tmp_path / "steps.jsonl").write_text(
-        "".join(json.dumps({"step": i, "matched_rate": r}) + "\n" for i, r in enumerate(rates))
+        "".join(
+            json.dumps({"step": i, "matched_rate": r, "grad_norm": 2.0 + i % 2}) + "\n" for i, r in enumerate(rates)
+        )
     )
     got = clock.sgd_rate(tmp_path, fa)
     assert got["rate"] == pytest.approx(1.0) and got["rates"] == rates
+    assert got["clip"] == pytest.approx(1.25) and got["clip_rate"] == pytest.approx(2.0)  # half the median norm
     two = [(2.0, "pilot: no take-off by 120", "2026-12-20"), (0.5, "R0: L - D_64 not above 0", "2026-12-22")]
     got = clock.sgd_rate(tmp_path, fa, factors=two)
     assert got["rate"] == pytest.approx(1.0) and got["matched"] == pytest.approx(1.0) and len(got["factors"]) == 2

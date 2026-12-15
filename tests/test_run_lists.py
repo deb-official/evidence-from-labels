@@ -137,12 +137,13 @@ def test_v3_s_run_template_parses_filled(tmp_path):
     v3 = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(v3)
     levels = {"L": 24, "k_1": 1, "k_2": 4, "k_3": 16, "k_4": 64, "k_m": 2, "sgd_lr": "0.8", "sgd_lr_quarter": "0.2"}
+    levels |= {"sgd_clip": "0.05", "sgd_lr_clip": "1.6"}
     rows = v3.resolve(v3.template(), levels)
     for name, args in rows:
         _, *argv = args.split()
         ap = train.arguments()
         a = train.checked(ap, ap.parse_args([*argv, "--out", str(tmp_path / name)]))
-        assert a.k * a.prompts in (64, 256, 1024) and (a.optimizer == "adamw" or a.clip == 0)
-    assert len(rows) == 77
+        assert a.k * a.prompts in (64, 256, 1024) and (a.optimizer == "adamw" or a.clip == 0 or "_clip_" in name)
+    assert len(rows) == 93  # round 8: the dither test (10) and the binding clip (6)
     saved = {re.sub(r"_s\d$", "", n) for n, args in rows if "--save-at 16,32,64" in args}  # R0's N cells (round 7)
     assert saved == {"v3_a_k3", "v3_b_n64", "v3_b_n1024", "v3_b_sgd_g8", "v3_b_sgd_n64", "v3_b_sgd_n1024"}

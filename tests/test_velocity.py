@@ -294,3 +294,37 @@ def test_path_check_sets_the_trained_change_beside_the_replay_s(tmp_path, monkey
         torch.save({"x.A": torch.ones(2), "x.B": torch.full((2,), m / 2)}, run / "adapters" / f"{m:04d}.pt")
     got = velocity.observed_path(Fake(), [], run)
     assert got["n"] == 64 and got["start"] == 0.0 and got["change"] == {"16": 16.0, "32": 32.0, "64": 64.0}
+
+
+def test_a_replay_form_confirms_a_first_order_form_within_1_25_or_is_added():
+    forms = {"flat": {"N64": 1.0, "N1024": 1.0}, "root": {"N64": 2.0, "N1024": 0.5}}
+    assert velocity.merged(forms, {"N64": 1.1, "N1024": 0.95}) == (forms, "flat")
+    got, confirmed = velocity.merged(forms, {"N64": 1.5, "N1024": 0.9})
+    assert confirmed is None and got["replay"] == {"N64": 1.5, "N1024": 0.9}
+    assert velocity.merged(forms, {"N64": None}) == (forms, None)
+
+
+def test_the_forecasts_read_every_cell_from_the_replays():
+    rates = {"sgd": 0.5, "adamw": 5e-5}
+
+    def r(opt, n, g, v, dither=0.0, clip=None, lr=None):
+        clip = (1.0 if opt == "adamw" else 0.0) if clip is None else clip
+        return {
+            "level": 16,
+            "optimizer": opt,
+            "n": n,
+            "g": g,
+            "v_roll": v,
+            "dither": dither,
+            "clip": clip,
+            "lr": rates[opt] if lr is None else lr,
+        }
+
+    reps = [r(o, n, 8, v) for o in ("sgd", "adamw") for n, v in ((64, 0.1), (256, 0.1), (1024, 0.1))]
+    reps += [r(o, 256, g, 0.05) for o in ("sgd", "adamw") for g in (2, 16)]
+    reps += [r("adamw", 256, 8, 0.05, dither=velocity.DITHER), r("sgd", 256, 8, 0.1, dither=velocity.DITHER)]
+    reps += [r("sgd", 64, 8, 0.2, clip=0.05, lr=1.0), r("sgd", 256, 8, 0.1, clip=0.05, lr=1.0)]
+    got = velocity.forecasts(reps, 16, rates, {"clip": 0.05, "rate": 1.0}, deficit=2.0)
+    assert got["sgd"]["n"] == {"N64": 1.0, "N1024": 1.0} and got["adamw"]["g"] == {"G2": 2.0, "G16": 2.0}
+    assert got["adamw"]["dither"] == 2.0 and got["sgd"]["dither"] == 1.0
+    assert got["sgd"]["clip"] == {"N64": 0.5} and got["sgd"]["absolute"]["N256"] == pytest.approx(20.0)

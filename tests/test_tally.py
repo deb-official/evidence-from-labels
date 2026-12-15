@@ -333,11 +333,21 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
     fb_s = tally.v3(planned, runs, ["c1"], fa, fc, None, noise, scope)["family_b"]
     assert fb_s["BN_curve"]["target"] == "replay" and fb_s["BN_curve"]["predicted"] == [1.8]
     assert fb_s["BN_curve"]["b_curve"] == [1.5] and set(fb_s["BN_curve"]["chances"]) >= {"flat", "root", "curve"}
-    assert "replay" in fb_s["BN_sgd"]["errors"] and "replay" not in fb_s["BN"]["errors"]  # R0 added SGD's form only
+    assert "replay" not in fb_s["BN_sgd"]["errors"]  # no forecasts in the scope: no replay form
     assert "curve" in fb_s["BN"]["errors"]  # AdamW's replayed first-order curve: always a BN form
     assert fb_s["BM_sgd"]["chosen"] is None and fb_s["BM_sgd"]["description"]  # a drag would read as exposure
     scope["adamw"]["n_forecast_tight"] = False
     assert tally.v3(planned, runs, ["c1"], fa, fc, None, noise, scope)["family_b"]["BN_curve"]["target"] == "b_curve"
+    scope["forecasts"] = {  # round 8: the replay's forecasts, always a form unless they confirm a first-order one
+        "sgd": {"n": {"N64": 3.0}, "g": {}, "dither": 1.1, "absolute": {"N64": 20.0, "N256": 20.0}},
+        "adamw": {"n": {"N64": 1.05}, "g": {}, "dither": 1.6, "absolute": {}},
+    }
+    fb_f = tally.v3(planned, runs, ["c1"], fa, fc, None, noise, scope)["family_b"]
+    assert "replay" in fb_f["BN_sgd"]["errors"] and fb_f["replay_confirms"]["BN_sgd"] is None
+    assert fb_f["replay_confirms"]["BN"] == "flat" and "replay" not in fb_f["BN"]["errors"]
+    assert set(fb_f["absolute"]) <= {"sgd_N64", "sgd_N256"} and all(
+        "within_1.5" in v for v in fb_f["absolute"].values()
+    )
     c = got["family_c"]
     assert c["divergence"]["r2"][1] <= 10 or c["divergence"]["r2"][1] == INF
     assert "C1" not in c and c["C1_description"]["runs"] == 1 and "family_d" not in got

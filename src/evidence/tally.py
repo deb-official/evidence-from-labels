@@ -840,6 +840,10 @@ def calls(
     d2b_description (D2b's target lacks the noise factor that the corrected clock carries)."""
     from evidence.clock import SUBLINEAR
 
+    if b1_form == "replay":  # round 8: AdamW's replayed G ratios, read as its measured response (not a cancellation:
+        b1_form, g_cancels = "noise", False  # a replay within 1.25 of flat confirms "flat" instead)
+    if b1_sgd == "replay":  # SGD's replayed G ratios: the clock's G factor as the replayed steps measure it
+        b1_sgd = "clock"
     if bn_form is None:
         n = "no_call"
     elif bn_sgd == "count":
@@ -905,6 +909,7 @@ def v3(
     needs it. scope: R0 (velocity.scope_check, predictions/velocity.json): AdamW's replayed N forecast is BN-curve's
     target, and an optimizer in its replay_forms gets the replay's ratios as a fourth N form."""
     from evidence import curve, regime
+    from evidence.velocity import MERGE_FACTOR
 
     got = finished(planned, runs, allowed)
     cells = got["cells"]
@@ -1002,6 +1007,10 @@ def v3(
         "b_lr_half": ("adamw", 8, 32, k3, 2.5e-5),
         "b_lr_twice": ("adamw", 8, 32, k3, 1e-4),
         "b_n64_half": ("adamw", 8, 8, k3, 2.5e-5),
+        "b_dither": ("adamw", 8, 32, k3, 5e-5),  # round 8: the dither test (--dither 1)
+        "b_sgd_dither": ("sgd", 8, 32, k3, None),
+        "b_sgd_clip_x8": ("sgd", 8, 8, k3, None),  # round 8: SGD with a clip that binds
+        "b_sgd_clip_x32": ("sgd", 8, 32, k3, None),
     }
     took: dict = {"b_g8": take.get(k3, {})}
     onset_b: dict = {"b_g8": onsets.get(k3, {})}
@@ -1013,8 +1022,10 @@ def v3(
                 raise ValueError(
                     f"family B's {cell}, seed {s}: ran {a.optimizer}, G {a.k}, {a.prompts} items, k {a.top_k}"
                 )
-            if opt == "sgd" and a.clip != 0:
+            if opt == "sgd" and a.clip != 0 and "_clip_" not in cell:
                 raise ValueError(f"family B's {cell}, seed {s}: SGD clipped at {a.clip}")
+            if ("dither" in cell) != bool(getattr(a, "dither", None)):
+                raise ValueError(f"family B's {cell}, seed {s}: dither {getattr(a, 'dither', None)}")
             if rate is not None and not math.isclose(a.lr, rate):
                 raise ValueError(f"family B's {cell}, seed {s}: rate {a.lr}, not {rate}")
         runs_b[cell] = runs_
@@ -1031,34 +1042,48 @@ def v3(
     last = {c: min((a.steps for _, a in r.values()), default=HORIZON) for c, r in runs_b.items()}  # a censored
 
     # median is bounded at its own runs' last update (N = 1024 runs 250)
-    def with_replay(opt: str) -> Mapping | None:  # R0's fourth N form, when it added one (PROTOCOL.md section 4)
-        forms = fb.get("n_forms")
-        if not forms or not scope or opt not in scope.get("replay_forms", ()):
-            return forms
-        rows = scope[opt]["ratios"]
-        key = "v_ratio" if opt == "adamw" else "ratio"
-        return {**forms, "replay": {k: r.get(key) for k, r in rows.items()}}
+    fcast = (scope or {}).get("forecasts") or {}
+    confirms: dict = {}
 
-    def bn_forms() -> Mapping | None:  # AdamW's first-order curve, read by the replay, is always one of BN's forms
-        forms = with_replay("adamw")
-        curve = ((scope or {}).get("adamw") or {}).get("n_forecast") or {}
-        if forms and curve and None not in curve.values():
-            forms = {**forms, "curve": curve}
-        return forms
+    def with_replay(name: str, opt: str, key: str, forms: Mapping | None) -> Mapping | None:
+        # round 8: the replay's ratios are always a form (velocity.merged: within 1.25 of a first-order form at every
+        # size, they confirm it instead); AdamW's N forms also hold its replayed first-order curve ("curve")
+        if not forms:
+            return forms
+        if name == "BN":
+            curve = ((scope or {}).get("adamw") or {}).get("n_forecast") or {}
+            if curve and None not in curve.values():
+                forms = {**forms, "curve": curve}
+        from evidence.velocity import merged
+
+        got, confirms[name] = merged(dict(forms), (fcast.get(opt) or {}).get(key) or {})
+        return got
 
     dials = {
-        "B1": ({g: took.get(f"b_g{g}", {}) for g in (2, 8, 16)}, g_adamw, B_BASE, "G", {}),
+        "B1": (
+            {g: took.get(f"b_g{g}", {}) for g in (2, 8, 16)},
+            with_replay("B1", "adamw", "g", g_adamw),
+            B_BASE,
+            "G",
+            {},
+        ),
         "BN": (
             {64: took.get("b_n64", {}), 256: took["b_g8"], 1024: took.get("b_n1024", {})},
-            bn_forms(),
+            with_replay("BN", "adamw", "n", fb.get("n_forms")),
             256,
             "N",
             {64: last.get("b_n64", HORIZON), 1024: last.get("b_n1024", HORIZON)},
         ),
-        "B1_sgd": ({g: took.get(f"b_sgd_g{g}", {}) for g in (2, 8, 16)}, g_forms, B_BASE, "G", {}),
+        "B1_sgd": (
+            {g: took.get(f"b_sgd_g{g}", {}) for g in (2, 8, 16)},
+            with_replay("B1_sgd", "sgd", "g", g_forms),
+            B_BASE,
+            "G",
+            {},
+        ),
         "BN_sgd": (  # N = 64 and, since round 5, 1024 (250 updates): the bigger batch under SGD
             {64: took.get("b_sgd_n64", {}), 256: took.get("b_sgd_g8", {}), 1024: took.get("b_sgd_n1024", {})},
-            with_replay("sgd"),
+            with_replay("BN_sgd", "sgd", "n", fb.get("n_forms")),
             256,
             "N",
             {64: last.get("b_sgd_n64", HORIZON), 1024: last.get("b_sgd_n1024", HORIZON)},
@@ -1197,6 +1222,43 @@ def v3(
         for c in ("b_m", "b_n64", "b_sgd_m", "b_sgd_n64")
         if runs_b.get(c)
     }
+    b_out["replay_confirms"] = confirms  # round 8: the first-order form each replay confirmed, if any
+    for opt, top, base in (("adamw", "b_dither", "b_g8"), ("sgd", "b_sgd_dither", "b_sgd_g8")):  # BD (round 8)
+        r = (fcast.get(opt) or {}).get("dither")
+        if took.get(top) and took.get(base) and r:
+            name = "BD" if opt == "adamw" else "BD_sgd"
+            got = b1({1: took[top], 0: took[base]}, {"exposure": {"M1": 1.0}, "replay": {"M1": r}}, 0, "M")
+            if abs(math.log(r)) <= math.log(MERGE_FACTOR):  # the replay forecasts no change: nothing to choose
+                got |= {"chosen": None, "description": True}
+            b_out[name] = got | {"forecast": r}
+    clip_r = ((fcast.get("sgd") or {}).get("clip") or {}).get("N64")
+    if took.get("b_sgd_clip_x8") and took.get("b_sgd_clip_x32") and fb.get("n_forms"):  # BC (round 8)
+        from evidence.velocity import merged
+
+        forms, confirmed = merged(
+            {f: {"N64": v["N64"]} for f, v in fb["n_forms"].items()}, {"N64": clip_r} if clip_r else {}
+        )
+        b_out["BC"] = b1({64: took["b_sgd_clip_x8"], 256: took["b_sgd_clip_x32"]}, forms, 256, "N") | {
+            "replay_confirms": confirmed,
+            "clipped": {c: clipped for c, clipped in b_out["clipped"].items() if "_clip_" in c},
+        }
+    absolute = {}  # round 8: absolute take-off times forecast by the replay, against the seed medians (reported)
+    for opt, cells_n in (
+        ("adamw", {64: "b_n64", 256: "b_g8", 1024: "b_n1024"}),
+        ("sgd", {64: "b_sgd_n64", 256: "b_sgd_g8", 1024: "b_sgd_n1024"}),
+    ):
+        for n, cell in cells_n.items():
+            want = (((fcast.get(opt) or {}).get("absolute")) or {}).get(f"N{n}")
+            seen = [v for v in took.get(cell, {}).values() if v is not None]
+            if want and seen:
+                med = float(np.median(seen))
+                absolute[f"{opt}_N{n}"] = {
+                    "forecast": want,
+                    "observed": med,
+                    "within_1.5": abs(math.log(med / want)) <= math.log(1.5),
+                    "within_2": abs(math.log(med / want)) <= math.log(2.0),
+                }
+    b_out["absolute"] = absolute
     if took.get("b_lr_half") or took.get("b_lr_twice"):  # the rate cross: T(rate)/T(5e-5) at k_3, N = 256
         lr_t = {1: took["b_g8"]}
         lr_t |= {0: took["b_lr_half"]} if took.get("b_lr_half") else {}
