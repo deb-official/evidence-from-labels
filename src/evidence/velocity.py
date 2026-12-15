@@ -917,7 +917,7 @@ def forecasts(
     k4: int | None = None,
     item_gaps: dict[str, float] | None = None,
     gate: float | None = None,
-    matched: tuple[int, dict[str, float]] | None = None,
+    other: dict[str, tuple[int, dict[str, float]]] | None = None,
 ) -> dict:
     """Round 8's forecasts from the replays at level k_3, all read before the runs (PROTOCOL.md section 4), each a
     ratio_of row (the point, its jackknife interval, why). rates: {"sgd": the rate in force, "adamw": 5e-5}; sgd_clip:
@@ -936,7 +936,8 @@ def forecasts(
       and AdamW's leaves A's motion out (the replay moves B only);
     - absolute_item: the same with each item's own velocity (item_take_off; when item_gaps is given);
     - sgd_cells: every SGD cell's take-off, each cell from its own replay (round 12; tally.calibration): the frozen
-      forecast on the margin and the one with the push growing. matched: (k_m, its item_gaps), for the k_m cell;
+      forecast on the margin and the one with the push growing. other: the cells at another level, (the level, its
+      item_gaps): k_m, and k_1 and k_4 in the first setting;
     - absolute_margin: the same with the gap's own closing speed, so that distance and speed are one quantity;
     - absolute_feedback: under SGD, absolute_margin with the push growing as the reward gets common (feedback_take_off;
       gate: the share of the starting model's replies that earn the base reward)."""
@@ -1023,12 +1024,12 @@ def forecasts(
         if sgd_clip:
             binding = {"clip": sgd_clip["clip"], "lr": sgd_clip["rate"]}
             plan |= {"b_sgd_clip_x8": (64, 8, binding), "b_sgd_clip_x32": (256, 8, binding)}
-        if matched:
-            plan["b_sgd_m"] = (256, 8, {"at": matched[0]})
+        other = other or {}
+        plan |= {name: (256, 8, {"at": k}) for name, (k, _) in other.items()}
         out["sgd_cells"] = {}
         for name, (n, g, more) in plan.items():
             cell = find("sgd", n, g, **more)
-            frozen = item_take_off(matched[1] if name == "b_sgd_m" else item_gaps, cell, "v_margins")
+            frozen = item_take_off(other[name][1] if name in other else item_gaps, cell, "v_margins")
             grown = feedback_take_off(frozen, cell, gate, g) if gate else None
             if frozen:
                 out["sgd_cells"][name] = {"frozen": frozen["updates"], "feedback": (grown or {}).get("updates")}
@@ -1453,8 +1454,12 @@ def main(argv: list[str] | None = None) -> None:
         by_item = level["item_gaps"]
         gaps = list(by_item.values())
         k4 = None if a.reduced else fa["levels"][3]  # BR4 (round 10): ReDit's lever at k_4, the first setting only
-        km = fa.get("k_match")
-        matched = (km, fa["per_level"][str(km)]["item_gaps"]) if str(km) in fa["per_level"] else None
+        elsewhere = {"b_sgd_m": fa.get("k_match"), "b_sgd_k1": fa["levels"][0], "b_sgd_k4": fa["levels"][3]}
+        other = {
+            c: (k, fa["per_level"][str(k)]["item_gaps"])
+            for c, k in elsewhere.items()
+            if str(k) in fa["per_level"] and (c == "b_sgd_m" or not a.reduced)
+        }
         fc = forecasts(
             replays,
             k3,
@@ -1466,7 +1471,7 @@ def main(argv: list[str] | None = None) -> None:
             k4,
             by_item,
             fa.get("g0"),
-            matched,
+            other,
         )
         if missing := missing_forecasts(fc, a.reduced, a.with_dither):
             raise ValueError(f"no replay, or no finite ratio, for the planned forecasts: {', '.join(missing)}")

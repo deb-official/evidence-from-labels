@@ -107,6 +107,12 @@ def template() -> str:
         lines.append(run(f"v3_b_m_s{seed}", f"{km} --k 8 --prompts 32", seed))
         arm = f"{km} --k 8 --prompts 32 --optimizer sgd --clip 0"
         lines.append(run(f"v3_b_sgd_m_s{seed}", arm, seed, lr="{sgd_lr}"))
+    for seed in range(1, 6):  # round 12: rarity under SGD, the rarest and the least rare level (its k_3 is b_sgd_g8);
+        # the rarest runs 900 updates, the time a wait in proportion to 1/p would need most
+        for j, steps in ((1, 900), (4, 450)):
+            arm = f"{topk.replace('{k}', f'{{k_{j}}}')} --k 8 --prompts 32 --optimizer sgd --clip 0"
+            thin = 450 if steps > 450 else None
+            lines.append(run(f"v3_b_sgd_k{j}_s{seed}", arm, seed, steps=steps, lr="{sgd_lr}", thin=thin, extra=SAVE_AT))
     for seed in range(1, 4):  # the rate cross under AdamW at k_3: half the rate (twice cut, round 5); N = 64 at half
         lines.append(run(f"v3_b_lr_half_s{seed}", f"{k3} --k 8 --prompts 32", seed, lr="2.5e-5"))
         lines.append(run(f"v3_b_n64_half_s{seed}", f"{k3} --k 8 --prompts 8", seed, steps=900, lr="2.5e-5"))

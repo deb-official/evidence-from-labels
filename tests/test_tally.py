@@ -604,3 +604,25 @@ def test_calibration_reads_slope_one_and_factor_one_when_the_forecast_is_right()
     flat = tally.calibration({"a": 80.0, "b": 80.0, "c": 80.0, "d": 80.0}, seen)
     assert flat["slope"] is None and flat["median_factor"] > 1.5  # one constant has no slope to read
     assert tally.calibration({"a": 30.0, "b": 60.0}, seen) is None
+
+
+def test_rarity_under_sgd_picks_the_nearest_law_and_reads_a_censored_level_as_a_bound():
+    forms = {"log": [2.7, 2.0, 1.4, 1.0], "root": [4.3, 2.9, 1.6, 1.0], "count": [15.0, 6.7, 2.3, 1.0]}
+    forms |= {"exposure": [19.8, 8.9, 2.7, 1.0], "linear": [7e8, 1e5, 98.0, 1.0], "flat": [1.0] * 4}
+    horizon = {"b_sgd_k1": 900, "b_sgd_g8": 450, "b_sgd_k4": 450}
+    cells = {c: {"feedback": t} for c, t in (("b_sgd_k1", 130.0), ("b_sgd_g8", 70.0), ("b_sgd_k4", 50.0))}
+
+    def read(k1, k3, k4):
+        took = runs({"b_sgd_k1": k1, "b_sgd_g8": k3, "b_sgd_k4": k4})
+        return tally.rarity_sgd(took, forms, horizon, cells)
+
+    got = read(135.0, 70.0, 50.0)
+    assert got["chosen"] == "log" and got["forecast"] == pytest.approx([2.6, 1.4]) and got["laws"]["log"] == [2.7, 1.4]
+    assert read(215.0, 80.0, 50.0)["chosen"] == "root" and read(800.0, 120.0, 50.0)["chosen"] == "np"
+    late = read(INF, 120.0, 50.0)  # at least 900/50 = 18 times
+    assert late["observed"][0] == (18.0, True) and late["chosen"] == "np"
+    assert read(135.0, 70.0, INF)["chosen"] is None
+    assert (
+        tally.rarity_sgd(runs({"b_sgd_k1": 1.0, "b_sgd_g8": 1.0, "b_sgd_k4": 1.0}), forms, horizon, {})["forecast"]
+        is None
+    )

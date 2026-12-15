@@ -689,7 +689,9 @@ def test_every_sgd_cell_is_forecast_from_its_own_replay():
     replays += [cell(256, 8, 0.05, level=2)]
     gaps = {"a": 4.0, "b": 4.0, "paid": -1.0}
     rates = {"sgd": 1.0, "adamw": 5e-5}
-    got = velocity.forecasts(replays, 16, rates, None, None, [4.0], None, None, gaps, 0.8, (2, {"a": 8.0, "b": 8.0}))
+    got = velocity.forecasts(
+        replays, 16, rates, None, None, [4.0], None, None, gaps, 0.8, {"b_sgd_m": (2, {"a": 8.0, "b": 8.0})}
+    )
     cells = got["sgd_cells"]
     assert set(cells) == {"b_sgd_g8", "b_sgd_n64", "b_sgd_n64_quarter", "b_sgd_g2", "b_sgd_m"}
     frozen = {c: v["frozen"] for c, v in cells.items()}

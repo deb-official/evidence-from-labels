@@ -485,6 +485,30 @@ def a4_inputs(
     return out
 
 
+RARITY_SGD = {"b_sgd_k1": 0, "b_sgd_g8": 2, "b_sgd_k4": 3}  # cell -> its place among family A's levels
+
+
+def rarity_sgd(took: Mapping, forms: Mapping, horizon: Mapping, sgd_cells: Mapping) -> dict:
+    """Which law of rarity plain SGD's take-off follows (round 12): T(k_1)/T(k_4) and T(k_3)/T(k_4) at N = 256 against
+    D2c's forms at those levels (the logarithm, the root, the linear and flat forms, and the count and the exposure
+    law as one class, 1/p). A censored k_1 is a lower bound at its own horizon. forecast: the same two ratios of the
+    replay's times with the push growing, reported beside the laws and not one of them."""
+    from evidence.clock import CLASSES
+
+    *rarer, base = RARITY_SGD
+    got = bounded(took, rarer, base, horizon)
+    seen = got if got is not None else [None, None]
+    laws = {f: [v[RARITY_SGD[c]] for c in rarer] if v is not None else None for f, v in forms.items()}
+    times = {c: (sgd_cells.get(c) or {}).get("feedback") for c in RARITY_SGD}
+    timed = all(isinstance(t, float) for t in times.values())
+    return {
+        "observed": seen,
+        "laws": laws,
+        **nearest(seen, laws, CLASSES),
+        "forecast": [times[c] / times[base] for c in rarer] if timed else None,
+    }
+
+
 CALIBRATION_SPREAD = 2.0  # a slope is read only if the forecasts differ by at least this factor
 
 
@@ -638,7 +662,7 @@ def c1(
 
 NAME = re.compile(  # v3hx_ and v3ll_: section 4b's replication settings' runs, whose cells are named as the first's
     r"v3(?:hx|ll)?_(?P<cell>v|a_k[1-4]|b_g(?:2|4|16)|b_n(?:64|1024)|b_sgd_g(?:2|4|8|16)|b_sgd_n(?:64|1024)"
-    r"|b_sgd_n64_quarter|b_m|b_sgd_m|b_lr_half|b_lr_twice|b_n64_half"
+    r"|b_sgd_n64_quarter|b_m|b_sgd_m|b_sgd_k[14]|b_lr_half|b_lr_twice|b_n64_half"
     r"|b_dither|b_sgd_dither|b_redit|b_redit_k4|b_sgd_redit|b_sgd_clip_x(?:8|32)"
     r"|c_(?:control|r1|r2|s1|s2|b4)|d_mix|o4_[a-z_]+)_s(?P<seed>\d+)"
 )
@@ -1288,6 +1312,8 @@ def v3(
         "b_sgd_n64_quarter": ("sgd", 8, 8, k3, None),  # a quarter of the SGD rate (checked below)
         "b_m": ("adamw", 8, 32, km, 5e-5),
         "b_sgd_m": ("sgd", 8, 32, km, None),
+        "b_sgd_k1": ("sgd", 8, 32, fa["levels"][0], None),  # round 12: rarity under SGD
+        "b_sgd_k4": ("sgd", 8, 32, fa["levels"][3], None),
         "b_lr_half": ("adamw", 8, 32, k3, 2.5e-5),
         "b_lr_twice": ("adamw", 8, 32, k3, 1e-4),
         "b_n64_half": ("adamw", 8, 8, k3, 2.5e-5),
@@ -1461,7 +1487,7 @@ def v3(
         slopes: dict = {}
         binned: dict = {}  # per cell, (gap bins, seed-median time bins)
         for c, r in runs_b.items():
-            if c.startswith("b_m") or c.startswith("b_sgd_m") or not r:
+            if c.startswith(("b_m", "b_sgd_m", "b_sgd_k")) or not r:
                 continue
             got_c = a4_inputs({k3: {s: f for s, (f, _) in r.items()}}, v_folders, pred3, gaps3, xs, L)[k3]
             per_seed = [bin_medians(got_c["gaps"], got_c["u"][s]) for s in sorted(got_c["u"])]
@@ -1513,6 +1539,8 @@ def v3(
     if took.get("b_sgd_m") and took.get("b_sgd_g8"):  # SGD's own dial ratio, k_m over k_3 at N = 256 (reported)
         got = bounded({0: took["b_sgd_m"], 1: took["b_sgd_g8"]}, [0], 1, {0: last.get("b_sgd_m", HORIZON)})
         b_out["sgd_dial_ratio"] = {"observed": got[0] if got else None, "predicted": matched.get("clock")}
+    if all(took.get(c) for c in RARITY_SGD):  # round 12: which law of rarity SGD follows
+        b_out["rarity_sgd"] = rarity_sgd(took, fa["d2c_forms"], last, fcast.get("sgd_cells") or {})
     b_out["paid_early"] = {  # the paid replies per update each matched cell logged over updates 0 to 9 (reported)
         c: {s: paid_early(f) for s, (f, _) in runs_b[c].items()}
         for c in ("b_m", "b_n64", "b_sgd_m", "b_sgd_n64")

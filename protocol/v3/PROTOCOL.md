@@ -130,11 +130,11 @@ accounts forecast its sub-linear reading too (section 3, D2c), and 5 seeds canno
 dataset and a second model (section 4b). Thinking off, LoRA, one learning rate except in the rate cross. The paper says
 so.
 
-**What v3 runs: 106 runs in the first setting, 32 on HateXplain and 29 with Llama-3.1-8B-Instruct** (section 4b),
+**What v3 runs: 116 runs in the first setting, 32 on HateXplain and 29 with Llama-3.1-8B-Instruct** (section 4b),
 plus sixteen measuring runs at a zero rate in the first setting, fourteen on HateXplain and thirteen with Llama
 (sections 4, 4b and 10). V and family A (25); family B under AdamW (40: G, N, the matched cell, half the rate, N = 64
-at half the rate, the dither test, the ReDit contrast at k_3 and at k_4) and under SGD (41: G, N at 64 and 1024, the
-matched cell, N = 64 at a quarter of the rate, the dither test, the ReDit contrast, the binding clip); the
+at half the rate, the dither test, the ReDit contrast at k_3 and at k_4) and under SGD (51: G, N at 64 and 1024, the
+matched cell, the rarest and the least rare level (round 12), N = 64 at a quarter of the rate, the dither test, the ReDit contrast, the binding clip); the
 replication settings' N call (section 4b; and AdamW's dither on HateXplain). Round 10 dropped the second dither
 level (z = .5; its forms lay within 1.25 of each other on development-like counts) for the replications' seeds; G = 4 was cut for the rate cross (round 4), twice the rate for the SGD leg (round 5). Families C and D and O4 (sections 5, 6 and 8) are not run in v3: their rules stay written, so that a later
 version can run them as they stand, and the tally reads them only if their runs and predictions exist.
@@ -337,6 +337,8 @@ exposure laws from the clock without leaning on either dial's forms: the matched
 | b_sgd_n1024 | SGD | k_3 | 8 | 128 | 1024 | sgd_lr | 3 | 250 |
 | b_m | AdamW | k_m | 8 | 32 | 256 | 5e-5 | 3 | 450 |
 | b_sgd_m | SGD | k_m | 8 | 32 | 256 | sgd_lr | 3 | 450 |
+| b_sgd_k1 | SGD | k_1 | 8 | 32 | 256 | sgd_lr | 5 | 900 |
+| b_sgd_k4 | SGD | k_4 | 8 | 32 | 256 | sgd_lr | 5 | 450 |
 | b_lr_half | AdamW | k_3 | 8 | 32 | 256 | 2.5e-5 | 3 | 450 |
 | b_n64_half | AdamW | k_3 | 8 | 8 | 64 | 2.5e-5 | 3 | 900 |
 | b_sgd_n64_quarter | SGD | k_3 | 8 | 8 | 64 | sgd_lr/4 | 3 | 1800 |
@@ -635,6 +637,13 @@ SGD); the rate cross reads half the rate alone.
     Spearman's correlation, beside that of two orderings with no replay, the gap alone and the starting paid share. Met
     in a cell if the 95% interval over the prompts of the forecast's correlation less the gap's lies above 0. If it is
     not met, the replayed speed adds nothing to the gap prompt by prompt, and the paper says so.
+    **Rarity under SGD, a criterion (round 12; tally.rarity_sgd).** T(k_1)/T(k_4) and T(k_3)/T(k_4) at N = 256 (b_sgd_k1,
+    b_sgd_g8, b_sgd_k4; 5 seeds each) against D2c's forms at those levels, the nearest chosen as D2c chooses: the
+    logarithm (development 2.72 and 1.39), the root (4.26 and 1.61), 1/p (the count 15.0 and 2.34, the exposure law
+    19.8 and 2.66, one class), linear, flat. SGD's push is proportional to p(1 - p) times the clock's rate, so for one
+    prompt learning alone the wait would go as 1/p at a finite group; the logarithm is what prompts give whose push
+    does not depend on their own p. b_sgd_k1 runs 900 updates, and a censored median there is a lower bound at 900. The
+    forecast's own two ratios (the push growing) are printed beside the laws and are not one of them.
     **How long the speed holds (round 12):** the runs of R0's N cells keep their adapters at 128 and 192 updates too, and
     the observed margins are printed beside the two forecasts' paths.
   - **"AdamW" here is torch's AdamW with weight decay 0** (train.py; its other settings the defaults), in every run and
@@ -913,7 +922,9 @@ The paper prints the rates beside each result.
 2d. The second-order check and round 8's forecasts (section 4), after 2b and before 3: `python -m evidence.velocity
    probe` and `... replay` on the measuring runs' saved gradients (about 140 GB on the cluster's scratch; checked
    before 2b): every k_3 cell under both optimizers, the dithered run and the reward-noise run under both, k_4's
-   G = 8, 32-item run and its reward-noise run under AdamW, N = 64 and 256 under SGD at the binding clip; then `... scope --probe probe_k{k_3}.json` (k_3's probe at seed 0; scope refuses another; BR4's two replays read k_4's own probe), written
+   G = 8, 32-item run and its reward-noise run under AdamW, N = 64 and 256 under SGD at the binding clip; and for
+   the calibration and the rarity criterion (round 12) the G = 8, 32-item runs of k_1, k_4 and k_m under SGD, each with
+   its own level's probe, and k_3's N = 64 run under SGD at a quarter of the rate; then `... scope --probe probe_k{k_3}.json` (k_3's probe at seed 0; scope refuses another; BR4's two replays read k_4's own probe), written
    to predictions/velocity.json (R0, the forecasts with their intervals, and the choices' final forms and chance
    tables), with R0's outcome recorded here.
 3. The run lists: `python scripts/v3_runs.py` fills its templates' braces from the predictions into protocol/v3/runs.tsv
