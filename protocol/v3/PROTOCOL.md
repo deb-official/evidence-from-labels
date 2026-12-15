@@ -607,7 +607,8 @@ SGD); the rate cross reads half the rate alone.
     run early by up to 1.5 where the items' velocities spread. Which of the two the call "when" reads is fixed after
     the development dry run of step 2d and before the lock, from the replays alone, before any run it forecasts: the
     per-item one if, at SGD's N = 64, 256 and 1024 on development, each jackknife replicate lies within 1.25 of its
-    point; the shared velocity otherwise. The other is reported beside it. Only these
+    point; the shared velocity otherwise (velocity.when_rule; the choice is velocity.WHEN_FORECAST, recorded in
+    velocity.json). The other is reported beside it. Only these
     forecasts extrapolate (64 updates' velocity carried to the take-off), and AdamW's
     leaves A's motion out (the replay moves B only).
   - **"AdamW" here is torch's AdamW with weight decay 0** (train.py; its other settings the defaults), in every run and

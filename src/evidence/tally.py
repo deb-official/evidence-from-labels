@@ -1456,20 +1456,23 @@ def v3(
             ):
                 b_out[name]["reading"] = None  # round 10: "where it was" is not read against a resolved speed-up
                 b_out[name]["withheld"] = "the direction is faster"
+    from evidence.velocity import when_time
+
+    which = (final.get("absolute_sgd") or {}).get("forecast")  # the kind the predictions were made with
     absolute = {}  # round 8: absolute take-off times forecast by the replay, against the seed medians (reported)
     for opt, cells_n in (
         ("adamw", {64: "b_n64", 256: "b_g8", 1024: "b_n1024"}),
         ("sgd", {64: "b_sgd_n64", 256: "b_sgd_g8", 1024: "b_sgd_n1024"}),
     ):
         for n, cell in cells_n.items():
-            want = (((fcast.get(opt) or {}).get("absolute")) or {}).get(f"N{n}")
+            want = when_time(fcast.get(opt), n, which)
             beside = (((fcast.get(opt) or {}).get("absolute_deficit")) or {}).get(f"N{n}")
             seen = [v for v in took.get(cell, {}).values() if v is not None]
             if want and seen:
                 med = float(np.median(seen))
-                own = (((fcast.get(opt) or {}).get("absolute_item")) or {}).get(f"N{n}") or {}
                 row = {"forecast": want, "forecast_deficit": beside, "observed": med}
-                row["forecast_item"] = own.get("updates")  # each item's own velocity (velocity.item_take_off)
+                row["forecast_shared"] = when_time(fcast.get(opt), n, "absolute")  # one velocity for every item
+                row["forecast_item"] = when_time(fcast.get(opt), n, "absolute_item")  # each item's own
                 if isinstance(want, str):  # "no take-off": the replay's velocity was not positive
                     row |= {"censored": not math.isfinite(med)}
                     row["as_forecast"] = row["censored"]  # a stall forecast, and the median run did not take off

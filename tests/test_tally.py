@@ -384,6 +384,9 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
 
     assert when(seen[64], seen[256]) is True and when(seen[64], 2 * seen[256]) is False
     assert when(seen[64], "no take-off") is None  # one time only: no call
+    stuck["choices"]["absolute_sgd"]["forecast"] = "absolute_item"  # the call follows the predictions' choice
+    stuck["forecasts"]["sgd"]["absolute_item"] = {f"N{n}": {"updates": seen[n]} for n in (64, 256)}
+    assert when(3 * seen[64], 3 * seen[256]) is True
     c = got["family_c"]
     assert c["divergence"]["r2"][1] <= 10 or c["divergence"]["r2"][1] == INF
     assert "C1" not in c and c["C1_description"]["runs"] == 1 and "family_d" not in got

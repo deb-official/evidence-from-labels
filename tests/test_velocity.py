@@ -195,6 +195,20 @@ def test_the_per_item_take_off_is_when_half_the_unpaid_items_have_crossed():
         velocity.item_take_off(gaps, {"v_items": {"a": 0.1}})
 
 
+def test_when_s_forecast_is_picked_by_the_jackknife_s_spread(monkeypatch):
+    steady = {"updates": 50.0, "jackknife": [45.0, 55.0]}
+    cells = {f"N{n}": steady for n in (64, 256, 1024)}
+    shared = {f"N{n}": 40.0 for n in (64, 256, 1024)}
+    assert velocity.when_rule({"absolute_item": cells}) == "absolute_item"
+    for bad in ({"updates": 50.0, "jackknife": [35.0]}, {"updates": 50.0, "jackknife": ["no take-off"]}, None):
+        assert velocity.when_rule({"absolute_item": cells | {"N64": bad}}) == "absolute"
+    assert velocity.when_rule({"absolute_item": cells | {"N64": steady | {"updates": "no take-off"}}}) == "absolute"
+    sgd = {"absolute": shared, "absolute_item": cells}
+    assert velocity.when_time(sgd, 64) == 40.0 and velocity.when_time(sgd, 64, "absolute_item") == 50.0
+    monkeypatch.setattr(velocity, "WHEN_FORECAST", "absolute_item")
+    assert velocity.when_time(sgd, 64) == 50.0 and velocity.when_time({}, 64) is None
+
+
 def test_the_jackknife_needs_every_replicate_positive():
     assert velocity.jackknife([1.0, -0.1, 1.0], 1.0)["all_positive"] is False
     got = velocity.jackknife([1.0, 1.1, 0.9, 1.0], 1.0)

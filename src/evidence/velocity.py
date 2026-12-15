@@ -881,6 +881,32 @@ def steep(form: dict) -> bool:
 ABSOLUTE_FACTOR = 1.5  # SGD's absolute times, a criterion since round 9: each N cell within this factor
 
 
+WHEN_FORECAST = "absolute"  # the call "when" reads this one, "absolute" (one velocity for every item) or
+# "absolute_item" (each item's own); fixed by when_rule after the development dry run, before the lock
+
+
+def when_rule(sgd: dict) -> str:
+    """The rule of PROTOCOL.md section 4 on a development velocity.json's forecasts["sgd"]: "absolute_item" if at
+    N = 64, 256 and 1024 the per-item forecast is a time and each jackknife replicate lies within MERGE_FACTOR of it;
+    else "absolute"."""
+    rows = [(sgd.get("absolute_item") or {}).get(f"N{n}") or {} for n in (64, 256, 1024)]
+    for row in rows:
+        point, reps = row.get("updates"), row.get("jackknife")
+        if not isinstance(point, float) or not reps:
+            return "absolute"
+        if any(isinstance(x, str) or abs(math.log(x / point)) > math.log(MERGE_FACTOR) for x in reps):
+            return "absolute"
+    return "absolute_item"
+
+
+def when_time(fc_opt: dict | None, n: int, which: str | None = None) -> float | str | None:
+    """One optimizer's absolute take-off forecast at N = n, of the kind `which` (WHEN_FORECAST if None): updates,
+    "no take-off", or None if not read."""
+    which = which or WHEN_FORECAST
+    got = ((fc_opt or {}).get(which) or {}).get(f"N{n}")
+    return got.get("updates") if isinstance(got, dict) else got
+
+
 ABSOLUTE_HORIZONS = (450, 450, 250)  # the last updates of the N = 64, 256 and 1024 cells, in every setting
 
 
@@ -1038,7 +1064,7 @@ def final_choices(
             "chances": {label: b_chances(table, seeds=s, sd=sd) if len(table) > 1 else None for label, s, sd in sds},
         }
     out["calls"] = call_chances(out)
-    stated = [(sg.get("absolute") or {}).get(f"N{n}") for n in (64, 256, 1024)]
+    stated = [when_time(sg, n) for n in (64, 256, 1024)]
     if None in stated:  # a forecast not read: the chance without censoring
         kept: dict | None = {"forecasts": None}
     else:  # a cell forecast to stall has no time to miss: the chance is over the others, and "when" needs two
@@ -1055,6 +1081,7 @@ def final_choices(
 
     out["absolute_sgd"] = {  # every setting: N = 64 and 256 at 5 seeds, 1024 at 3 (section 4b from round 10)
         "factor": ABSOLUTE_FACTOR,
+        "forecast": WHEN_FORECAST,
         "cells": [64, 256, 1024],
         "horizons": list(ABSOLUTE_HORIZONS),
         "chance_if_right": {str(sd): chance(sd=sd) for sd in (B_SD, WIDE_SD)},
