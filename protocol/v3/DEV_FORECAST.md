@@ -23,3 +23,7 @@ From the replay of dev_meas_n256 with every candidate quote scored at updates 16
   replay that scored few candidates read .351 and 15%; it was wrong, since most of what becomes likely was not among them.
 - The check that the candidates scored are enough: at update 48, 13.30 and 13.60 nats over the scored set against 13.37 and
   13.69 over all, on 32 prompts.
+- Correction to the drag line above (added 16:14 EST, the same day; no forecast changes): the 40% is not the batch noise's. The replay of the
+  cell's mean gradient, with no noise, loses the same share (40.0% against 40.2%): the path itself bends. The mean change runs
+  ahead of first order at first (by 27% at update 32), reaches 15.3 nats at update 40, and then stays near 16. So noise
+  costs almost nothing at N = 256, and a take-off much past update 40 would rest on an extrapolation the path does not support.
