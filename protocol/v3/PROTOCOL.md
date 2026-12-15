@@ -838,7 +838,7 @@ The paper prints the rates beside each result.
    and the dithered and reward-noise ones, then one replay of 64 updates timed first, then step 2d on them (both
    optimizers at N = 64 and 256, the dithered run, the reward-noise run, the clipped pair). Printed and recorded
    here: the time per probe read and step 2d's projected hours, b at k_3 (which sets z, section 4), q0 beside
-   clock.equal_groups' bound, the share of equal groups among the yes items' groups (from the runs' saved replies: the
+   clock.equal_groups' bound, the share of equal groups among the yes items' groups (equal_yes in steps.jsonl; the
    logged mixed_groups covers the no items too) beside its per-group chance,
    the dither's and the reward noise's noise factors, the clipped share and the drag's
    block spread. z is fixed at .75 in velocity.DITHER and scripts/v3_runs.py: if the rule gives .875, both change,

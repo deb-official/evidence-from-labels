@@ -121,6 +121,8 @@ def test_the_new_arms_train(corpus, tokenizer_dir, tmp_path, scripted, monkeypat
     train.main(tiny(tokenizer_dir, out, "--arm", arm, *(str(silver) if m == "SILVER" else m for m in more)))
     steps = lines(out / "steps.jsonl")
     assert [s["step"] for s in steps] == [0, 1, 2, 3] and any(s["mixed_groups"] > 0 for s in steps)
+    shares = [s["equal_yes"] for s in steps if s.get("equal_yes") is not None]
+    assert all(0 <= x <= 1 for x in shares) and bool(shares) == (arm == "topk")
     cfg = json.loads((out / "config.json").read_text())
     gold = sum(x.gold for x in items("train"))
     if arm == "corrupt":

@@ -665,6 +665,10 @@ def main(argv: list[str] | None = None) -> None:
             info["grad_sq"] = sums.add(run.params, present="gap" in info)
         if a.arm == "topk":  # protocol v3's K: the replies training paid (reward 2: gate passed, cut met), per update
             info["paid_replies"] = int((rewards >= 2).sum())
+            # and the yes items' groups whose rewards all agree (before any reward noise): what clock.equal_groups
+            # forecasts from the passes; mixed_groups covers the no items too
+            yes = rewards[[i for i, x in enumerate(batch) if x.gold]]
+            info["equal_yes"] = float((yes.amax(1) == yes.amin(1)).float().mean()) if len(yes) else None
         if (ratio := grpo.adam_ratio(run.optimizer, run.params)) is not None:
             info["adam_ratio"] = ratio
         flat = [(x, r) for x, rs in zip(batch, parsed, strict=True) for r in rs]
@@ -680,7 +684,10 @@ def main(argv: list[str] | None = None) -> None:
             "cut": round(float((~replies.ended).float().mean()), 4),
             "gap": None,
             # unrounded: the matched rate, |g|^2 and the norm (the binding clip is half the median norm)
-            **{k: v if k in ("matched_rate", "grad_sq", "grad_norm") else round(v, 4) for k, v in info.items()},
+            **{
+                k: v if v is None or k in ("matched_rate", "grad_sq", "grad_norm") else round(v, 4)
+                for k, v in info.items()
+            },
             "memory": round(torch.cuda.max_memory_allocated() / 2**30, 1) if torch.cuda.is_available() else None,
         }
         times = {"sampling": sampled - start, "scoring": scored - sampled, "update": updated - scored}
