@@ -838,7 +838,8 @@ The paper prints the rates beside each result.
    and the dithered and reward-noise ones, then one replay of 64 updates timed first, then step 2d on them (both
    optimizers at N = 64 and 256, the dithered run, the reward-noise run, the clipped pair). Printed and recorded
    here: the time per probe read and step 2d's projected hours, b at k_3 (which sets z, section 4), q0 beside
-   clock.equal_groups' bound, the share of equal groups (1 less the logged mixed_groups) beside its per-group chance,
+   clock.equal_groups' bound, the share of equal groups among the yes items' groups (from the runs' saved replies: the
+   logged mixed_groups covers the no items too) beside its per-group chance,
    the dither's and the reward noise's noise factors, the clipped share and the drag's
    block spread. z is fixed at .75 in velocity.DITHER and scripts/v3_runs.py: if the rule gives .875, both change,
    with their tests, before the lock. The dry run has no k_4 pair: BR4's forecast is first read at step 2d.
@@ -872,6 +873,10 @@ and 5 of b_dither, b_sgd_dither, b_redit and b_sgd_redit; seeds 4 and 5 of the r
 stays open); b_lr_half; seeds 4 and 5 of b_sgd_g8 and b_sgd_n64; family A to 4 seeds; the rest of family B, with
 b_sgd_n1024, b_sgd_n64, b_sgd_g8, b_sgd_m and b_m last (BN-SGD and BM-SGD, the readings of exposure that the noise
 cannot confound). With a setting's N = 1024 cells cut, BN and BN-SGD read N = 64 alone, and BN-curve and SGD's absolute times have no verdict
-there (their N = 64 and 256 values are reported). A cut is written under "Changes after the lock" before the runs it removes would have started.
+there (their N = 64 and 256 values are reported). The same holds in the first setting: with b_n1024 cut and b_sgd_n1024
+kept, BN reads N = 64 alone and BN-curve has no verdict, BN-SGD reads both sizes, and the N call takes the two choices as
+they come. velocity.json's chance tables and the absolute times' chance are for the uncut design: when an N = 1024 cell
+is cut, BN's and BN-SGD's tables on N = 64 alone (clock.b_chances on the same forms and seeds) are printed and
+recorded with the cut, and those are the ones quoted. A cut is written under "Changes after the lock" before the runs it removes would have started.
 
 ## Changes after the lock
