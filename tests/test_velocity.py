@@ -280,6 +280,15 @@ def test_probe_items_are_the_clocks_items_with_a_positive_gap(corpus, tmp_path):
             want[k] += ins is not None and ins["gap"] > 0
     assert {k: len(v) for k, v in got.items()} == want and want[1] > 0
     assert all(x.paid and x.unpaid and x.prompt.startswith("P ") for v in got.values() for x in v)
+    velocity.store_items("codiesp", [path], [1, 2], tmp_path / "items.json", full=2)
+    kept, full = velocity.load_items(tmp_path / "items.json", "codiesp", [path], 1, lambda x: f"P {x.note.id}")
+    assert kept == got[1] and [x.key for x in full] == [x.key for x in kept[:2]]
+    whole = velocity.probe_items("codiesp", [path], [1], lambda x: f"P {x.note.id}", keep=0.0, cap=10**9)[1]
+    assert full == whole[:2]
+    other = tmp_path / "other.jsonl.gz"
+    other.write_bytes(path.read_bytes())
+    with pytest.raises(ValueError, match="files"):
+        velocity.load_items(tmp_path / "items.json", "codiesp", [other], 1, lambda x: "")
 
 
 def test_r0_s_lower_rate_trigger_reads_nats_per_update_not_the_log_s_error():

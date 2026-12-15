@@ -68,10 +68,12 @@ def probe_items(
     render: Callable[[object], str],
     keep: float = KEEP,
     cap: int = CAP,
+    only: set[str] | None = None,
 ) -> dict[int, list[ProbeItem]]:
     """Per level, the probe items the clock integrates (clock.family_a's reading of the passes): an item read by
     regime.read_candidates, its paid set at k (clock.paid_sets on the label reward), a cut with both classes non-empty
-    and a positive gap. render(item) gives the prompt up to the reply (the passes': policy.render(messages(x)) +
+    and a positive gap; only: these items' keys alone. render(item) gives the prompt up to the reply (the passes':
+    policy.render(messages(x)) +
     STARTED)."""
     import gzip
 
@@ -87,6 +89,8 @@ def probe_items(
                 x = xs.get((d["note"], d.get("label", d.get("code"))))
                 if x is None:
                     raise ValueError(f"{f}: an item the probe does not hold")
+                if only is not None and f"{x.note.id}\t{x.label}" not in only:
+                    continue
                 got = regime.read_candidates(d, x, cand)
                 if got is None:
                     continue
@@ -104,6 +108,52 @@ def probe_items(
                     key = f"{x.note.id}\t{x.label}"
                     out[k].append(ProbeItem(key, prompt, [quotes[i] for i in kp], [quotes[i] for i in ku], r["logit"]))
     return out
+
+
+def store_items(task: str, files: Sequence, levels: Sequence[int], out: object, full: int = 32) -> dict:
+    """probe_items written once for every later step (it reads each pass's candidates on the CPU, minutes per setting):
+    per level the items with their kept candidates, and the first `full` items with all of theirs (the pruning check),
+    without the prompts, which load_items renders; with what it was made from."""
+    from evidence.clock import provenance
+
+    kept = probe_items(task, files, levels, lambda x: "")
+    every = {k: {x.key for x in v[:full]} for k, v in kept.items()}
+    wanted = set().union(*every.values()) if every else set()
+    whole = probe_items(task, files, levels, lambda x: "", keep=0.0, cap=10**9, only=wanted)
+
+    def rows(items: Sequence[ProbeItem]) -> list[dict]:
+        return [{"key": x.key, "paid": x.paid, "unpaid": x.unpaid, "logit": x.logit} for x in items]
+
+    result = {
+        "task": task,
+        "keep": KEEP,
+        "cap": CAP,
+        "files": provenance(files)["files"],
+        "levels": {str(k): rows(kept[k]) for k in levels},
+        "full": {str(k): rows([x for x in whole[k] if x.key in every[k]]) for k in levels},
+    }
+    Path(out).write_text(json.dumps(result) + "\n")
+    return result
+
+
+def load_items(
+    path: object, task: str, files: Sequence, level: int, render: Callable[[object], str]
+) -> tuple[list[ProbeItem], list[ProbeItem]]:
+    """One level of store_items' file, with the prompts rendered: (the items, the first ones with every candidate).
+    Refused if it was made from another task, other pass files or another pruning rule."""
+    from evidence import curve
+    from evidence.clock import provenance
+
+    d = json.loads(Path(path).read_text())
+    now = {"task": task, "keep": KEEP, "cap": CAP, "files": provenance(files)["files"]}
+    if odd := [k for k, v in now.items() if d.get(k) != v]:
+        raise ValueError(f"{path}: made from another {', '.join(odd)}")
+    xs = {f"{x.note.id}\t{x.label}": x for x in curve.chosen("dev", "probe", task)}
+
+    def items(rows: Sequence[dict]) -> list[ProbeItem]:
+        return [ProbeItem(r["key"], render(xs[r["key"]]), r["paid"], r["unpaid"], r["logit"]) for r in rows]
+
+    return items(d["levels"][str(level)]), items(d["full"][str(level)])
 
 
 def sequence_logps(policy, prompt: str, quotes: Sequence[str], rows: int = 128) -> torch.Tensor:
@@ -1176,6 +1226,14 @@ def main(argv: list[str] | None = None) -> None:
     path.add_argument("--level", type=int, required=True)
     path.add_argument("--runs", nargs="+", required=True, help="the trained N cells' run folders (adapters/ kept)")
     path.add_argument("--replays", nargs="+", required=True, help="the same cells' replay files")
+    for name in ("probe", "replay", "path"):
+        sub.choices[name].add_argument("--items", help="the items command's file; without it the passes are read again")
+    stored = sub.add_parser("items", help="the probe's items, read from the passes once (no model)")
+    stored.add_argument("--task", required=True)
+    stored.add_argument("--files", required=True, help="the setting's pass files (a glob)")
+    stored.add_argument("--levels", required=True, help="comma-separated levels")
+    stored.add_argument("--full", type=int, default=32, help="items kept with every candidate, for the pruning check")
+    stored.add_argument("--out", required=True, help="the file to write")
     scope = sub.add_parser("scope", help="R0 from the replays' files (no model)")
     scope.add_argument("--replays", nargs="+", required=True)
     scope.add_argument("--noise", required=True, help="noise_scale.json")
@@ -1189,6 +1247,12 @@ def main(argv: list[str] | None = None) -> None:
     )
     scope.add_argument("--out", required=True)
     a = ap.parse_args(argv)
+    if a.command == "items":
+        pattern = Path(a.files)
+        levels = [int(k) for k in a.levels.split(",")]
+        got = store_items(a.task, sorted(pattern.parent.glob(pattern.name)), levels, a.out, a.full)
+        print({k: len(v) for k, v in got["levels"].items()})
+        return
     if a.command == "scope":
         from evidence.clock import halvings, provenance
 
@@ -1264,8 +1328,21 @@ def main(argv: list[str] | None = None) -> None:
     def render(x) -> str:
         return policy.render(messages(x)) + STARTED
 
+    def read_items(level: int, full: int = 0) -> tuple[list[ProbeItem], list[ProbeItem]]:
+        """The level's items, and the first `full` of them with every candidate."""
+        if a.items:
+            kept, every = load_items(a.items, a.task, files, level, render)
+            if len(every) < min(full, len(kept)):
+                raise ValueError(f"{a.items}: {len(every)} items with every candidate, not {full}")
+            return kept, every[:full]
+        kept = probe_items(a.task, files, [level], render)[level]
+        first = {x.key for x in kept[:full]}
+        if not first:
+            return kept, []
+        return kept, probe_items(a.task, files, [level], render, keep=0.0, cap=10**9, only=first)[level]
+
     if a.command == "path":
-        items = probe_items(a.task, files, [a.level], render)[a.level]
+        items = read_items(a.level)[0]
         policy.add_lora()  # its A and B are replaced by each saved state
         observed = [observed_path(policy, items, run, rows=a.rows) for run in a.runs]
         cells = {}
@@ -1283,7 +1360,7 @@ def main(argv: list[str] | None = None) -> None:
         levels = [int(k) for k in a.levels.split(",")]
         params = policy.add_lora(seed=a.seed)
         b_params = [p.requires_grad_(True) for p in params if not p.detach().any()]
-        items = probe_items(a.task, files, levels, render)
+        items = {k: read_items(k)[0] for k in levels}
         for k in levels:
             value, q = probe_grad(policy, b_params, items[k], a.rows)
             torch.save([x.cpu() for x in q], out / f"q_k{k}.pt")
@@ -1312,7 +1389,7 @@ def main(argv: list[str] | None = None) -> None:
     sums["updates"] = updates
     b_params = [params[i] for i in sums["keep"]]
     q = [x.to(policy.device) for x in torch.load(a.q)]
-    items = probe_items(a.task, files, [a.level], render)[a.level]
+    items, full_items = read_items(a.level, a.pruning_items)
     read = model_reader(policy, b_params, items, a.rows)
     grads = load_grads(cell)
     if len(grads) != updates:
@@ -1325,7 +1402,6 @@ def main(argv: list[str] | None = None) -> None:
     # the pruning check: on the first items, the change at the first run's last shadow over the kept candidates and
     # over all of them (the kept sets are fixed at the start; a long walk can return mass to dropped candidates)
     n_check = min(a.pruning_items, len(items))
-    full_items = probe_items(a.task, files, [a.level], render, keep=0.0, cap=10**9)[a.level][:n_check]
     zero = [torch.zeros_like(x) for x in final]
     sub_read = model_reader(policy, b_params, items[:n_check], a.rows)
     all_read = model_reader(policy, b_params, full_items, a.rows)
