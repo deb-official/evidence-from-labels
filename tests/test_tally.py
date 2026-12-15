@@ -326,28 +326,43 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
     assert fb_n["BM"]["chosen"] is None and fb_n["BM"]["description"] is True  # forms within 1.5: no choice
     assert fb_n["BN_curve"]["target"] == "b_curve" and fb_n["BN_curve"]["predicted"] == [1.5]
     rows = {"N64": {"ratio": 1.9, "v_ratio": 2.6}, "N1024": {"ratio": 0.9, "v_ratio": 0.6}}
-    scope = {"replay_forms": ["sgd"], "sgd": {"ratios": rows}, "adamw": {"ratios": rows}}
+    scope = {"replay_forms": ["sgd"], "sgd": {"ratios": rows, "outcome": "failed"}, "adamw": {"ratios": rows}}
     scope["adamw"]["n_forecast"] = {"N64": 1.8, "N1024": 0.7}
-    fb_s = tally.v3(planned, runs, ["c1"], fa, fc, None, noise, scope)["family_b"]
     scope["adamw"]["n_forecast_tight"] = True
     fb_s = tally.v3(planned, runs, ["c1"], fa, fc, None, noise, scope)["family_b"]
     assert fb_s["BN_curve"]["target"] == "replay" and fb_s["BN_curve"]["predicted"] == [1.8]
     assert fb_s["BN_curve"]["b_curve"] == [1.5] and set(fb_s["BN_curve"]["chances"]) >= {"flat", "root", "curve"}
-    assert "replay" not in fb_s["BN_sgd"]["errors"]  # no forecasts in the scope: no replay form
-    assert "curve" in fb_s["BN"]["errors"]  # AdamW's replayed first-order curve: always a BN form
-    assert fb_s["BM_sgd"]["chosen"] is None and fb_s["BM_sgd"]["description"]  # a drag would read as exposure
+    assert "replay" not in fb_s["BN_sgd"]["errors"]  # no choices in the scope (development): the first-order forms
+    assert "BM_sgd_onset" in fb_s and not fb_s["BM_sgd"].get("description")
     scope["adamw"]["n_forecast_tight"] = False
     assert tally.v3(planned, runs, ["c1"], fa, fc, None, noise, scope)["family_b"]["BN_curve"]["target"] == "b_curve"
+    from evidence import velocity
+
+    def row(x):
+        return {"ratio": x, "interval": None, "why": None, "label": "x"}
+
     scope["forecasts"] = {  # round 8: the replay's forecasts, always a form unless they confirm a first-order one
-        "sgd": {"n": {"N64": 3.0}, "g": {}, "dither": 1.1, "absolute": {"N64": 20.0, "N256": 20.0}},
-        "adamw": {"n": {"N64": 1.05}, "g": {}, "dither": 1.6, "absolute": {}},
+        "sgd": {
+            "n": {"N64": row(3.0), "N1024": row(1.0)},
+            "g": {"G2": row(3.0), "G16": row(0.7)},
+            "dither": {"M1": row(1.1)},
+            "absolute": {"N64": 20.0, "N256": "no take-off"},
+        },
+        "adamw": {
+            "n": {"N64": row(1.05), "N1024": row(1.0)},
+            "g": {"G2": row(1.0), "G16": row(1.0)},
+            "dither": {"M1": row(1.6)},
+            "absolute": {},
+        },
     }
+    scope["choices"] = velocity.final_choices(scope, fa["family_b"], noise)  # as velocity scope writes them
     fb_f = tally.v3(planned, runs, ["c1"], fa, fc, None, noise, scope)["family_b"]
-    assert "replay" in fb_f["BN_sgd"]["errors"] and fb_f["replay_confirms"]["BN_sgd"] is None
-    assert fb_f["replay_confirms"]["BN"] == "flat" and "replay" not in fb_f["BN"]["errors"]
-    assert set(fb_f["absolute"]) <= {"sgd_N64", "sgd_N256"} and all(
-        "within_1.5" in v for v in fb_f["absolute"].values()
-    )
+    assert "replay" in fb_f["BN_sgd"]["errors"] and fb_f["replay_confirms"]["BN_sgd"] == "none confirmed"
+    assert fb_f["replay_confirms"]["BN"] == "confirms flat" and "curve" in fb_f["BN"]["errors"]
+    assert fb_f["BN_sgd"]["chances"] == scope["choices"]["BN_sgd"]["chances"]  # the table covers the forms chosen among
+    assert fb_f["BM_sgd"]["chosen"] is None and fb_f["BM_sgd"]["description"]  # R0's drag a BN-SGD form: one decision
+    assert "within_1.5" in fb_f["absolute"]["sgd_N64"]
+    assert fb_f["absolute"]["sgd_N256"]["forecast"] == "no take-off" and "censored" in fb_f["absolute"]["sgd_N256"]
     c = got["family_c"]
     assert c["divergence"]["r2"][1] <= 10 or c["divergence"]["r2"][1] == INF
     assert "C1" not in c and c["C1_description"]["runs"] == 1 and "family_d" not in got
@@ -393,6 +408,10 @@ def test_the_three_calls_follow_section_1():
     assert c(True, "log", None, "flat", None, "curve", "replay")["N"]["row"] == "supported_reworded"  # R0's wording
     assert c(True, "log", None, "flat", None, "count", "replay")["N"]["row"] == "adamw_exposure_reworded"
     assert c(True, "log", None, "flat", None, "curve", "flat")["N"]["row"] == "supported"  # AdamW as its replay says
+    steep = c(True, "log", None, "flat", None, "replay", "flat", bn_steep=True)["N"]["row"]
+    assert steep == "adamw_steep"  # a replay as steep as the count at N = 64 is not "less steeply than N·p"
+    with pytest.raises(ValueError, match="R0 passed"):  # the pooled ρ merges into flat when R0 passes
+        c(True, "log", None, "flat", None, "flat", "replay", r0_sgd="passed")
     assert c(True, "log", None, "clock", None, None, None)["G"]["row"] == "adamw_scales"
     assert c(True, "np", None, "count", None, None, None)["dial"]["row"] == "steep"  # not an N·p law: N is not read
     assert c(False, "root", None, None, None, None, None)["dial"]["row"] == "ratios_off"
@@ -404,6 +423,15 @@ def test_the_three_calls_follow_section_1():
     assert c(True, "log", True, None, None, None, None, dial_near_np=True)["dial"]["row"] == "description"
     late = c(True, "log", True, None, None, None, None, d2b_description=True)["dial"]
     assert late["row"] == "clock" and late["on_time"] is None  # D2b's target lacks the noise factor
+
+
+def test_the_clipped_share_reads_the_run_s_own_clip(tmp_path):
+    import json
+
+    rows = "".join(json.dumps({"step": i, "grad_norm": 0.3}) + "\n" for i in range(10))
+    (tmp_path / "steps.jsonl").write_text(rows)
+    assert tally.clipped_share(tmp_path, 100, 0.15) == 1.0  # the binding clip, half the median norm: every update
+    assert tally.clipped_share(tmp_path, 100) == 0.0 and tally.clipped_share(tmp_path, 100, math.inf) == 0.0
 
 
 def test_a_choice_needs_two_forms_scored():

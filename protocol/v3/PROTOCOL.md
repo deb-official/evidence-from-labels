@@ -38,8 +38,9 @@ starting model's probabilities of the candidates; their paid share (start_share,
 printed beside p at every level and named as the candidate share.
 
 **Three calls, each on its own evidence** (tally.calls; section 9 gives each its chance table):
-- **N, the headline** (BN under AdamW, BN-SGD under SGD; section 4). Supported if BN chooses flat or root and BN-SGD
-  chooses flat. Read beside it: BN-curve (AdamW's N ratios against the curve the measured noise predicts), K (the paid
+- **N, the headline** (BN under AdamW, BN-SGD under SGD; section 4). Supported if BN chooses a form less steep than
+  the count (flat, root, the replayed curve, or a replay form below the count at N = 64 by more than 1.25) and BN-SGD
+  chooses flat; "supported, reworded" if BN-SGD chooses its replay form (R0's pooled drag). Read beside it: BN-curve (AdamW's N ratios against the curve the measured noise predicts), K (the paid
   replies seen by take-off, which the exposure laws hold constant and the clock lets grow with N), the matched-exposure
   pairs (BM, BM-SGD) and the rate cross (B-lr, and N = 64 at half the rate).
 - **G** (B1 under AdamW, B1-SGD under SGD). "The optimizer decides" if B1 chooses flat or the noise form (AdamW's
@@ -54,8 +55,8 @@ printed beside p at every level and named as the candidate share.
 
 | Call | Rows (tally.CALLS), read top down |
 |---|---|
-| N | BN no choice: no call. BN-SGD count: N·p even under SGD, refuted. BN-SGD root: not predicted. BN count with BN-SGD flat: AdamW follows N·p, SGD does not. BN count, BN-SGD no choice: AdamW follows N·p, the SGD arm makes no call. BN flat or root with BN-SGD flat: **supported**. BN flat or root, BN-SGD no choice: AdamW only. |
-| G | B1 no choice: no call. B1 noise beyond 1.25 of 1 with B1-SGD clock: AdamW's response set by its noise, **the optimizer decides**; otherwise with that noise form: the SGD arm uninformative. B1 flat, or noise within 1.25, with B1-SGD clock: **the optimizer decides** (AdamW cancels G). The same with B1-SGD flat: G matters under neither. The same otherwise: the SGD arm uninformative. B1 clock: AdamW does not cancel G. B1 count: G follows the count. |
+| N | BN no choice: no call. BN-SGD count: N·p even under SGD, refuted. BN-SGD root: not predicted. BN a replay form at or within 1.25 of the count at N = 64: AdamW not less steep than the count, as its replay forecast. BN-SGD replay (R0's pooled drag; it cannot be chosen when R0 passed): with BN count, AdamW follows N·p and SGD's noise delays take-off as replayed; otherwise **supported, reworded** ("the batch does not enter SGD's mean step; its noise delays take-off by what the replayed steps say"). BN count with BN-SGD flat: AdamW follows N·p, SGD does not. BN count, BN-SGD no choice: AdamW follows N·p, the SGD arm makes no call. BN flat, root, curve or a less steep replay with BN-SGD flat: **supported**. The same, BN-SGD no choice: AdamW only. |
+| G | B1 no choice: no call. B1 replay reads as the noise form beyond 1.25 of 1, B1-SGD replay as the clock. B1 noise beyond 1.25 of 1 with B1-SGD clock: AdamW's response set by its noise, **the optimizer decides**; otherwise with that noise form: the SGD arm uninformative. B1 flat, or noise within 1.25, with B1-SGD clock: **the optimizer decides** (AdamW cancels G). The same with B1-SGD flat: G matters under neither. The same otherwise: the SGD arm uninformative. B1 clock: AdamW does not cancel G. B1 count: G follows the count. |
 | Dial | D2c no choice: no call. noise_scale.json's dial_near_np: a description. The clock's class with D2a met: **the clock** (on time if D2b is met, unless D2b is a description, section 3). The clock's class without D2a: ratios off. The N·p class: p enters steeply. Linear. Flat. |
 
 **Why the step stands on p.**
@@ -310,6 +311,9 @@ exposure laws from the clock without leaning on either dial's forms: the matched
 | b_lr_half | AdamW | k_3 | 8 | 32 | 256 | 2.5e-5 | 3 | 450 |
 | b_n64_half | AdamW | k_3 | 8 | 8 | 64 | 2.5e-5 | 3 | 900 |
 | b_sgd_n64_quarter | SGD | k_3 | 8 | 8 | 64 | sgd_lr/4 | 3 | 1800 |
+| b_dither | AdamW | k_3 | 8 | 32 | 256 | 5e-5, --dither .75 | 5 | 450 |
+| b_sgd_dither | SGD | k_3 | 8 | 32 | 256 | sgd_lr, --dither .75 | 5 | 450 |
+| b_sgd_clip_x8, _x32 | SGD, clip sgd_clip | k_3 | 8 | 8, 32 | 64, 256 | sgd_lr_clip | 3 | 450 |
 
 G = 4 (in the round-6 design) was cut to pay for the rate cross; the G call reads G = 2, 8 and 16. Twice the rate was
 cut in round 5 to pay for the SGD leg (5 seeds at b_sgd_g8 and b_sgd_n64, and b_sgd_n1024, the bigger batch under
@@ -397,22 +401,23 @@ SGD); the rate cross reads half the rate alone.
       against 1, is what R0 reads. AdamW's drag per update does not fall with N while L does, so a "failed" here is a
       forecast that AdamW's N curve is steeper than its first-order one, not a defect.
     - **Passed:** the point within 1.25 of the form and its interval within 1.5 of it, at both N. **Failed:** an
-      interval wholly beyond 1.25 of the form; then the replay's ratios become that optimizer's fourth N form,
-      "replay", read by BN or BN-SGD as flat and root are, its chance table added (velocity.json's chances, 3 seeds,
-      log-SD .3 and .45), and the claim is reworded before the runs: "the batch does not enter the mean step; its
-      noise delays take-off by what the replayed steps say". BN-SGD choosing "replay" calls N "supported, reworded"
-      (tally.CALLS). **Unresolved** otherwise: each of that optimizer's three N cells gets one measuring run of twice
+      interval wholly beyond 1.25 of the form; the claim is then reworded before the runs: "the batch does not enter
+      the mean step; its noise delays take-off by what the replayed steps say". Since round 8 the replay form is
+      offered whatever R0's outcome (below; that rule governs the forms): under SGD it is R0's pooled ρ_N with its
+      interval, so when R0 passes it lies within 1.25 of flat and merges into it, and BN-SGD can choose "replay",
+      "supported, reworded" (tally.CALLS), only when R0 did not pass. **Unresolved** otherwise: each of that optimizer's three N cells gets one measuring run of twice
       the updates at seed 0 (a run at another seed is refused by the probe; replay_cell splits the run into replays
       of 64, so the weights stay 1 : 1 : 4), and R0 is read again; if still
       unresolved, this file records "second-order check unresolved" with the intervals, and the claim says "to first
       order in the rate; on the starting model the drag lies between x and y". If, unresolved, a point lies beyond
       1.25 of its form at either N, the replay form is added as under "failed" (a large drag read loosely is still a
-      large drag); otherwise the forms stand. velocity.scope_check's replay_forms names the optimizers that get it,
-      and tally reads it from predictions/velocity.json.
+      large drag); otherwise the forms stand. velocity.scope_check's replay_forms records this reading; the forms
+      the tally chooses among are velocity.json's choices (below).
     - **The premise.** ρ_N forecasts T(N)/T(256) if the drag's share stays what it is over the first 64 updates. The
       share at updates 16, 32 and 64 is printed, and the mean path's own share (the replay of the cell's mean
       gradient, no noise). At second order the noise's drag is a drift per update whose share does not grow with t;
-      the path's own curvature does, at every N alike. Nothing is extrapolated to the take-off.
+      the path's own curvature does, at every N alike. Nothing in R0 or the ratio forecasts is extrapolated to the
+      take-off; the absolute times (below) are the one forecast that is.
     - **The noise drag's check.** Under SGD, (D_64 − D_256)/(D_256 − D_1024) should be 4 (a drag of the form a + c/N).
       The twins (N = 64 at a quarter of the rate over 256 updates, N = 256 at the rate over 64, N = 1024 at four times
       the rate over 16; velocity replay --horizon) agree by construction under frozen gradients, up to non-Gaussian
@@ -422,9 +427,10 @@ SGD); the rate cross reads half the rate alone.
       jackknife's error of L − D_64 on its own scale, nats per update), the SGD rate is halved (at most twice), R0 is
       read again at the new rate, and the change is dated here: `python -m evidence.clock sgd-rate ... --factor 0.5
       "<reason>" <date>` (every factor in force, repeated, in order) writes the rate in force into sgd_rate.json with
-      the matched rate and the list of factors, reasons and dates, and v3_runs and velocity scope read it. After two
-      halvings, if R0 still asks for less, SGD's cells run at a quarter of the matched rate and the SGD leg is
-      reported as run there, with R0's reading. Halving the rate
+      the matched rate and the list of factors, reasons and dates (YYYY-MM-DD; an R0 halving is a factor of .5 whose
+      reason names R0), and v3_runs and velocity scope read it. After two halvings, if R0 still asks for less, SGD's
+      cells run at a quarter of the matched rate and the SGD leg is reported as run there, with R0's reading: scope's
+      branch then says so, and sgd-rate refuses a third R0 halving. Halving the rate
       also halves the drag's share at every N, and it leaves the rate no longer matched to AdamW's first step; the
       paper says both. At a quarter of the matched rate the linear-rule arm runs at a sixteenth, and its horizon is
       checked against its forecast take-off before the runs.
@@ -439,37 +445,52 @@ SGD); the rate cross reads half the rate alone.
     velocity.path_check per cell: the ratio of observed to replayed change, and the N ratios change(256)/change(N) on
     each side, per optimizer and mark). The trained runs start from their own seeds' A (the replay from seed 0's),
     so this checks the replay's premise, frozen gradients over 64 updates, on the path; it is reported, not a test.
-  - V1's ratios in the rewarded direction across the dial and G are reported beside the b-forms (velocity.m6). If they
-    part from the b-forms by more than 1.5 at any level, V1's ratios are D2a's target and B1's noise form; otherwise
-    the b-forms stay. Fixed here, before the runs.
-  - Absolute take-off times from the replay (the nats to close over the replay's velocity, with no fitted constant)
-    are not part of this lock; if they are forecast, it is in a dated addendum before the first training run.
+  - M6 (round 7: V1's ratios against the b-forms across the dial and G) is dropped before the lock: step 2d probes
+    and replays k_3 only, so V1 across the dial is never computed, and across G at k_3 B1's replay form (below)
+    carries what V1 would.
 - **Round 8: the replay's forecasts, fixed before the runs** (velocity.forecasts, in predictions/velocity.json's
   forecasts). Every k_3 measuring run (N = 64, 256, 1024 at G = 8; G = 2 and 16 at N = 256) is replayed under both
   optimizers at the base rate and clip, the dithered run under both, and the N = 64 and 256 runs under SGD at the
   binding clip and its rate. From them:
-  - **Replay forms for N and G, always.** T(N)/T(256) = V_roll(256)/V_roll(N), T(G)/T(8) = V_roll(8)/V_roll(G), per
-    optimizer, are a form of BN, BN-SGD, B1 and B1-SGD ("replay"). If within 1.25 of a first-order form at every size,
-    they confirm it and are not added (velocity.merged; tally's replay_confirms): "flat, as the replay confirms". R0's
-    outcome sets the wording, not the forms (BM-SGD's description rule above stands). B1 choosing "replay" reads as
-    AdamW's measured response (the noise form's row), B1-SGD's as the clock's.
-  - **The dither test, BD and BD-SGD.** b_dither and b_sgd_dither: N = 256 at k_3, every reply's advantage times 1 ± 1
-    (0 or 2) at random (grpo.dithered, --dither 1), 5 seeds each: the update's expected step is unchanged and its
-    noise grows; the rewarded replies per update do not change. T(dither)/T(plain) against two forms: the exposure
-    accounts' 1, and the replay's V_roll(plain)/V_roll(dithered) on the dithered measuring run. A description, not a
-    choice, if the replay's ratio is within 1.25 of 1 (as SGD's should be, to first order). AdamW's forecast is later,
-    by what the replay reads. Xia et al. (arXiv 2612.11064) used this dither for forgetting with Adam's second moment
-    frozen; here the moment is live and SGD is the control.
+  - **Every ratio with its interval.** Each forecast is V_roll(base)/V_roll(x) with its 90% jackknife interval (the
+    same block dropped in both cells, as R0's). A cell whose V_roll is not positive forecasts no take-off within the
+    replay's reach: velocity.json records it ("velocity not positive", the cell named), scope prints it, and the tally
+    reports it beside the choice; it is not a form. scope writes nothing while a planned forecast has no replay
+    (each replay's file name carries its optimizer, level, G, N, rate, clip and dither, so none overwrites another).
+  - **Replay forms for N and G, always.** T(N)/T(256) and T(G)/T(8), per optimizer, are a form of BN, BN-SGD, B1 and
+    B1-SGD ("replay"); under SGD the N form is R0's pooled ρ_N (one pooled L: SGD's first-order velocity does not
+    depend on N). If at every size a first-order form lies within 1.25 of the replay's ratio or inside its interval,
+    the replay confirms it and is not added (velocity.merged): "flat, as the replay confirms". R0's outcome sets the
+    wording, not the forms. B1 choosing "replay" reads as AdamW's measured response (the noise form's row), B1-SGD's
+    as the clock's. BM-SGD is a description when BN-SGD holds the replay form (one decision for both).
+  - **The forms and their tables, built once.** velocity.final_choices writes every choice's final forms, after the
+    merge, into velocity.json's choices, with how the replay entered ("confirms <form>", "none confirmed", "no
+    forecast", "velocity not positive") and its chance tables (clock.b_chances at the choice's fewest seeds: BN, BN-SGD,
+    B1-SGD and BC 3, B1, BD and BD-SGD 5; log-SD .3 and .45), and the N and G calls' chances on those forms. The tally
+    chooses among exactly these forms.
+  - **The dither test, BD and BD-SGD.** b_dither and b_sgd_dither: N = 256 at k_3, each reply's advantage zeroed with
+    chance z = .75, else times 4 (grpo.dithered, --dither .75; mean 1, second moment 4), 5 seeds each. The expected
+    gradient, and SGD's expected step, are unchanged; AdamW's step is not, since its normalizer grows with the noise,
+    which is what BD measures. The noise grows at least fourfold (more where a group's replies share a component: the
+    dithered advantages no longer sum to zero in a group; the dithered measuring run, drawing the plain run's replies,
+    measures the true factor). The rewarded replies per update do not change. T(dither)/T(plain) against three forms:
+    exposure, 1; credited exposure, 4 (a reply whose advantage is zeroed is not credited, so four times the replies);
+    and the replay's V_roll(plain)/V_roll(dithered), merged as above. Under SGD the replay is near 1 and BD-SGD tests
+    the mean step against credited exposure. z = .75 is read on the development replay of a dithered measuring run
+    (step 2c) and recorded here; it changes only before the lock, dated. Xia et al. (arXiv 2612.11064) used a dither
+    for forgetting with Adam's second moment frozen; here the moment is live and SGD is the control.
   - **The binding clip, BC.** b_sgd_clip_x8 and _x32: plain SGD clipped at half the k_3 N = 256 measuring run's median
     gradient norm, at twice SGD's rate in force (clock.sgd_rate's clip and clip_rate, so that a typical clipped step at
     N = 256 has the unclipped step's size), 3 seeds at N = 64 and 256. T(64)/T(256) against flat, root, the count and
-    the replay at that clip (merged as above); the share of clipped updates is reported. With a clip that binds the
-    step's size is fixed, so the batch enters the mean step as under AdamW: the forecast is steeper than unclipped
-    SGD's flat, and the paper says that a normalized step, not RL as such, brings the exposure accounts' behaviour.
-  - **Absolute take-off times** (reported, with no fitted constant): per N cell at k_3 and optimizer, the median probe
-    item's log-odds deficit at the start, (−Λ_i)₊, over V_roll, in updates: the updates until the median item's paid
-    class is as likely as the rest. Set against the seed-median take-off; within 1.5 and within 2 are reported. Take-off
-    (halfway to the share that can be rewarded) need not coincide with that crossing; the comparison says how far.
+    the replay at that clip (merged as above); a description if the replay confirms flat. The share of clipped updates
+    is reported per run, against the run's own clip. A normalized step lets the batch enter through its noise, as
+    under AdamW (towards a root where the noise dominates, flat where the signal does); it does not bring the count.
+  - **Absolute take-off times** (reported, with no fitted constant): per N cell at k_3 and optimizer, the take-off as
+    the clock would time it with V_roll as its rate: the median of the positive gaps Λ_i at k_3 (family_a.json's
+    item_gaps; the items paid at the start left out) over V_roll, in updates. Beside it, the median probe item's
+    log-odds deficit (−ℓ_i(0))₊ over V_roll. Set against the seed-median take-off; within 1.5 and within 2 are
+    reported. This is the one forecast that extrapolates (64 updates' velocity carried to the take-off), and AdamW's
+    leaves A's motion out (the replay moves B only).
 - **BN-curve**, a criterion: met if both of AdamW's observed N ratios lie within a factor of 1.5 of the curve's (a
   censored median is not met). The curve is the replay's first-order forecast L(256)/L(N) (R0, above) if each of
   its 90% intervals lies within 1.25 of its point (n_forecast_tight), with the b-curve beside it; the b-curve
@@ -658,6 +679,9 @@ Computed by the locked code once the levels are known, with fixed seeds:
 - **BM-SGD and B-lr** (family_b's matched_chances and lr_chances) and **BM** (noise_scale.json's bm): each form as the
   truth, at 3 seeds; BN-SGD's and the matched pair's again at log-SD .45 (the _wide tables).
 - **B1 with the noise form** (noise_scale.json's b1_chances), at 5 seeds.
+- **Every family B choice with the replay's forms** (velocity.json's choices, velocity.final_choices): BN, BN-SGD, B1,
+  B1-SGD, BD, BD-SGD and BC on their final forms, at log-SD .3 and .45, with the N and G calls' chances on them. Where
+  these exist they replace the first-order tables above for the choices they cover.
 - **The three calls** (clock.call_chances), each on its own evidence: the dial (D2a met with D2c sub-linear, and with
   D2b as well) under each family A truth; G (B1 flat or noise with B1-SGD the clock) and N (BN flat or root with
   BN-SGD flat) under each AdamW truth crossed with each SGD truth. family_a.json's calls use the plain log target;
@@ -671,8 +695,8 @@ The paper prints the rates beside each result.
 2. The predictions, by the code to be locked, on those passes: `python -m evidence.clock family-a`, written to
    protocol/v3/predictions/. They hold the levels, every predicted number and the chance rates, each with its provenance (the code id and the SHA-256 of the analysis files
    and of the pass files read).
-2b. The thirteen measuring runs of section 4, and a fourteenth at k_3, G = 8, 32 items with --dither 1 (the dither
-   test's; not read by noise-scale) (clock.noise_cells: train --arm topk --top-k k --top-words L --k G
+2b. The thirteen measuring runs of section 4, and a fourteenth at k_3, G = 8, 32 items with --dither .75 (the dither
+   test's; sgd-rate and noise-scale refuse it) (clock.noise_cells: train --arm topk --top-k k --top-words L --k G
    --prompts items --optimizer sgd --clip 0 --lr 0 --steps 64, or 256 with 8 items (clock.measure_steps), --seed 0
    (the adapter the probe uses), --eval-at 0 (the model never moves, so one evaluation), by the code to be locked; no
    update moves the model).
@@ -691,8 +715,9 @@ The paper prints the rates beside each result.
 2d. The second-order check and round 8's forecasts (section 4), after 2b and before 3: `python -m evidence.velocity
    probe` and `... replay` on the measuring runs' saved gradients (about 140 GB on the cluster's scratch; checked
    before 2b): every k_3 cell under both optimizers, the dithered run under both, N = 64 and 256 under SGD at the
-   binding clip; then `... scope --probe probe_k{k_3}.json`, written to predictions/velocity.json (R0, its chance
-   tables and the forecasts), with R0's outcome recorded here.
+   binding clip; then `... scope --probe probe_k{k_3}.json` (k_3's probe at seed 0; scope refuses another), written
+   to predictions/velocity.json (R0, the forecasts with their intervals, and the choices' final forms and chance
+   tables), with R0's outcome recorded here.
 3. The run list: `python scripts/v3_runs.py` fills its template's braces from the predictions into protocol/v3/runs.tsv
    (it refuses until family_a.json, sgd_rate.json and noise_scale.json all exist).
    A run that needs a value the predictions leave empty is not in it, and a --shadow that needs one is dropped.

@@ -409,7 +409,7 @@ def ratio_row(point: float | None, se: float | None, form: float) -> dict:
     }
 
 
-def scope_check(cells: dict, b: float) -> dict:
+def scope_check(cells: dict, b: float, halvings: int = 0) -> dict:
     """R0 (PROTOCOL.md section 4), with no model. cells: {(optimizer, N): replay_cell's numbers} for level k_3, G = 8
     and the base rate, both optimizers at N = 64, 256 and 1024 (raises otherwise). Every cell is read at 64 updates.
     SGD: L pooled over the three cells (weights 1 : 1 : 4, the replies replayed: N = 64 holds four replays of 64; the
@@ -423,8 +423,9 @@ def scope_check(cells: dict, b: float) -> dict:
     optimizer's replay form is added when it fails, and also when it is unresolved with a point beyond SCOPE_FACTOR of
     the form at some N (a large drag read loosely is still a large drag). Under SGD, L − D_64 at or below 0 at the
     point or at its interval's lower end asks for a lower rate. Also the noise drag's check (D_64 − D_256)/(D_256 −
-    D_1024), 4 if the drag goes as 1/N."""
-    from evidence.clock import JACK_Z, N_SIZES, noise_curve
+    D_1024), 4 if the drag goes as 1/N. halvings: R0's halvings of the SGD rate already in force (sgd_rate.json); at
+    clock.R0_HALVINGS the lower-rate branch no longer halves: the cells run at a quarter and R0 is reported as read."""
+    from evidence.clock import JACK_Z, N_SIZES, R0_HALVINGS, noise_curve
 
     need = [(o, n) for o in ("sgd", "adamw") for n in (64, 256, 1024)]
     if missing := [c for c in need if c not in cells]:
@@ -503,29 +504,16 @@ def scope_check(cells: dict, b: float) -> dict:
         else "unresolved"
     )
     out["replay_forms"] = [o for o in ("sgd", "adamw") if out[o]["replay_form"]]
-    out["chances"] = form_chances(out)
+    out["halvings"] = halvings
     out["branch"] = {
         "passed": "second-order check passed",
         "failed": "replay form",
         "unresolved": "double the unresolved cells' measuring runs once, then read again",
-        "lower the SGD rate": "halve the SGD rate (at most twice), then read again",
+        "lower the SGD rate": "halve the SGD rate (at most twice), then read again"
+        if halvings < R0_HALVINGS
+        else "run SGD's cells at a quarter of the matched rate (two halvings made); R0 reported as read",
     }[out["outcome"]]
     return out
-
-
-M6_FACTOR = 1.5  # V1's ratios and the b-forms part when they differ by more than this at any level (round 7)
-
-
-def m6(v1: dict[str, float | None], b_forms: dict[str, float | None]) -> dict:
-    """M6, fixed before the runs: V1's ratios in the rewarded direction (across the dial or G, keyed as the b-forms
-    are) against the b-forms'. If they part by more than M6_FACTOR at any key, V1's are D2a's target and B1's noise
-    form; otherwise the b-forms stay. A key missing on either side cannot part."""
-    gaps = {
-        k: abs(math.log(v1[k] / b_forms[k])) if v1.get(k) and b_forms.get(k) and v1[k] > 0 and b_forms[k] > 0 else None
-        for k in b_forms
-    }
-    parts = any(g is not None and g > math.log(M6_FACTOR) for g in gaps.values())
-    return {"factor": M6_FACTOR, "log_gaps": gaps, "parts": parts, "target": "V1" if parts else "b_forms"}
 
 
 PATH_MARKS = (16, 32, 64)  # the trained runs keep their adapters after these updates (train --save-at)
@@ -596,35 +584,95 @@ def path_check(observed: Sequence[dict], cells: dict, marks=PATH_MARKS) -> dict:
     return out
 
 
-MERGE_FACTOR = 1.25  # a replay form within this factor of a first-order form, at every size, confirms it (round 8)
+MERGE_FACTOR = 1.25  # a first-order form within this factor of the replay's ratio, or inside its interval, at every
+# size: the replay confirms it (round 8; the interval since the code check)
+REL_TOL = 1e-5  # a replay's rate or clip against the one in force (the run lists print six significant digits)
 
 
-def merged(forms: dict, replay: dict) -> tuple[dict, str | None]:
-    """The choice's forms with the replay's added (round 8: always). If the replay's ratios lie within MERGE_FACTOR of
-    a first-order form's at every size, the replay confirms that form and is not added (the nearest such form, by
-    the largest log gap); returns (forms, the confirmed form or None)."""
+def merged(forms: dict, replay: dict, intervals: dict | None = None) -> tuple[dict, str | None]:
+    """The choice's forms with the replay's added (round 8: always). If at every size a first-order form lies within
+    MERGE_FACTOR of the replay's ratio or inside its jackknife interval, the replay confirms that form and is not
+    added (of several, the nearest by the largest log gap); returns (forms, the confirmed form or None)."""
     if not replay or None in replay.values():
         return forms, None
+    intervals = intervals or {}
+
+    def near(k: str, v: float) -> bool:
+        iv = intervals.get(k)
+        return abs(math.log(replay[k] / v)) <= math.log(MERGE_FACTOR) or (iv is not None and iv[0] <= v <= iv[1])
+
     gaps = {
         f: max(abs(math.log(replay[k] / v[k])) for k in replay)
         for f, v in forms.items()
-        if all(v.get(k) and v[k] > 0 and replay[k] > 0 for k in replay)
+        if all(v.get(k) and v[k] > 0 and near(k, v[k]) for k in replay)
     }
-    near = {f: g for f, g in gaps.items() if g <= math.log(MERGE_FACTOR)}
-    if near:
-        return forms, min(near, key=near.get)
+    if gaps:
+        return forms, min(gaps, key=gaps.get)
     return {**forms, "replay": replay}, None
 
 
-def forecasts(replays: Sequence[dict], level: int, rates: dict, sgd_clip: dict | None, deficit: float | None) -> dict:
-    """Round 8's forecasts from the replays at level k_3, all read before the runs (PROTOCOL.md section 4).
-    rates: {"sgd": the rate in force, "adamw": 5e-5}; sgd_clip: {"clip": c, "rate": r} for the binding-clip arm.
+def base_cell(r: dict, level: int, rates: dict | None = None) -> bool:
+    """A replay of a base cell: at `level`, no dither, the base clip (AdamW 1.0, SGD unclipped) and, if rates are
+    given, the base rate. R0 and path read only these, at G = 8 (one filter, so that no clipped or dithered replay
+    stands in for a base cell)."""
+    base_clip = 1.0 if r["optimizer"] == "adamw" else 0.0
+    return (
+        r["level"] == level
+        and not r.get("dither", 0.0)
+        and math.isclose(r["clip"], base_clip, rel_tol=REL_TOL)
+        and (rates is None or math.isclose(r["lr"], rates[r["optimizer"]], rel_tol=REL_TOL))
+    )
+
+
+def ratio_of(base: dict | None, other: dict | None, label: str) -> dict:
+    """A forecast T(other)/T(base) = V_roll(base)/V_roll(other), with its jackknife interval (the same block dropped
+    in both cells, as R0's). why: None; "no forecast" (a replay missing); or "velocity not positive" (a cell's drag at
+    least its push over 64 updates: it forecasts no take-off within the replay's reach; no_take_off names it)."""
+    from evidence.clock import JACK_Z
+
+    if base is None or other is None:
+        return {"ratio": None, "interval": None, "why": "no forecast", "label": label}
+    if stalled := [x for x, c in (("base", base), (label, other)) if c["v_roll"] <= 0]:
+        return {"ratio": None, "interval": None, "why": "velocity not positive", "label": label, "no_take_off": stalled}
+    point = base["v_roll"] / other["v_roll"]
+    bj, oj = base.get("v_roll_jack") or [], other.get("v_roll_jack") or []
+    se = None
+    if bj and len(bj) == len(oj) and all(y > 0 for y in oj):
+        se = jack_se([x / y for x, y in zip(bj, oj, strict=True)])
+    interval = [point * math.exp(-JACK_Z * se), point * math.exp(JACK_Z * se)] if se is not None else None
+    return {"ratio": point, "interval": interval, "why": None, "label": label}
+
+
+def in_updates(x: float | None, cell: dict | None) -> float | str | None:
+    """A log-odds distance over a cell's V_roll, in updates; "no take-off" if the velocity is not positive."""
+    if x is None or cell is None:
+        return None
+    return x / cell["v_roll"] if cell["v_roll"] > 0 else "no take-off"
+
+
+def forecasts(
+    replays: Sequence[dict],
+    level: int,
+    rates: dict,
+    sgd_clip: dict | None,
+    deficit: float | None,
+    gaps: Sequence[float] | None = None,
+    sgd_n: dict | None = None,
+) -> dict:
+    """Round 8's forecasts from the replays at level k_3, all read before the runs (PROTOCOL.md section 4), each a
+    ratio_of row (the point, its jackknife interval, why). rates: {"sgd": the rate in force, "adamw": 5e-5}; sgd_clip:
+    {"clip": c, "rate": r} for the binding-clip arm.
     - n, g: per optimizer, T(N)/T(256) = V_roll(256)/V_roll(N) (N = 64, 1024 at G = 8) and T(G)/T(8) = V_roll(8)/
-      V_roll(G) (G = 2, 16 at N = 256), at the base rate and clip (AdamW 1.0, SGD unclipped), no dither;
-    - dither: per optimizer T(dithered)/T(plain) at N = 256, G = 8 = V_roll(plain)/V_roll(dithered);
+      V_roll(G) (G = 2, 16 at N = 256), at the base rate and clip, no dither. SGD's n is R0's pooled ρ_N with its
+      interval when sgd_n (R0's rows) is given: under SGD the first-order velocity does not depend on N, so one pooled
+      L serves every cell (the code check: per-cell L made a drag form in no-drag worlds); the per-cell ratios stay
+      beside it, reported;
+    - dither: per optimizer T(dithered)/T(plain) at N = 256, G = 8 (key M1);
     - clip: SGD at the binding clip, T(64)/T(256);
-    - absolute: per base cell, the median probe item's log-odds deficit over V_roll, in updates (no fitted constant).
-    A ratio whose velocity is not positive is None."""
+    - absolute: per base cell, the take-off as the clock would time it with V_roll as its rate: the median of the
+      positive gaps at the level (family_a's item_gaps) over V_roll, in updates; beside it the median probe item's
+      log-odds deficit over V_roll. The one forecast that extrapolates (64 updates' velocity carried to the take-off),
+      and AdamW's leaves A's motion out (the replay moves B only)."""
 
     def find(opt: str, n: int, g: int, dither: float = 0.0, clip: float | None = None, lr: float | None = None):
         want_clip = (1.0 if opt == "adamw" else 0.0) if clip is None else clip
@@ -637,58 +685,160 @@ def forecasts(replays: Sequence[dict], level: int, rates: dict, sgd_clip: dict |
             and r["n"] == n
             and r["g"] == g
             and math.isclose(r.get("dither", 0.0), dither)
-            and math.isclose(r["clip"], want_clip)
-            and math.isclose(r["lr"], want_lr)
+            and math.isclose(r["clip"], want_clip, rel_tol=REL_TOL)
+            and math.isclose(r["lr"], want_lr, rel_tol=REL_TOL)
         ]
         if len(got) > 1:
             raise ValueError(f"two replays for {opt}, N {n}, G {g}, dither {dither}, clip {want_clip}")
         return got[0] if got else None
 
-    def ratio(base, other) -> float | None:
-        if base is None or other is None or base["v_roll"] <= 0 or other["v_roll"] <= 0:
-            return None
-        return base["v_roll"] / other["v_roll"]
-
-    out: dict = {"level": level, "rates": rates, "sgd_clip": sgd_clip, "median_deficit": deficit}
+    positive = [x for x in (gaps or ()) if x > 0]
+    gap = float(np.median(positive)) if positive else None
+    out: dict = {"level": level, "rates": rates, "sgd_clip": sgd_clip, "median_deficit": deficit, "median_gap": gap}
     for opt in ("sgd", "adamw"):
         base = find(opt, 256, 8)
         out[opt] = {
-            "n": {f"N{n}": ratio(base, find(opt, n, 8)) for n in (64, 1024)},
-            "g": {f"G{g}": ratio(base, find(opt, 256, g)) for g in (2, 16)},
-            "dither": ratio(base, find(opt, 256, 8, dither=DITHER)),
-            "absolute": {
-                f"N{n}": deficit / c["v_roll"] if deficit is not None and c and c["v_roll"] > 0 else None
-                for n in (64, 256, 1024)
-                for c in [find(opt, n, 8)]
-            },
+            "n": {f"N{n}": ratio_of(base, find(opt, n, 8), f"{opt} N{n}") for n in (64, 1024)},
+            "g": {f"G{g}": ratio_of(base, find(opt, 256, g), f"{opt} G{g}") for g in (2, 16)},
+            "dither": {"M1": ratio_of(base, find(opt, 256, 8, dither=DITHER), f"{opt} dithered")},
+            "absolute": {f"N{n}": in_updates(gap, find(opt, n, 8)) for n in (64, 256, 1024)},
+            "absolute_deficit": {f"N{n}": in_updates(deficit, find(opt, n, 8)) for n in (64, 256, 1024)},
+        }
+    if sgd_n is not None:
+        out["sgd"]["n_per_cell"] = out["sgd"]["n"]
+        out["sgd"]["n"] = {
+            k: {
+                "ratio": r["ratio"],
+                "interval": r["interval"],
+                "why": None if r["ratio"] else "velocity not positive",
+                "label": f"sgd {k} (R0's pooled ρ)",
+            }
+            for k, r in sgd_n.items()
         }
     if sgd_clip:
         at = {n: find("sgd", n, 8, clip=sgd_clip["clip"], lr=sgd_clip["rate"]) for n in (64, 256)}
-        out["sgd"]["clip"] = {"N64": ratio(at[256], at[64])}
+        out["sgd"]["clip"] = {"N64": ratio_of(at[256], at[64], "sgd N64 at the binding clip")}
     return out
 
 
-DITHER = 1.0  # the dither test's δ: each advantage times 0 or 2, at random (the update noise's variance doubled)
+def missing_forecasts(fc: dict) -> list[str]:
+    """The planned forecasts with no replay behind them, or not finite (scope writes nothing while any is)."""
+    rows = [r for opt in ("sgd", "adamw") for key in ("n", "g", "dither") for r in fc[opt][key].values()]
+    rows += list((fc["sgd"].get("clip") or {}).values())
+    return [
+        r["label"]
+        for r in rows
+        if r["why"] == "no forecast" or (r["ratio"] is not None and not math.isfinite(r["ratio"]))
+    ]
 
 
-def form_chances(scope: dict) -> dict:
-    """The N choices' chance tables with R0's forms added (clock.b_chances, 3 seeds, log-SD .3 and .45): BN with the
-    replay's first-order curve ("curve") always, and with "replay" when R0 adds it; BN-SGD with "replay" when added."""
-    from evidence.clock import B_SD, N_SIZES, WIDE_SD, b_chances, n_forms
+DITHER = 0.75  # the dither test's zero share z: each advantage zeroed with chance z, else times 1/(1 − z): mean 1,
+# second moment 1/(1 − z) = 4 (the code check: δ = 1's doubling left AdamW's forecast under 1.25 for b below about 330)
 
-    def row(forms: dict) -> dict[str, list[float]]:
-        return {f: [v[f"N{n}"] for n in N_SIZES] for f, v in forms.items()}
 
-    adamw = n_forms() | {"curve": scope["adamw"]["n_forecast"]}
-    sgd = n_forms()
-    if "adamw" in scope["replay_forms"]:
-        adamw["replay"] = {k: r["v_ratio"] for k, r in scope["adamw"]["ratios"].items()}
-    if "sgd" in scope["replay_forms"]:
-        sgd["replay"] = {k: r["ratio"] for k, r in scope["sgd"]["ratios"].items()}
-    return {
-        name: {str(sd): b_chances(row(forms), seeds=3, sd=sd) for sd in (B_SD, WIDE_SD)}
-        for name, forms in (("BN", adamw), ("BN_sgd", sgd))
+def credited(zero_share: float) -> float:
+    """Credited exposure's forecast for the dither test: a reply whose advantage is zeroed is not credited, so 1/(1 − z)
+    times as many replies are needed, T(dithered)/T(plain) = 1/(1 − z). The mean step forecasts 1 under SGD."""
+    return 1 / (1 - zero_share)
+
+
+CHOICE_SEEDS = {"BN": 3, "BN_sgd": 3, "B1": 5, "B1_sgd": 3, "BD": 5, "BD_sgd": 5, "BC": 3}  # the fewest seeds of a
+# choice's arms (scripts/v3_runs.py): its chance tables are drawn at these
+
+
+def steep(form: dict) -> bool:
+    """A form at least as steep in N as the count at N = 64, or within MERGE_FACTOR of it: the N call cannot then say
+    that AdamW feels the batch less steeply than N·p."""
+    from evidence.clock import N_BASE
+
+    return bool(form.get("N64")) and form["N64"] >= (N_BASE / 64) / MERGE_FACTOR
+
+
+def final_choices(scope: dict, family_b: dict, noise: dict | None) -> dict:
+    """Every family B choice's final forms, after the merge, and their chance tables (clock.b_chances at the choice's
+    seeds, log-SD .3 and .45), built once here and written by scope; the tally chooses among these forms (the code
+    check: the tables then cover what the tally chooses among). BN: flat, root, count, AdamW's replayed first-order
+    curve and its replay; BN-SGD: flat, root, count and R0's pooled ρ_N; B1: clock, count, flat, AdamW's noise form
+    (noise_scale) and its replay; B1-SGD: clock, count, flat and its replay; BD and BD-SGD: exposure (1), credited
+    exposure (credited(DITHER)) and the replay; BC: flat, root and count at N = 64 and the clipped replay, a
+    description if the replay confirms flat. why: how the replay entered ("confirms <form>", "none confirmed", "no
+    forecast", "velocity not positive"). Also the N and G calls' chances under each pair of truths (call_chances)."""
+    from evidence.clock import B_SD, WIDE_SD, b_chances, n_forms
+
+    fc = scope["forecasts"]
+    nf = n_forms()
+    curve = (scope.get("adamw") or {}).get("n_forecast") or {}
+    g_first = {f: family_b[f] for f in ("clock", "count", "flat") if family_b.get(f)}
+    g_noise = (noise or {}).get("g_noise")
+    dither = {"exposure": {"M1": 1.0}, "credited": {"M1": credited(DITHER)}}
+    plan = {
+        "BN": (nf | ({"curve": curve} if curve and None not in curve.values() else {}), fc["adamw"]["n"]),
+        "BN_sgd": (nf, fc["sgd"]["n"]),
+        "B1": (g_first | ({"noise": g_noise} if g_noise else {}), fc["adamw"]["g"]),
+        "B1_sgd": (g_first, fc["sgd"]["g"]),
+        "BD": (dither, fc["adamw"]["dither"]),
+        "BD_sgd": (dither, fc["sgd"]["dither"]),
     }
+    if fc["sgd"].get("clip"):
+        plan["BC"] = ({f: {"N64": v["N64"]} for f, v in nf.items()}, fc["sgd"]["clip"])
+    out: dict = {}
+    for name, (first, rows) in plan.items():
+        keys = list(rows)
+        forms = {f: v for f, v in first.items() if all(v.get(k) and v[k] > 0 for k in keys)}
+        if whys := sorted({r["why"] for r in rows.values() if r["why"]}):
+            got, confirmed, why = forms, None, whys[-1]  # "velocity not positive" before "no forecast"
+        else:
+            points = {k: r["ratio"] for k, r in rows.items()}
+            got, confirmed = merged(forms, points, {k: r["interval"] for k, r in rows.items()})
+            why = f"confirms {confirmed}" if confirmed else "none confirmed"
+        table = {f: [v[k] for k in keys] for f, v in got.items()}
+        out[name] = {
+            "keys": keys,
+            "forms": got,
+            "why": why,
+            "confirms": confirmed,
+            "seeds": CHOICE_SEEDS[name],
+            "description": name == "BC" and confirmed == "flat",
+            "chances": {
+                str(sd): b_chances(table, seeds=CHOICE_SEEDS[name], sd=sd) if len(table) > 1 else None
+                for sd in (B_SD, WIDE_SD)
+            },
+        }
+    out["calls"] = call_chances(out)
+    return out
+
+
+def call_chances(choices: dict) -> dict:
+    """The N and G calls' chances from the final tables, per log-SD, under each AdamW truth crossed with each SGD
+    truth. N, "supported": BN picks a form less steep than the count (not count, not a steep replay) and BN-SGD picks
+    flat; "reworded": the same with BN-SGD picking its replay. G, "optimizer decides": B1 picks flat, the noise form
+    or its replay, and B1-SGD the clock or its replay."""
+    from evidence.clock import B_SD, WIDE_SD
+
+    out: dict = {}
+    for sd in (str(B_SD), str(WIDE_SD)):
+        bn, bs = choices["BN"]["chances"][sd], choices["BN_sgd"]["chances"][sd]
+        b1, b1s = choices["B1"]["chances"][sd], choices["B1_sgd"]["chances"][sd]
+        less = [f for f, v in choices["BN"]["forms"].items() if f != "count" and not steep(v)]
+        row: dict = {"N": None, "G": None}
+        if bn and bs:
+            row["N"] = {
+                f"adamw_{x}_sgd_{y}": {
+                    "supported": sum(bn[x].get(f, 0.0) for f in less) * bs[y].get("flat", 0.0),
+                    "reworded": sum(bn[x].get(f, 0.0) for f in less) * bs[y].get("replay", 0.0),
+                }
+                for x in bn
+                for y in bs
+            }
+        if b1 and b1s:
+            row["G"] = {
+                f"adamw_{x}_sgd_{y}": sum(b1[x].get(f, 0.0) for f in ("flat", "noise", "replay"))
+                * sum(b1s[y].get(f, 0.0) for f in ("clock", "replay"))
+                for x in b1
+                for y in b1s
+            }
+        out[sd] = row
+    return out
 
 
 def drag(change: float, linear: float) -> float | None:
@@ -735,30 +885,40 @@ def main(argv: list[str] | None = None) -> None:
     scope.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     if a.command == "scope":
-        k3 = json.loads(Path(a.family_a).read_text())["family_b"]["level"]
-        rates = {"sgd": json.loads(Path(a.sgd_rate).read_text())["rate"], "adamw": 5e-5}
+        from evidence.clock import halvings, provenance
+
+        fa = json.loads(Path(a.family_a).read_text())
+        k3 = fa["family_b"]["level"]
+        rate_file = json.loads(Path(a.sgd_rate).read_text())
+        rates = {"sgd": rate_file["rate"], "adamw": 5e-5}
         cells: dict = {}
         replays = [json.loads(Path(f).read_text()) for f in a.replays]
         for f, r in zip(a.replays, replays, strict=True):
-            base_clip = 1.0 if r["optimizer"] == "adamw" else 0.0
-            if r["level"] != k3 or r["g"] != 8 or not math.isclose(r["lr"], rates[r["optimizer"]]):
-                continue  # R0 reads k_3, G = 8 at the base rate only
-            if r.get("dither", 0.0) or not math.isclose(r["clip"], base_clip):
-                continue  # and neither the dither test's nor the binding clip's replays
+            if r["g"] != 8 or not base_cell(r, k3, rates):
+                continue  # R0 reads k_3, G = 8 at the base rate and clip, no dither
             key = (r["optimizer"], r["n"])
             if key in cells:
                 raise ValueError(f"{f}: a second replay for {key}")
             cells[key] = r
+        probe = json.loads(Path(a.probe).read_text())
+        if probe.get("level") != k3 or probe.get("seed") != 0:
+            raise ValueError(
+                f"{a.probe}: the probe of level {probe.get('level')} at seed {probe.get('seed')}, not k_3's"
+            )
+        if odd := sorted({k for r in replays for k in ("task", "model") if k in r and r[k] != probe.get(k)}):
+            raise ValueError(f"{a.probe}: its {', '.join(odd)} differ from the replays'")
         noise = json.loads(Path(a.noise).read_text())
-        from evidence.clock import provenance
-
-        inputs = [Path(f) for f in (*a.replays, a.noise, a.family_a, a.sgd_rate)]
-        rate_file = json.loads(Path(a.sgd_rate).read_text())
-        sgd_clip = {"clip": rate_file["clip"], "rate": rate_file["clip_rate"]} if "clip" in rate_file else None
-        deficit = json.loads(Path(a.probe).read_text()).get("median_deficit")
-        inputs.append(Path(a.probe))
-        got = scope_check(cells, noise["b"]) | {"sgd_rate": rates["sgd"], "provenance": provenance(inputs)}
-        got["forecasts"] = forecasts(replays, k3, rates, sgd_clip, deficit)
+        inputs = [Path(f) for f in (*a.replays, a.noise, a.family_a, a.sgd_rate, a.probe)]
+        sgd_clip = {"clip": rate_file["clip"], "rate": rate_file["clip_rate"]} if rate_file.get("clip") else None
+        got = scope_check(cells, noise["b"], halvings(rate_file))
+        got |= {"sgd_rate": rates["sgd"], "provenance": provenance(inputs)}
+        levels = fa["per_level"]
+        gaps = list((levels.get(str(k3)) or levels.get(k3))["item_gaps"].values())
+        fc = forecasts(replays, k3, rates, sgd_clip, probe.get("median_deficit"), gaps, got["sgd"]["ratios"])
+        if missing := missing_forecasts(fc):
+            raise ValueError(f"no replay, or no finite ratio, for the planned forecasts: {', '.join(missing)}")
+        got["forecasts"] = fc
+        got["choices"] = final_choices(got, fa["family_b"], noise)
         Path(a.out).write_text(json.dumps(got, indent=1) + "\n")
         return
     from evidence.lm import Policy
@@ -783,8 +943,12 @@ def main(argv: list[str] | None = None) -> None:
         cells = {}
         for f in a.replays:
             r = json.loads(Path(f).read_text())
-            if r["level"] == a.level:
-                cells[(r["optimizer"], r["n"])] = r
+            if r["g"] != 8 or not base_cell(r, a.level):
+                continue  # the trained N cells' own replays: G = 8, the base clip, no dither (R0's filter)
+            key = (r["optimizer"], r["n"])
+            if key in cells:
+                raise ValueError(f"{f}: a second replay for {key}")
+            cells[key] = r
         (out / "path.json").write_text(json.dumps(path_check(observed, cells) | {"runs": observed}, indent=1) + "\n")
         return
     if a.command == "probe":
@@ -854,6 +1018,8 @@ def main(argv: list[str] | None = None) -> None:
         "clip": a.clip,
         "dither": config.get("dither") or 0.0,
         "seed": config["seed"],
+        "task": a.task,
+        "model": a.model,
         "dtype": a.dtype,
         "items": len(items),
         **got,
@@ -868,7 +1034,8 @@ def main(argv: list[str] | None = None) -> None:
     if a.horizon:
         h = rollout(read, b_params, grads[: a.horizon], a.optimizer, a.lr, a.clip, q, start=got["start"])
         result["horizon"] = {"updates": a.horizon, "change": h["change"][-1], "linear": h["linear"][-1]}
-    name = f"replay_{a.optimizer}_k{a.level}_g{config['k']}_n{result['n']}_lr{a.lr:g}_{a.dtype}.json"
+    name = f"replay_{a.optimizer}_k{a.level}_g{config['k']}_n{result['n']}_lr{a.lr:g}_clip{a.clip:g}"
+    name += f"_dither{result['dither']:g}_{a.dtype}.json"  # every key forecasts reads: no replay overwrites another
     (out / name).write_text(json.dumps(result, indent=1) + "\n")
 
 

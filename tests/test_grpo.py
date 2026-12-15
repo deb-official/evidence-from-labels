@@ -114,8 +114,12 @@ def test_the_dither_keeps_the_expected_advantage_and_is_seeded():
 
     adv = torch.tensor([1.0, -1.0, 0.5, 0.0] * 4000)
     g = torch.Generator().manual_seed(7)
-    got = grpo.dithered(adv, 1.0, g)
-    assert set(torch.unique(got / adv.where(adv != 0, torch.ones_like(adv))).tolist()) <= {0.0, 2.0}
-    assert float(got.mean()) == pytest.approx(float(adv.mean()), abs=0.03)
-    again = grpo.dithered(adv, 1.0, torch.Generator().manual_seed(7))
+    got = grpo.dithered(adv, 0.75, g)
+    factor = got / adv.where(adv != 0, torch.ones_like(adv))
+    assert set(torch.unique(factor).tolist()) <= {0.0, 4.0}  # zeroed with chance .75, else times 4
+    assert float((factor[adv != 0] == 0).float().mean()) == pytest.approx(0.75, abs=0.02)
+    assert float(got.mean()) == pytest.approx(float(adv.mean()), abs=0.05)
+    again = grpo.dithered(adv, 0.75, torch.Generator().manual_seed(7))
     assert torch.equal(got, again)
+    with pytest.raises(ValueError, match="zero share"):
+        grpo.dithered(adv, 1.0, g)

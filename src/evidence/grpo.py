@@ -26,10 +26,16 @@ def advantages(rewards: torch.Tensor) -> torch.Tensor:
 
 
 def dithered(adv: torch.Tensor, dither: float, generator: torch.Generator) -> torch.Tensor:
-    """Protocol v3's dither test (round 8): each reply's advantage times 1 + dither·s, s = ±1 at random with equal
-    chance, so the expected step is unchanged and only its noise grows (Xia et al., arXiv 2612.11064)."""
-    signs = torch.randint(0, 2, adv.shape, generator=generator).to(adv) * 2 - 1
-    return adv * (1 + dither * signs)
+    """Protocol v3's dither test (round 8; its law since the code check): each reply's advantage zeroed with chance
+    `dither` (z), else times 1/(1 − z). The multiplier has mean 1, so the expected gradient and SGD's expected step
+    are unchanged, and second moment 1/(1 − z): the noise grows at least that much (more where the group's replies
+    share a component, since the dithered advantages no longer sum to zero in a group). Credited exposure, which
+    counts only the replies whose advantage is kept, forecasts a take-off 1/(1 − z) times later (Xia et al., arXiv
+    2612.11064)."""
+    if not 0 < dither < 1:
+        raise ValueError(f"the dither's zero share must lie in (0, 1), not {dither}")
+    kept = (torch.rand(adv.shape, generator=generator) >= dither).to(adv)
+    return adv * kept / (1 - dither)
 
 
 def update(

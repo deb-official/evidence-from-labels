@@ -461,6 +461,15 @@ def test_sgd_rate_is_the_geometric_mean_of_the_measuring_run_s_rates(tmp_path):
     assert clock.sgd_rate(tmp_path, fa, factors=two[1:])["rate"] == pytest.approx(0.5)
     with pytest.raises(ValueError, match="reason"):
         clock.sgd_rate(tmp_path, fa, factors=[(2.0, "", "2026-12-20")])
+    with pytest.raises(ValueError, match=r"isoformat|Invalid"):
+        clock.sgd_rate(tmp_path, fa, factors=[(2.0, "pilot", "Dec 20")])
+    r0 = [(0.5, "R0: L - D_64 not above 0", f"2026-12-2{i}") for i in range(3)]
+    assert clock.halvings(clock.sgd_rate(tmp_path, fa, factors=r0[:2])) == 2
+    with pytest.raises(ValueError, match="at most 2 times"):  # then the cells run at a quarter
+        clock.sgd_rate(tmp_path, fa, factors=r0)
+    (tmp_path / "config.json").write_text(json.dumps(config | {"dither": 0.75}))
+    with pytest.raises(ValueError, match="dithered"):  # the dither test's measuring run is not the rate's
+        clock.sgd_rate(tmp_path, fa)
     (tmp_path / "config.json").write_text(json.dumps(config | {"lr": 5e-5}))
     with pytest.raises(ValueError, match="not the measuring run"):
         clock.sgd_rate(tmp_path, fa)
@@ -577,6 +586,14 @@ def test_noise_scale_reads_every_measuring_cell(tmp_path):
     assert "log_true" in got["dial_chance_rates"] and "clock_true" not in got["dial_chance_rates"]  # plain log a truth
     with pytest.raises(ValueError, match="missing"):
         clock.noise_scale(folders[:-1], fa)
+    dithered = tmp_path / "dithered"
+    dithered.mkdir()
+    k3_256 = next(f for f in folders if f.name == "m16_8_32")
+    (dithered / "config.json").write_text(
+        json.dumps(json.loads((k3_256 / "config.json").read_text()) | {"dither": 0.75})
+    )
+    with pytest.raises(ValueError, match="dithered"):  # it would stand in for k_3's N = 256 cell
+        clock.noise_scale([f for f in folders if f != k3_256] + [dithered], fa)
     (folders[0] / "noise.json").write_text(json.dumps(exact_summary(-1.0, 2048.0, 64, clock.MEASURE_N64)))  # no signal
     (folders[1] / "noise.json").write_text(json.dumps(exact_summary(-1.0, 2048.0, 256)))
     worse = clock.noise_scale(folders, fa)

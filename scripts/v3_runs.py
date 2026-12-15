@@ -94,9 +94,10 @@ def template() -> str:
     for seed in range(1, 4):  # the rate cross under AdamW at k_3: half the rate (twice cut, round 5); N = 64 at half
         lines.append(run(f"v3_b_lr_half_s{seed}", f"{k3} --k 8 --prompts 32", seed, lr="2.5e-5"))
         lines.append(run(f"v3_b_n64_half_s{seed}", f"{k3} --k 8 --prompts 8", seed, steps=900, lr="2.5e-5"))
-    for seed in range(1, 6):  # the dither test (round 8): N = 256 at k_3, every advantage times 0 or 2 at random
-        lines.append(run(f"v3_b_dither_s{seed}", f"{k3} --k 8 --prompts 32 --dither 1", seed))
-        arm = f"{sgd} --k 8 --prompts 32 --dither 1"
+    for seed in range(1, 6):  # the dither test (round 8): N = 256 at k_3, each advantage zeroed with chance .75,
+        # else times 4 (velocity.DITHER)
+        lines.append(run(f"v3_b_dither_s{seed}", f"{k3} --k 8 --prompts 32 --dither 0.75", seed))
+        arm = f"{sgd} --k 8 --prompts 32 --dither 0.75"
         lines.append(run(f"v3_b_sgd_dither_s{seed}", arm, seed, lr="{sgd_lr}"))
     clipped = f"{k3} --optimizer sgd --clip {{sgd_clip}}"
     for seed in range(1, 4):  # SGD with a clip that binds (round 8): N = 64 and 256, at the clip's rate

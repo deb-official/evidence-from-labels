@@ -108,7 +108,7 @@ def common(ap: argparse.ArgumentParser) -> None:
         "--dither",
         type=float,
         default=None,  # absent from the configs of runs made before it: None reads as 0 and matches them
-        help="each reply's advantage times 1 ± this, the sign at random per reply (protocol v3's dither test)",
+        help="each reply's advantage zeroed with this chance z, else times 1/(1 - z) (protocol v3's dither test)",
     )
     ap.add_argument(
         "--optimizer",
@@ -651,7 +651,7 @@ def main(argv: list[str] | None = None) -> None:
             keep=keep,
             before_step=run.before_step,
             dither=a.dither or 0.0,
-            generator=torch.Generator().manual_seed(a.seed * 1_000_003 + step),  # the same signs on a resumed run
+            generator=torch.Generator().manual_seed(a.seed * 1_000_003 + step),  # the same draws on a resumed run
         )
         updated = time.time()
         if sums is not None:  # "gap" is there only if the batch had a mixed group, so a gradient
@@ -672,7 +672,8 @@ def main(argv: list[str] | None = None) -> None:
             "tokens": round(float(replies.reply_mask.sum(1).float().mean()), 1),
             "cut": round(float((~replies.ended).float().mean()), 4),
             "gap": None,
-            **{k: v if k in ("matched_rate", "grad_sq") else round(v, 4) for k, v in info.items()},  # unrounded
+            # unrounded: the matched rate, |g|^2 and the norm (the binding clip is half the median norm)
+            **{k: v if k in ("matched_rate", "grad_sq", "grad_norm") else round(v, 4) for k, v in info.items()},
             "memory": round(torch.cuda.max_memory_allocated() / 2**30, 1) if torch.cuda.is_available() else None,
         }
         times = {"sampling": sampled - start, "scoring": scored - sampled, "update": updated - scored}

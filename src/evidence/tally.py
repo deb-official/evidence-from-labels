@@ -796,6 +796,8 @@ CALLS = {  # section 1's three calls, each on its own evidence
         "sgd_exposure": "the take-off follows N·p even under plain SGD: refuted",
         "sgd_root": "plain SGD feels N through a root: not predicted",
         "adamw_only": "AdamW does not follow N·p; the SGD arm makes no call",
+        "adamw_steep": "AdamW's replayed steps forecast a take-off at least as steep in N as N·p at N = 64, and the "
+        "runs chose that forecast: AdamW does not feel the batch less steeply than the count",
         "no_call": "no call (BN made no choice)",
     },
     "G": {
@@ -833,11 +835,15 @@ def calls(
     g_cancels: bool | None = None,
     dial_near_np: bool | None = None,
     d2b_description: bool | None = None,
+    r0_sgd: str | None = None,
+    bn_steep: bool = False,
 ) -> dict:
     """Section 1's three calls, each read on its own evidence: N (BN, BN-SGD) is the headline; G (B1, B1-SGD); the
     dial (D2a, D2c; "on time" if D2b is met as well). Round 6: B1's noise form reads "cancels" only if g_cancels
     (noise_scale: both ratios within 1.25 of 1); the dial is a description if dial_near_np; "on time" is not read if
-    d2b_description (D2b's target lacks the noise factor that the corrected clock carries)."""
+    d2b_description (D2b's target lacks the noise factor that the corrected clock carries). Since the code check:
+    bn_steep (BN chose a replay at least as steep as the count at N = 64) gives its own row; r0_sgd is R0's outcome
+    under SGD, and BN-SGD cannot choose its replay when R0 passed (the pooled ρ then merges into flat)."""
     from evidence.clock import SUBLINEAR
 
     if b1_form == "replay":  # round 8: AdamW's replayed G ratios, read as its measured response (not a cancellation:
@@ -850,7 +856,13 @@ def calls(
         n = "sgd_exposure"
     elif bn_sgd == "root":
         n = "sgd_root"
-    elif bn_sgd == "replay":  # R0 added SGD's replay form and BN-SGD chose it: the claim as reworded before the runs
+    elif bn_steep:
+        n = "adamw_steep"
+    elif bn_sgd == "replay":
+        if r0_sgd == "passed":
+            raise ValueError(
+                "BN-SGD chose its replay form though R0 passed under SGD (it merges into flat then)"
+            )  # R0 added SGD's replay form and BN-SGD chose it: the claim as reworded before the runs
         n = "adamw_exposure_reworded" if bn_form == "count" else "supported_reworded"
     elif bn_form == "count":
         n = "adamw_exposure" if bn_sgd == "flat" else "adamw_exposure_only"
@@ -906,10 +918,11 @@ def v3(
     the take-offs at k_3 (G = 8 from family A), with each arm's share of mixed groups over updates 0 to 24. Family C:
     each run's trap share at its W and the same seed's control's at that W, the divergences, C1 (a test only if the
     commit says so) and D3-b. Family D and O4 on the dev quote F1. A cell with no finished run is left out of what
-    needs it. scope: R0 (velocity.scope_check, predictions/velocity.json): AdamW's replayed N forecast is BN-curve's
-    target, and an optimizer in its replay_forms gets the replay's ratios as a fourth N form."""
+    needs it. scope: R0 and the forecasts (velocity scope, predictions/velocity.json): AdamW's replayed N forecast is
+    BN-curve's target, and every family B choice reads its final forms from its "choices" (velocity.final_choices),
+    whose chance tables cover them; without it (development) the first-order forms."""
     from evidence import curve, regime
-    from evidence.velocity import MERGE_FACTOR
+    from evidence.velocity import steep
 
     got = finished(planned, runs, allowed)
     cells = got["cells"]
@@ -1033,7 +1046,10 @@ def v3(
         shares_b = {s: checked_shares(f, a, xs, level, L, cuts) for s, (f, a) in runs_.items()}
         took[cell] = {s: take_off(v, s_max) for s, v in shares_b.items()}
         onset_b[cell] = {s: onset(v) for s, v in shares_b.items()}
-    clipped = {c: {s: clipped_share(f, took[c][s]) for s, (f, _) in r.items()} for c, r in runs_b.items()}
+    clipped = {  # each run's own clip (the binding-clip arm's is not 1.0); unclipped SGD: none
+        c: {s: clipped_share(f, took[c][s], a.clip if a.clip > 0 else math.inf) for s, (f, a) in r.items()}
+        for c, r in runs_b.items()
+    }
     mixed = {c: {s: mixed_early(f) for s, (f, _) in r.items()} for c, r in runs_b.items()}
     mu = {c: float(np.mean(list(v.values()))) if v and None not in v.values() else None for c, v in mixed.items()}
     g_forms = {n: fb[n] for n in ("clock", "count", "flat")}
@@ -1043,47 +1059,42 @@ def v3(
 
     # median is bounded at its own runs' last update (N = 1024 runs 250)
     fcast = (scope or {}).get("forecasts") or {}
+    final = (scope or {}).get("choices") or {}
     confirms: dict = {}
 
-    def with_replay(name: str, opt: str, key: str, forms: Mapping | None) -> Mapping | None:
-        # round 8: the replay's ratios are always a form (velocity.merged: within 1.25 of a first-order form at every
-        # size, they confirm it instead); AdamW's N forms also hold its replayed first-order curve ("curve")
-        if not forms:
-            return forms
-        if name == "BN":
-            curve = ((scope or {}).get("adamw") or {}).get("n_forecast") or {}
-            if curve and None not in curve.values():
-                forms = {**forms, "curve": curve}
-        from evidence.velocity import merged
-
-        got, confirms[name] = merged(dict(forms), (fcast.get(opt) or {}).get(key) or {})
-        return got
+    def with_replay(name: str, forms: Mapping | None) -> Mapping | None:
+        # round 8: the choice's final forms as velocity scope built them (velocity.final_choices: the replay's ratios
+        # always a form unless they confirm a first-order one), so the chance tables cover what is chosen among
+        if name in final:
+            confirms[name] = final[name]["why"]
+            return final[name]["forms"]
+        return forms
 
     dials = {
         "B1": (
             {g: took.get(f"b_g{g}", {}) for g in (2, 8, 16)},
-            with_replay("B1", "adamw", "g", g_adamw),
+            with_replay("B1", g_adamw),
             B_BASE,
             "G",
             {},
         ),
         "BN": (
             {64: took.get("b_n64", {}), 256: took["b_g8"], 1024: took.get("b_n1024", {})},
-            with_replay("BN", "adamw", "n", fb.get("n_forms")),
+            with_replay("BN", fb.get("n_forms")),
             256,
             "N",
             {64: last.get("b_n64", HORIZON), 1024: last.get("b_n1024", HORIZON)},
         ),
         "B1_sgd": (
             {g: took.get(f"b_sgd_g{g}", {}) for g in (2, 8, 16)},
-            with_replay("B1_sgd", "sgd", "g", g_forms),
+            with_replay("B1_sgd", g_forms),
             B_BASE,
             "G",
             {},
         ),
         "BN_sgd": (  # N = 64 and, since round 5, 1024 (250 updates): the bigger batch under SGD
             {64: took.get("b_sgd_n64", {}), 256: took.get("b_sgd_g8", {}), 1024: took.get("b_sgd_n1024", {})},
-            with_replay("BN_sgd", "sgd", "n", fb.get("n_forms")),
+            with_replay("BN_sgd", fb.get("n_forms")),
             256,
             "N",
             {64: last.get("b_sgd_n64", HORIZON), 1024: last.get("b_sgd_n1024", HORIZON)},
@@ -1097,6 +1108,8 @@ def v3(
         t = {size: v for size, v in t.items() if v}
         if forms and base in t and len(t) > 1:
             b_out[name] = b1(t, forms, base=base, key=key, horizon=horizon)
+            if name in final:
+                b_out[name] |= {"why": final[name]["why"], "chances": final[name]["chances"]}
     forecast = ((scope or {}).get("adamw") or {}).get("n_forecast") or {}
     replayed = bool(forecast) and None not in forecast.values() and bool(scope["adamw"].get("n_forecast_tight"))
     if (noise or replayed) and b_out.get("BN"):  # BN-curve: AdamW's N ratios against its first-order forecast, the
@@ -1209,8 +1222,9 @@ def v3(
         for key in ("BM", "BM_onset"):
             if b_out.get(key):
                 b_out[key] = b_out[key] | {"chosen": None, "description": True}
-    if "sgd" in (scope or {}).get("replay_forms", ()):  # round 8: a drag at N = 64 would read as exposure in BM-SGD,
-        # whose clock form has no drag factor; with SGD's replay form added, BM-SGD is a description
+    if "replay" in (final.get("BN_sgd") or {}).get("forms", {}):  # round 8: a drag at N = 64 would read as exposure
+        # in BM-SGD, whose clock form has no drag factor; with R0's pooled drag a BN-SGD form, BM-SGD is a description
+        # (one decision for both, the code check)
         for key in ("BM_sgd", "BM_sgd_onset"):
             if b_out.get(key):
                 b_out[key] = b_out[key] | {"chosen": None, "description": True}
@@ -1223,25 +1237,17 @@ def v3(
         if runs_b.get(c)
     }
     b_out["replay_confirms"] = confirms  # round 8: the first-order form each replay confirmed, if any
-    for opt, top, base in (("adamw", "b_dither", "b_g8"), ("sgd", "b_sgd_dither", "b_sgd_g8")):  # BD (round 8)
-        r = (fcast.get(opt) or {}).get("dither")
-        if took.get(top) and took.get(base) and r:
-            name = "BD" if opt == "adamw" else "BD_sgd"
-            got = b1({1: took[top], 0: took[base]}, {"exposure": {"M1": 1.0}, "replay": {"M1": r}}, 0, "M")
-            if abs(math.log(r)) <= math.log(MERGE_FACTOR):  # the replay forecasts no change: nothing to choose
-                got |= {"chosen": None, "description": True}
-            b_out[name] = got | {"forecast": r}
-    clip_r = ((fcast.get("sgd") or {}).get("clip") or {}).get("N64")
-    if took.get("b_sgd_clip_x8") and took.get("b_sgd_clip_x32") and fb.get("n_forms"):  # BC (round 8)
-        from evidence.velocity import merged
-
-        forms, confirmed = merged(
-            {f: {"N64": v["N64"]} for f, v in fb["n_forms"].items()}, {"N64": clip_r} if clip_r else {}
-        )
-        b_out["BC"] = b1({64: took["b_sgd_clip_x8"], 256: took["b_sgd_clip_x32"]}, forms, 256, "N") | {
-            "replay_confirms": confirmed,
-            "clipped": {c: clipped for c, clipped in b_out["clipped"].items() if "_clip_" in c},
-        }
+    for name, top, base in (("BD", "b_dither", "b_g8"), ("BD_sgd", "b_sgd_dither", "b_sgd_g8")):  # BD (round 8):
+        # exposure (1), credited exposure (1/(1 − z)) and the replay, as velocity.final_choices built them
+        if took.get(top) and took.get(base) and final.get(name):
+            got = b1({1: took[top], 0: took[base]}, final[name]["forms"], 0, "M")
+            b_out[name] = got | {"why": final[name]["why"], "chances": final[name]["chances"]}
+    if took.get("b_sgd_clip_x8") and took.get("b_sgd_clip_x32") and final.get("BC"):  # BC (round 8)
+        got = b1({64: took["b_sgd_clip_x8"], 256: took["b_sgd_clip_x32"]}, final["BC"]["forms"], 256, "N")
+        got |= {"why": final["BC"]["why"], "chances": final["BC"]["chances"]}
+        if final["BC"]["description"]:  # the clipped replay confirms flat: a choice between flat and root on noise
+            got |= {"chosen": None, "description": True}
+        b_out["BC"] = got | {"clipped": {c: v for c, v in b_out["clipped"].items() if "_clip_" in c}}
     absolute = {}  # round 8: absolute take-off times forecast by the replay, against the seed medians (reported)
     for opt, cells_n in (
         ("adamw", {64: "b_n64", 256: "b_g8", 1024: "b_n1024"}),
@@ -1249,15 +1255,19 @@ def v3(
     ):
         for n, cell in cells_n.items():
             want = (((fcast.get(opt) or {}).get("absolute")) or {}).get(f"N{n}")
+            beside = (((fcast.get(opt) or {}).get("absolute_deficit")) or {}).get(f"N{n}")
             seen = [v for v in took.get(cell, {}).values() if v is not None]
             if want and seen:
                 med = float(np.median(seen))
-                absolute[f"{opt}_N{n}"] = {
-                    "forecast": want,
-                    "observed": med,
-                    "within_1.5": abs(math.log(med / want)) <= math.log(1.5),
-                    "within_2": abs(math.log(med / want)) <= math.log(2.0),
-                }
+                row = {"forecast": want, "forecast_deficit": beside, "observed": med}
+                if isinstance(want, str):  # "no take-off": the replay's velocity was not positive
+                    row |= {"censored": not math.isfinite(med)}
+                else:
+                    row |= {
+                        "within_1.5": abs(math.log(med / want)) <= math.log(1.5),
+                        "within_2": abs(math.log(med / want)) <= math.log(2.0),
+                    }
+                absolute[f"{opt}_N{n}"] = row
     b_out["absolute"] = absolute
     if took.get("b_lr_half") or took.get("b_lr_twice"):  # the rate cross: T(rate)/T(5e-5) at k_3, N = 256
         lr_t = {1: took["b_g8"]}
@@ -1301,6 +1311,8 @@ def v3(
         (noise or {}).get("g_cancels"),
         (noise or {}).get("dial_near_np"),
         (noise or {}).get("d2b_description"),
+        r0_sgd=((scope or {}).get("sgd") or {}).get("outcome"),
+        bn_steep=(b_out.get("BN") or {}).get("chosen") == "replay" and steep(final["BN"]["forms"]["replay"]),
     )
 
     # family C (not run in v3 as cut; read if its runs and predictions exist)

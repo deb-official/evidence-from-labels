@@ -1251,6 +1251,18 @@ JACK_Z = 1.895  # the noise scale's interval: 90%, on the log scale, Student's t
 
 
 CLIP_SHARE = 0.5  # the binding clip: this share of the measuring run's median gradient norm
+R0_HALVINGS = 2  # R0's lower-rate branch halves the SGD rate at most this many times (PROTOCOL.md section 4)
+
+
+def halvings(rate_file: dict) -> int:
+    """R0's halvings in force in an sgd_rate.json: its factors of 1/2 whose reason names R0."""
+    return sum(1 for f in rate_file.get("factors", []) if f["factor"] == 0.5 and "R0" in f["reason"])
+
+
+def undithered(folder: object, config: dict) -> None:
+    """Refuse a dithered run where a plain measuring run is wanted (its gradients are noisier: the code check)."""
+    if config.get("dither") not in (None, 0, 0.0):
+        raise ValueError(f"{folder}: a dithered run (dither {config.get('dither')}), not a plain measuring run")
 
 
 def sgd_rate(run: object, family_a: dict, out=None, factors: Sequence[tuple[float, str, str]] = ()) -> dict:
@@ -1258,8 +1270,10 @@ def sgd_rate(run: object, family_a: dict, out=None, factors: Sequence[tuple[floa
     --optimizer sgd --clip 0 --lr 0 --steps SGD_BATCHES, by this code), the geometric mean over its updates of the
     rate that matches AdamW's first step (grpo.matched_rate, logged as matched_rate in steps.jsonl), times every
     factor in force: the pilot's doubling or halving, R0's halvings (PROTOCOL.md sections 4 and 10), each (factor,
-    reason, date), all kept in order. "rate" is the rate in force, which v3_runs and velocity scope read; "matched" the
-    geometric mean itself."""
+    reason, date), all kept in order, the date as YYYY-MM-DD; R0's halvings (a factor of 1/2 whose reason names R0) at
+    most R0_HALVINGS. "rate" is the rate in force, which v3_runs and velocity scope read; "matched" the geometric mean
+    itself. A dithered run is refused."""
+    import datetime
     import json
     from pathlib import Path
 
@@ -1272,6 +1286,7 @@ def sgd_rate(run: object, family_a: dict, out=None, factors: Sequence[tuple[floa
     # has norm lr whatever G, which cancels G too)
     if odd := sorted(k for k, v in want.items() if config.get(k) != v):
         raise ValueError(f"{folder}: not the measuring run ({', '.join(odd)} differ)")
+    undithered(folder, config)
     if config.get("code") != code_id():
         raise ValueError(f"{folder}: made by code {config.get('code')}, not this code ({code_id()})")
     rows = [json.loads(line) for line in (folder / "steps.jsonl").read_text().splitlines() if line]
@@ -1281,6 +1296,10 @@ def sgd_rate(run: object, family_a: dict, out=None, factors: Sequence[tuple[floa
     for f, why, when in factors:
         if f <= 0 or not why or not when:
             raise ValueError(f"a rate factor ({f}) must be positive and carry its reason and its date")
+        datetime.date.fromisoformat(when)  # raises on a date that is not YYYY-MM-DD
+    kept = [{"factor": f, "reason": why, "dated": when} for f, why, when in factors]
+    if halvings({"factors": kept}) > R0_HALVINGS:
+        raise ValueError(f"R0 halves the SGD rate at most {R0_HALVINGS} times; then the cells run at a quarter")
     matched = float(np.exp(np.mean(np.log(rates))))
     rate = matched * math.prod(f for f, _, _ in factors)
     norms = [r["grad_norm"] for r in rows if r.get("grad_norm")]  # updates with a gradient (a mixed group)
@@ -1288,11 +1307,12 @@ def sgd_rate(run: object, family_a: dict, out=None, factors: Sequence[tuple[floa
     result = {
         "rate": rate,
         # the binding-clip arm (round 8): clipped at half the median gradient norm, at twice the rate, so that a typical
-        # clipped step at N = 256 has the unclipped step's size; it binds in most updates at N = 64 and 256
+        # clipped step at N = 256 has the unclipped step's size; it binds in about half the updates at N = 256 and,
+        # where the noise is material, in more at N = 64 (the clipped share is reported per run, with its own clip)
         "clip": clip,
         "clip_rate": rate / CLIP_SHARE if clip else None,
         "matched": matched,
-        "factors": [{"factor": f, "reason": why, "dated": when} for f, why, when in factors],
+        "factors": kept,
         "rates": rates,
         "log_sd": float(np.std(np.log(rates), ddof=1)),
         "provenance": provenance([folder / "config.json", folder / "steps.jsonl"]),
@@ -1418,6 +1438,7 @@ def noise_scale(runs: Sequence, family_a: dict, out=None) -> dict:
         want |= {"clip": 0.0, "steps": measure_steps(config.get("prompts"))}
         if odd := sorted(k for k, v in want.items() if config.get(k) != v):
             raise ValueError(f"{folder}: not a measuring run ({', '.join(odd)} differ)")
+        undithered(folder, config)  # the dithered measuring run is the dither test's, not a noise cell
         cell = (config.get("top_k"), config.get("k"), config.get("prompts"))
         if cell not in want_cells:
             raise ValueError(f"{folder}: cell {cell} is not a measuring cell")
