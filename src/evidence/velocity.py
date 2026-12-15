@@ -499,6 +499,38 @@ def model_reader(policy, b_params: Sequence[torch.nn.Parameter], items: Sequence
     return read
 
 
+def directional_noise(q: Sequence[torch.Tensor], grads: Sequence, n: int) -> dict:
+    """The noise along the probe's gradient (round 12): x_t = q·g_t over a measuring run's updates of n replies, and
+    b_q = n var(x)/mean(x)^2, the replies whose mean gradient moves the probe as much as its noise does (the whole
+    gradient's b counts every direction; only this one delays or hastens the probe). relative_se: the first-order
+    speed's own standard error over its size, from these updates."""
+    x = np.array(
+        [
+            float(sum((a.float() * b.to(a.device, torch.float32)).sum() for a, b in zip(q, fetch(g), strict=True)))
+            for g in grads
+        ]
+    )
+    mean, var = float(x.mean()), float(x.var(ddof=1))
+    return {
+        "updates": len(x),
+        "mean": mean,
+        "var_per_reply": n * var,
+        "b_q": n * var / mean**2 if mean else None,
+        "relative_se": math.sqrt(var / len(x)) / abs(mean) if mean else None,
+    }
+
+
+def pooled_direction(cells: Sequence[tuple[dict, int]]) -> dict | None:
+    """directional_noise over several SGD measuring cells of one level and G: the mean by replies, the noise per reply
+    by updates."""
+    if not cells:
+        return None
+    replies = [d["updates"] * n for d, n in cells]
+    mean = float(np.average([d["mean"] for d, _ in cells], weights=replies))
+    per = float(np.average([d["var_per_reply"] for d, _ in cells], weights=[d["updates"] for d, _ in cells]))
+    return {"b_q": per / mean**2, "relative_se": math.sqrt(per / sum(replies)) / abs(mean)} if mean else None
+
+
 def first_order_velocity(
     q: Sequence[torch.Tensor],
     sums: dict,
@@ -1120,6 +1152,8 @@ def forecasts(
                 for c in [find(opt, n, 8)]
             },
         }
+    cells = [(c["direction"], n) for n in (64, 256, 1024) if (c := find("sgd", n, 8)) and c.get("direction")]
+    out["direction_sgd"] = pooled_direction(cells)
     if item_gaps:
         rate = rates["sgd"]
         plan = {  # cell -> (N, G, what else differs from the base cell)
@@ -1262,20 +1296,29 @@ def absolute_chance(
     seed: int = 20261214,
     forecasts: Sequence[float] | None = None,
     horizons: Sequence[float] = ABSOLUTE_HORIZONS,
+    ns: Sequence[int] = (64, 256, 1024),
     late: float = 1.0,
+    b_q: float | None = None,
+    own_sd: float = 0.0,
 ) -> float:
     """The chance that SGD's absolute times are met: every N cell's seed-median take-off within ABSOLUTE_FACTOR of its
     forecast, each run log-normal about `late` times the forecast with log-SD sd (N = 64, 256 and 1024 at their
     seeds). late 1: the forecasts are right; above 1: they run early by that factor (round 11). forecasts, in
     updates: a run past its cell's horizon is censored, and a censored median does not meet the bar; None leaves the
-    censoring out."""
+    censoring out. Round 12: b_q (directional_noise) adds the batch's noise along the probe, which the replies consumed
+    by the take-off T average: a first passage, inverse Gaussian of mean T and squared coefficient of variation
+    b_q/(N T), so a small N is both noisier and, in the median, earlier (forecasts needed); own_sd, the log-SD of the
+    forecast itself, one draw for the three cells, which share the gaps and, under SGD, the first-order speed."""
     rng = np.random.default_rng(seed)
     ok = np.ones(sims, dtype=bool)
+    off = rng.normal(0, own_sd, sims) if own_sd else 0.0
     for i, s in enumerate(seeds):
         z = math.log(late) + rng.normal(0, sd, (sims, s))
+        if b_q and forecasts is not None:
+            z = z + np.log(rng.wald(1.0, ns[i] * forecasts[i] / b_q, (sims, s)))
         if forecasts is not None:
             z = np.where(z > math.log(horizons[i] / forecasts[i]), np.inf, z)
-        ok &= np.abs(np.median(z, axis=1)) <= math.log(ABSOLUTE_FACTOR)
+        ok &= np.abs(np.median(z, axis=1) - off) <= math.log(ABSOLUTE_FACTOR)
     return float(ok.mean())
 
 
@@ -1418,8 +1461,11 @@ def final_choices(
             "forecasts": [stated[i] for i in on],
             "seeds": [(5, 5, 3)[i] for i in on],
             "horizons": [ABSOLUTE_HORIZONS[i] for i in on],
+            "ns": [(64, 256, 1024)[i] for i in on],
         }
         kept = kept if len(on) >= 2 else None
+
+    direction = fc.get("direction_sgd")
 
     def chance(**kw) -> float | None:
         return absolute_chance(**kept, **kw) if kept else None
@@ -1430,6 +1476,12 @@ def final_choices(
         "cells": [64, 256, 1024],
         "horizons": list(ABSOLUTE_HORIZONS),
         "chance_if_right": {str(sd): chance(sd=sd) for sd in (B_SD, WIDE_SD)},
+        "direction": direction,
+        # round 12: with the batch's noise along the probe and the forecast's own error; sd is what is left to the seeds
+        "chance_with_noise": {
+            str(sd): chance(sd=sd, b_q=direction["b_q"], own_sd=direction["relative_se"]) if direction else None
+            for sd in (B_SD, WIDE_SD)
+        },
         "chance_if_early": {  # round 11: the forecasts early by these factors (the median-gap form may be, by 1.5)
             str(late): {str(sd): chance(sd=sd, late=late) for sd in (B_SD, WIDE_SD)} for late in (1.15, 1.3, 1.5)
         },
@@ -1760,6 +1812,7 @@ def main(argv: list[str] | None = None) -> None:
             str(m): drag(c, ell) for m, c, ell in zip(SHARE_MARKS, path["change"], path["linear"], strict=True)
         },
         "pruning": pruning,
+        "direction": directional_noise(q, grads, config["k"] * config["prompts"]),
         "v1": v1,
         "v1_jackknife": jackknife(v1_jack, v1) | {"values": v1_jack},
         "jackknife": jackknife(got["v_roll_jack"], got["v_roll"]),

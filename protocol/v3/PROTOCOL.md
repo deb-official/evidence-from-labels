@@ -634,6 +634,12 @@ SGD); the rate cross reads half the rate alone.
     (velocity.early_slope; where it falls at or before update 64 it is an observation, and marked so). An uninformed
     forecast, log-uniform over 10, 20 or 40 to 250 updates, meets the 1.5 bar at all three N with chance .11 to .26
     (per-run log-SD .3 or .45, a take-off the same at every N); a right one with .68 to .93.
+    **The call's chances with the noise measured (round 12; velocity.directional_noise, absolute_chance).** Every replay
+    records b_q, the noise scale along the probe's own gradient: replies times the variance over the squared mean of
+    q·g_t. On development it is about 900 replies, against b = 17,878 for the whole gradient. Seed-median chances are
+    given with a first passage of squared coefficient of variation b_q/(N T) at each N and the forecast's own relative
+    error, one draw for the three cells (they share the gaps and SGD's first-order speed, so they are not three
+    independent tests, and the paper says so), beside the chances without them.
     **The calibration, reported (round 12; tally.calibration).** Every SGD cell with a replay of its own is forecast
     the same way (velocity.forecasts' sgd_cells): N, G = 2 and 16, k_m, N = 64 at a quarter of the rate, dropout, ReDit
     and the binding clip. Read: the least-squares slope of log observed on log forecast (if the forecasts span at least

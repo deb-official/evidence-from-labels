@@ -623,6 +623,23 @@ def test_the_absolute_times_chance_counts_the_censoring_and_an_early_forecast():
     assert late < free - 0.1 and velocity.absolute_chance(forecasts=(50, 50, 300)) < 0.35
     assert free > velocity.absolute_chance(late=1.15) > velocity.absolute_chance(late=1.3) > 0.4
     assert velocity.absolute_chance(late=1.5) < 0.2  # a forecast early by the bar itself
+    at = (100, 100, 100)
+    noisy = velocity.absolute_chance(forecasts=at, sd=0.1, b_q=900)
+    assert velocity.absolute_chance(forecasts=at, sd=0.1) > 0.99 > noisy > 0.85
+    assert velocity.absolute_chance(forecasts=at, sd=0.1, b_q=17_878) < 0.3 < noisy  # a forecast lost in the noise
+    assert velocity.absolute_chance(forecasts=at, sd=0.1, b_q=900, own_sd=0.17) < noisy
+    # b_q recovers a known ratio: replies whose gradient along q has mean 1 and variance 50, n of them averaged
+    torch.manual_seed(0)
+    q = [torch.tensor([2.0, 0.0])]
+    grads = [[torch.stack([0.5 + 0.5 * math.sqrt(50 / 64) * torch.randn(()), torch.randn(())])] for _ in range(4000)]
+    got = velocity.directional_noise(q, grads, 64)
+    assert got["b_q"] == pytest.approx(50, rel=0.1) and got["relative_se"] == pytest.approx(
+        math.sqrt(50 / 64 / 4000), rel=0.1
+    )
+    both = velocity.pooled_direction([(got, 64), (got, 64)])
+    assert both["b_q"] == pytest.approx(got["b_q"]) and both["relative_se"] == pytest.approx(
+        got["relative_se"] / 2**0.5
+    )
 
 
 def test_the_replay_reads_each_item_s_margin_beside_its_log_odds(adapted):
