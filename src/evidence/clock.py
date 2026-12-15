@@ -535,7 +535,7 @@ def call_chances(rates: dict | None, family_b: dict | None) -> dict | None:
     out: dict = {"dial": None, "G": None, "N": None}
     if rates is not None:
         out["dial"] = {
-            a: {"supported": r.get("d2a_and_sublinear") or 0.0, "on_time": r.get("d2a_sublinear_and_d2b") or 0.0}
+            a: {"supported": r.get("d2a_and_sublinear") or 0.0, "pace": r.get("d2a_sublinear_and_d2b") or 0.0}
             for a, r in rates.items()
         }
     if g5 and g3:

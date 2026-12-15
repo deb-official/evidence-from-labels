@@ -1003,7 +1003,7 @@ def calls(
             "row": d,
             "called": CALLS["dial"][d],
             "form": d2c,
-            "on_time": bool(d2b_met) if d == "clock" and not d2b_description else None,
+            "pace": bool(d2b_met) if d == "clock" and not d2b_description else None,  # D2b, not the call "when"
             "inputs": [d2a_met, d2c, d2b_met, dial_near_np, d2b_description],
         },
         "when": {"row": w, "called": CALLS["when"][w], "inputs": [when_met]},
@@ -1019,11 +1019,11 @@ def baselines(
 ) -> dict:
     """SGD's absolute times against forecasts that need a run (round 11): observed and forecast take-offs by N. "fit":
     one constant fitted on this setting's own N = 256 cell, and no batch effect (Heckel et al.'s and Mroueh's time,
-    whose step constant is free), scored on the other cells. Carried from the first setting's N = 256 cell, scored on
-    every cell: its updates per unit of the clock's time tau ("carried"), and the same scaled by the SGD rates'
-    ratio, as the first-order step scales ("carried_rate"). Each row: the summed squared log errors of the baseline
-    and of the replay over the cells scored, and whether the replay's is smaller. A censored median is an infinite
-    error; where both are infinite the replay is not better."""
+    whose step constant is free, with every update counted), scored on the other cells. Carried from the first
+    setting's N = 256 cell, scored on every cell: its updates per unit of the clock's time tau ("carried"), and the
+    same scaled by the SGD rates' ratio, as the first-order step scales ("carried_rate"). Each row: the summed squared
+    log errors of the baseline and of the replay over the cells scored, and whether the replay's is smaller. A censored
+    median is an infinite error; where both are infinite the replay is not better."""
 
     def row(times: Mapping[int, float]) -> dict:
         def loss(f: Mapping[int, float]) -> float:
@@ -1472,20 +1472,23 @@ def v3(
                 row["forecast_item"] = own.get("updates")  # each item's own velocity (velocity.item_take_off)
                 if isinstance(want, str):  # "no take-off": the replay's velocity was not positive
                     row |= {"censored": not math.isfinite(med)}
+                    row["as_forecast"] = row["censored"]  # a stall forecast, and the median run did not take off
                 else:
                     row |= {
                         "within_1.5": abs(math.log(med / want)) <= math.log(1.5),
                         "within_2": abs(math.log(med / want)) <= math.log(2.0),
                     }
+                    row["as_forecast"] = row["within_1.5"]
                 absolute[f"{opt}_N{n}"] = row
     b_out["absolute"] = absolute
     judged = (final.get("absolute_sgd") or {}).get(
         "cells", [64, 256, 1024]
     )  # in every setting; met None if one was not run
     rows_sgd = [absolute.get(f"sgd_N{n}") for n in judged]
+    timed_cells = sum(not isinstance(r["forecast"], str) for r in rows_sgd if r)
     b_out["absolute_sgd"] = {  # round 9: a criterion under SGD (each N cell within 1.5); AdamW's reported only
-        "cells": judged,
-        "met": all(r.get("within_1.5") for r in rows_sgd) if all(rows_sgd) else None,
+        "cells": judged,  # a stall that comes true is met, but "when" needs a time forecast in at least two cells
+        "met": all(r["as_forecast"] for r in rows_sgd) if all(rows_sgd) and timed_cells >= 2 else None,
         "chance_if_right": (final.get("absolute_sgd") or {}).get("chance_if_right"),
         "chance_if_early": (final.get("absolute_sgd") or {}).get("chance_if_early"),
     }

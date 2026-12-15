@@ -370,6 +370,20 @@ def test_v3_reads_finished_runs_into_every_family(corpus, tmp_path, monkeypatch)
     assert fb_f["absolute_sgd"]["met"] is None and fb_f["absolute_sgd"]["baselines"] == {}  # N = 1024 not run
     assert fb_f["BR"]["description"] and fb_f["BR"]["direction"] == "slower"  # ReDit's lever, slower here (40 vs 20)
     assert fb_f["absolute"]["sgd_N256"]["forecast"] == "no take-off" and "censored" in fb_f["absolute"]["sgd_N256"]
+    assert fb_f["absolute"]["sgd_N256"]["as_forecast"] == fb_f["absolute"]["sgd_N256"]["censored"]
+    stuck = json.loads(json.dumps(scope))  # a forecast stall is as forecast if the runs stall, missed if they do not
+    stuck["choices"]["absolute_sgd"]["cells"] = [64, 256]
+    absolute = stuck["forecasts"]["sgd"]["absolute"]
+    by_cell = fb_f["absolute"]
+    seen = {n: by_cell[f"sgd_N{n}"]["observed"] for n in (64, 256)}
+    assert all(math.isfinite(v) for v in seen.values())
+
+    def when(at_64, at_256):
+        absolute.update({"N64": at_64, "N256": at_256})
+        return tally.v3(planned, runs, ["c1"], fa, fc, None, noise, stuck)["family_b"]["absolute_sgd"]["met"]
+
+    assert when(seen[64], seen[256]) is True and when(seen[64], 2 * seen[256]) is False
+    assert when(seen[64], "no take-off") is None  # one time only: no call
     c = got["family_c"]
     assert c["divergence"]["r2"][1] <= 10 or c["divergence"]["r2"][1] == INF
     assert "C1" not in c and c["C1_description"]["runs"] == 1 and "family_d" not in got
@@ -412,7 +426,7 @@ def test_the_three_calls_follow_section_1():
     c = tally.calls
     got = c(True, "log", True, "flat", "clock", "root", "flat")
     assert (got["N"]["row"], got["G"]["row"], got["dial"]["row"]) == ("supported", "optimizer_cancels", "clock")
-    assert got["dial"]["on_time"] is True and got["dial"]["form"] == "log"
+    assert got["dial"]["pace"] is True and got["dial"]["form"] == "log"
     assert c(True, "clock", None, "flat", "flat", "flat", "flat")["G"]["row"] == "g_does_not_matter"
     assert c(True, "log", None, "flat", None, "count", "flat")["N"]["row"] == "adamw_exposure"
     assert c(True, "log", None, "flat", None, "flat", "count")["N"]["row"] == "sgd_exposure"
@@ -436,7 +450,7 @@ def test_the_three_calls_follow_section_1():
     assert c(True, "log", None, "noise", None, None, None, g_cancels=False)["G"]["row"] == "noise_sgd_uninformative"
     assert c(True, "log", True, None, None, None, None, dial_near_np=True)["dial"]["row"] == "description"
     late = c(True, "log", True, None, None, None, None, d2b_description=True)["dial"]
-    assert late["row"] == "clock" and late["on_time"] is None  # D2b's target lacks the noise factor
+    assert late["row"] == "clock" and late["pace"] is None  # D2b's target lacks the noise factor
 
 
 def test_round_11_s_calls_the_split_the_coincidence_and_when():

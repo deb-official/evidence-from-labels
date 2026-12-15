@@ -186,7 +186,7 @@ def test_chance_rates_are_low_without_the_dial_and_high_for_the_clock():
     assert at13["d2b"] > 0.9 and at20["d2b"] < at13["d2b"] and got["no_dependence"]["d2b"] < 0.05
     assert got["order_only"]["d2a_log_and_d2b"] <= min(got["order_only"]["d2a_and_log"], got["order_only"]["d2b"])
     calls = clock.call_chances(got, None)
-    assert calls["dial"]["order_only"]["on_time"] == got["order_only"]["d2a_sublinear_and_d2b"]
+    assert calls["dial"]["order_only"]["pace"] == got["order_only"]["d2a_sublinear_and_d2b"]
     assert calls["G"] is None and calls["N"] is None
     assert all(r["d2a_and_log"] <= r["d2a_and_sublinear"] + 1e-12 for r in got.values())
     assert got["no_dependence"]["d2a"] < 0.01 and got["order_only"]["d2a"] < at13["d2a"]

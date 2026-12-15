@@ -457,6 +457,13 @@ def test_the_final_choices_hold_every_form_the_tally_reads_with_tables():
         and "0.3_3seeds" in got["BX"]["chances"]
     )
     assert 0.5 < got["absolute_sgd"]["chance_if_right"]["0.3"] < 1
+    for stalls, judged in ((1, True), (2, False)):  # a forecast stall has no time to miss; one time alone, no call
+        at = [50.0] * (3 - stalls) + ["no take-off"] * stalls
+        stuck = scope | {
+            "forecasts": fc | {"sgd": fc["sgd"] | {"absolute": dict(zip(("N64", "N256", "N1024"), at, strict=True))}}
+        }
+        rate = velocity.final_choices(stuck, fb, None, reduced=True)["absolute_sgd"]["chance_if_right"]["0.3"]
+        assert (rate is not None and rate > got["absolute_sgd"]["chance_if_right"]["0.3"]) if judged else rate is None
     assert got["BN_sgd"]["why"] == "confirms flat" and "replay" not in got["BN_sgd"]["forms"]
     assert set(got["BN"]["forms"]) == {"flat", "root", "count", "curve", "replay"} and velocity.steep(
         got["BN"]["forms"]["replay"]

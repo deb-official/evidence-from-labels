@@ -1039,15 +1039,27 @@ def final_choices(
         }
     out["calls"] = call_chances(out)
     stated = [(sg.get("absolute") or {}).get(f"N{n}") for n in (64, 256, 1024)]
-    times = stated if all(isinstance(t, (int, float)) for t in stated) else None  # else "no take-off", or none read
+    if None in stated:  # a forecast not read: the chance without censoring
+        kept: dict | None = {"forecasts": None}
+    else:  # a cell forecast to stall has no time to miss: the chance is over the others, and "when" needs two
+        on = [i for i, t in enumerate(stated) if not isinstance(t, str)]
+        kept = {
+            "forecasts": [stated[i] for i in on],
+            "seeds": [(5, 5, 3)[i] for i in on],
+            "horizons": [ABSOLUTE_HORIZONS[i] for i in on],
+        }
+        kept = kept if len(on) >= 2 else None
+
+    def chance(**kw) -> float | None:
+        return absolute_chance(**kept, **kw) if kept else None
+
     out["absolute_sgd"] = {  # every setting: N = 64 and 256 at 5 seeds, 1024 at 3 (section 4b from round 10)
         "factor": ABSOLUTE_FACTOR,
         "cells": [64, 256, 1024],
         "horizons": list(ABSOLUTE_HORIZONS),
-        "chance_if_right": {str(sd): absolute_chance(sd=sd, forecasts=times) for sd in (B_SD, WIDE_SD)},
+        "chance_if_right": {str(sd): chance(sd=sd) for sd in (B_SD, WIDE_SD)},
         "chance_if_early": {  # round 11: the forecasts early by these factors (the median-gap form may be, by 1.5)
-            str(late): {str(sd): absolute_chance(sd=sd, forecasts=times, late=late) for sd in (B_SD, WIDE_SD)}
-            for late in (1.15, 1.3, 1.5)
+            str(late): {str(sd): chance(sd=sd, late=late) for sd in (B_SD, WIDE_SD)} for late in (1.15, 1.3, 1.5)
         },
     }
     return out

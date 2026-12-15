@@ -42,7 +42,8 @@ printed beside p at every level and named as the candidate share.
 accounts forecast its sub-linear reading too (section 3, D2c), and 5 seeds cannot part them from the clock.
 - **When** (SGD's absolute take-off times; section 4). "On time" if each of SGD's N cells (64, 256, 1024) has its
   seed-median take-off within 1.5 of the forecast made from the starting model with no fitted constant; "missed"
-  otherwise; no call if a cell's forecast or runs are missing. Every account here needs no fitted constant for a
+  otherwise; no call if a cell's forecast or runs are missing. A cell forecast not to take off (a replayed velocity
+  that is not positive) is as forecast if its seed median is censored; with fewer than two cells given a time, no call. Every account here needs no fitted constant for a
   *ratio* of take-offs, so this call alone puts "no fitted constant" at risk. Read beside it, in every setting: the
   fitted baselines (section 4), which a forecast that deserves the name should beat.
 - **N, the headline** (BN under AdamW, BN-SGD under SGD; section 4). Supported if BN chooses a form less steep than
@@ -57,7 +58,7 @@ accounts forecast its sub-linear reading too (section 3, D2c), and 5 seeds canno
   the call reads "AdamW's response to G is set by its measured noise". Predictable GRPO (arXiv
   2606.30789), where G enters as a noise temperature, predicts flat in G under any optimizer: B1-SGD is the
   head-to-head with it.
-- **The dial, a criterion** (D2a, D2c; D2b for "on time"; D2d per item; family A, section 3). "The clock" if D2c chooses the clock's
+- **The dial, a criterion** (D2a, D2c; D2b for the pace; D2d per item; family A, section 3). "The clock" if D2c chooses the clock's
   class (log, root, or the clock with AdamW's measured noise factor) and D2a is met. A dial near 1/p is called "p enters
   steeply", whatever N says: the dial alone cannot tell an exposure law from a steep p law.
 
@@ -66,7 +67,7 @@ accounts forecast its sub-linear reading too (section 3, D2c), and 5 seeds canno
 | N | BN no choice: no call. BN-SGD count: N·p even under SGD, refuted. BN-SGD root: not predicted. BN any chosen form at or within 1.25 of the count at N = 64 (velocity.steep; a replay or the curve): AdamW not less steep than the count, as its replay forecast. BN-SGD replay (R0's pooled drag; it cannot be chosen when R0 passed): with BN count, AdamW follows N·p and SGD's noise delays take-off as replayed; otherwise **supported, reworded** ("the batch does not enter SGD's mean step; its noise delays take-off by what the replayed steps say"). BN count with BN-SGD flat: AdamW follows N·p, SGD does not. BN count, BN-SGD no choice: AdamW follows N·p, the SGD arm makes no call. BN flat, root, curve or a less steep replay with BN-SGD flat: **supported**; but if AdamW's own N forecast (BN-curve's target) lies within 1.25 of flat at N = 64 and 1024, **supported, no split**: these batches cannot tell the optimizers apart, and the paper does not say that the optimizer decides how the batch is felt (round 11; on the b-curve this is b below about 60; BJ then has little noise to read). The same, BN-SGD no choice: AdamW only. Before all of these: if only one of SGD's N = 64 and 1024 ran and its replayed form lies within 1.25 of the count there, BN-SGD choosing either is **no call between them** (round 11). |
 | When | On time, missed, no call (above). |
 | G | B1 no choice: no call. B1 replay reads as the noise form beyond 1.25 of 1, B1-SGD replay as the clock. B1 noise beyond 1.25 of 1 with B1-SGD clock: AdamW's response set by its noise, **the optimizer decides**; otherwise with that noise form: the SGD arm uninformative. B1 flat, or noise within 1.25, with B1-SGD clock: **the optimizer decides** (AdamW cancels G). The same with B1-SGD flat: G matters under neither. The same otherwise: the SGD arm uninformative. B1 clock: AdamW does not cancel G. B1 count: G follows the count. |
-| Dial | D2c no choice: no call. noise_scale.json's dial_near_np: a description. The clock's class with D2a met: **the clock** (on time if D2b is met, unless D2b is a description, section 3). The clock's class without D2a: ratios off. The N·p class: p enters steeply. Linear. Flat. |
+| Dial | D2c no choice: no call. noise_scale.json's dial_near_np: a description. The clock's class with D2a met: **the clock** (at development's pace if D2b is met, unless D2b is a description, section 3). The clock's class without D2a: ratios off. The N·p class: p enters steeply. Linear. Flat. |
 
 **Why the step stands on p.**
 - The log form comes from the natural-gradient view of the GRPO step (Prop. B in the paper). The expected change of a
@@ -399,7 +400,7 @@ SGD); the rate cross reads half the rate alone.
     no noise form); the matched pair's AdamW ratio and BM's table (below); the retuned N = 64 arm's ratio.
   - D2b's target, 13·τ_k with no gate, carries neither the noise factor nor the gate. Where a level's factor times its
     gate ratio (τ_k over τ_k with no gate) exceeds 2 (noise_scale.json's d2b_factors), D2b would fail by construction
-    under the corrected clock; it is then reported as a description (d2b_description) and "on time" is not read.
+    under the corrected clock; it is then reported as a description (d2b_description) and the pace is not read.
 - **The second-order check, before the lock** (round 6; evidence.velocity, predictions/velocity.json). The N forms
   above are first order in the rate. The step's noise also moves the rewarded log-odds at second order, on average by
   (rate²/2)·tr(HΣ)/N per update under SGD (H the log-odds' curvature, Σ/N the gradient's covariance): a drag that goes
@@ -590,13 +591,16 @@ SGD); the rate cross reads half the rate alone.
     are right in velocity.json (counting the runs censored at the cells' last updates, 450, 450 and 250), and when they run
     early by 1.15, 1.3 and 1.5; within 2 is reported beside. **The baselines** (round 11; tally.baselines), fixed here:
     (a) "fit": the setting's own N = 256 median, taken as the forecast at N = 64 and 1024, which is the time of Heckel et
-    al. and of Mroueh with its free step constant fitted on one run; (b) "carried": in the replication settings, the first
+    al. and of Mroueh with its free step constant fitted on one run and every update counted; (b) "carried": in the replication settings, the first
     setting's updates per unit of the clock's time at N = 256, times the setting's own τ at k_3, for all three cells;
     (c) the same times the ratio of the first setting's SGD rate to this one's. The replay is "better" than a baseline
-    if its summed squared log error over the cells that baseline forecasts is the smaller. On development-like numbers a
+    if its summed squared log error over the cells that baseline forecasts is the smaller. If a setting's own N = 256
+    median is censored it has no (a); if the first setting's is, no setting has (b) or (c). On development-like numbers a
     forecast early by more than about 1.15 loses (a) where the batch does nothing, and the paper says so if it happens.
     If the development forecast of SGD's N = 1024 take-off is beyond 170 updates, b_sgd_n1024 and its replications run to
-    350 updates, with ABSOLUTE_HORIZONS and the run lists changed before the lock. **Under AdamW reported only.**
+    350 updates in all three settings, with ABSOLUTE_HORIZONS and the run lists changed before the lock (the last updates
+    given as 250 for these cells elsewhere in this file then read 350). If the hours for that are not available, the
+    runs keep 250 updates and the chances above, which count the censoring, are quoted with the call. **Under AdamW reported only.**
     **The per-item forecast** (velocity.item_take_off, "absolute_item"): each item crosses at gap_i/v_i, its own gap
     over its own replayed velocity, never if v_i is not positive, and the forecast is the median crossing over the
     same items, which is what the take-off measures (half of the unpaid items paid). One velocity for every item can
@@ -707,12 +711,13 @@ the same locked code (scripts/v3_runs.py's REPLICATIONS names both):
   5 seeds each, 450 updates; N = 1024 (G = 8, 128 items) under both, 3 seeds, 250 updates (round 10); SGD's matched
   cell at k_m (b_sgd_m), 3 seeds; on HateXplain AdamW's dither (b_dither, z as in section 4), 3 seeds (round 10).
   29 runs per setting, 32 on HateXplain.
-- **What is read** (`python -m evidence.tally --setting hatexplain`, or `--setting llama`): BN and BN-SGD at N = 64
+- **What is read** (`python -m evidence.tally --setting hatexplain`, or `--setting llama`, with `--first`, the first
+  setting's tally): BN and BN-SGD at N = 64
   and 1024 on their final forms (velocity.json's choices), BN-curve, and BM-SGD on family_b's matched forms, by
   section 4's rules; the N call by section 1's rule on them; on HateXplain BD and BJ (AdamW's dither, alone and with
-  the batch); and **SGD's absolute times as a criterion over N = 64, 256 and 1024** (round 10; each cell's
+  the batch); and **the call "when" over SGD's N = 64, 256 and 1024** (sections 1 and 4; each cell's
   seed-median take-off within 1.5 of its forecast, with its chance when the forecasts are right in velocity.json's
-  absolute_sgd), AdamW's reported. The paper reports each setting's call as a replication beside the first
+  absolute_sgd), beside all three baselines, the two carried ones from the first setting's tally; AdamW's reported. The paper reports each setting's call as a replication beside the first
   setting's; they are not pooled. G, the rate cross, SGD's dither, the ReDit contrast and the clip are not run in
   these settings.
 
@@ -869,7 +874,7 @@ The paper prints the rates beside each result.
    decides the forms); the rate is not doubled again without reading the ratio again.
    **The development dry run of step 2d** (round 9): development measuring runs at G = 8 with 8, 32 and 128 items
    and the dithered and reward-noise ones, then one replay of 64 updates timed first, then step 2d on them (both
-   optimizers at N = 64 and 256, the dithered run, the reward-noise run, the clipped pair). Printed and recorded
+   optimizers at N = 64, 256 and 1024, which R0 and the N = 1024 forecast need; the dithered run, the reward-noise run, the clipped pair). Printed and recorded
    here: the time per probe read and step 2d's projected hours, b at k_3 (which sets z, section 4), q0 beside
    clock.equal_groups' bound, the share of equal groups among the yes items' groups (equal_yes in steps.jsonl; the
    logged mixed_groups covers the no items too) beside its per-group chance,
