@@ -143,6 +143,12 @@ def common(ap: argparse.ArgumentParser) -> None:
         default=None,  # absent from the configs of runs made before it (v2's): None reads as off and matches them
         help="evaluations along the way decode only the dev subset's yes items, begun as a yes (quote F1 alone)",
     )
+    ap.add_argument(
+        "--sample-rows",
+        type=int,
+        default=None,  # absent from the configs of runs made before it: None reads as one batch and matches them
+        help="sample at most this many of an update's replies at a time (less memory; other draws of the same law)",
+    )
     ap.add_argument("--budget", type=int, default=16000, help="tokens per forward pass in the update (memory only)")
     ap.add_argument("--checkpointing", action="store_true", help="recompute activations in the update (memory only)")
     ap.add_argument(
@@ -610,7 +616,13 @@ def main(argv: list[str] | None = None) -> None:
 
     def update(step: int, batch: list[Item]) -> dict:
         start = time.time()
-        replies = policy.sample([policy.render(messages(x)) for x in batch], a.max_new, n=a.k, generator=run.generator)
+        replies = policy.sample(
+            [policy.render(messages(x)) for x in batch],
+            a.max_new,
+            n=a.k,
+            generator=run.generator,
+            rows=a.sample_rows or 0,
+        )
         sampled = time.time()
         parsed = [[parse(t) for t in ts] for ts in replies.texts]
         q: list[list[float | None]] = [[None] * len(ts) for ts in replies.texts]

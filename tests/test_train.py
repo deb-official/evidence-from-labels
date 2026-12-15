@@ -67,8 +67,8 @@ def scripted(monkeypatch):
     some replies pass the gate, rewards differ within a group, and the adapter learns."""
     real = Policy.sample
 
-    def sample(self, prompts, max_new, n=1, temperature=1.0, generator=None):
-        r = real(self, prompts, max_new, n, temperature, generator)
+    def sample(self, prompts, max_new, n=1, temperature=1.0, generator=None, rows=0):
+        r = real(self, prompts, max_new, n, temperature, generator, rows)
         r.texts = [[f'Verdict: yes\nEvidence: "{("fiebre", "tos")[j % 2]}"' for j in range(n)] for _ in prompts]
         return r
 
@@ -111,8 +111,8 @@ def test_the_new_arms_train(corpus, tokenizer_dir, tmp_path, scripted, monkeypat
     if arm == "answer":  # replies that say yes and no in turn, so that a verdict-only reward differs within a group
         scripted_sample = Policy.sample
 
-        def sample(self, prompts, max_new, n=1, temperature=1.0, generator=None):
-            r = scripted_sample(self, prompts, max_new, n, temperature, generator)
+        def sample(self, prompts, max_new, n=1, temperature=1.0, generator=None, rows=0):
+            r = scripted_sample(self, prompts, max_new, n, temperature, generator, rows)
             r.texts = [[t if j % 2 else "Verdict: no" for j, t in enumerate(ts)] for ts in r.texts]
             return r
 

@@ -291,11 +291,27 @@ class Policy:
         n: int = 1,
         temperature: float = 1.0,
         generator: torch.Generator | None = None,
+        rows: int = 0,
     ) -> Replies:
-        """n replies to each prompt, all in one batch (for training)."""
+        """n replies to each prompt (for training): all in one batch, or, with rows > 0, whole prompts in order, at most
+        `rows` replies at a time (at least one prompt), which bounds the cache's memory. The draws come from one
+        generator in turn, so a different split gives different replies of the same law; a split that holds every
+        prompt is the one batch."""
         ids, att = self.encode(prompts)
+        step = max(1, rows // n) if rows > 0 else len(prompts)
         with self.merged():
-            y, logp = self.decode(ids, att, max_new, n, temperature, generator)
+            if step >= len(prompts):
+                y, logp = self.decode(ids, att, max_new, n, temperature, generator)
+            else:
+                parts = []
+                for i in range(0, len(prompts), step):
+                    a = att[i : i + step]
+                    pad = a.shape[1] - int(a.sum(1).max())  # the padding on the left that this part does not need
+                    parts.append(self.decode(ids[i : i + step, pad:], a[:, pad:], max_new, n, temperature, generator))
+                width = max(y.shape[1] for y, _ in parts)
+                more = [width - y.shape[1] for y, _ in parts]
+                y = torch.cat([F.pad(p[0], (0, k), value=self.stop) for p, k in zip(parts, more, strict=True)])
+                logp = torch.cat([F.pad(p[1], (0, k)) for p, k in zip(parts, more, strict=True)])
         texts, mask, ended = self.texts(y)
         return Replies(
             [texts[j * n : (j + 1) * n] for j in range(len(prompts))],

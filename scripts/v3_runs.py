@@ -34,7 +34,8 @@ REPLICATIONS = {  # section 4b's settings: (its arguments, its runs' name prefix
     "hatexplain": ("--model Qwen3-4B --task hatexplain", "v3hx", True),  # a second dataset (round 9)
     "llama": ("--model Llama-3.1-8B-Instruct --task toxicspans", "v3ll", False),  # a second model (round 10)
 }
-MEMORY = "--checkpointing --budget 32000"  # memory use only
+MEMORY = "--sample-rows 256 --checkpointing --budget 32000"  # memory use only, but that a batch of more than 256
+# replies is sampled in parts: other draws of the same law; a smaller batch is one part, as without the option
 L = 24  # the setting's L (v2's predictions for toxicspans-Qwen3-4B)
 
 

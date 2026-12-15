@@ -860,7 +860,9 @@ The paper prints the rates beside each result.
    and noise-scale refuse all three) (clock.noise_cells: train --arm topk --top-k k --top-words L --k G
    --prompts items --optimizer sgd --clip 0 --lr 0 --steps 64, or 256 with 8 items (clock.measure_steps), --seed 0
    (the adapter the probe uses), --eval-at 0 (the model never moves, so one evaluation), by the code to be locked; no
-   update moves the model).
+   update moves the model). Every training and measuring run samples at most 256 replies at a time (--sample-rows 256:
+   by our estimate one batch of 1024 replies would take most of an H200's memory); the development runs, whose prompts are about
+   five times as long, 64.
    Then `python -m evidence.clock sgd-rate` on k_3's G = 8, 32-item run, written to predictions/sgd_rate.json, and
    `python -m evidence.clock noise-scale` on all of them, written to predictions/noise_scale.json.
 2c. Before 2b, once: a development pilot on CodiEsp, one seed each, 150 updates, unclipped SGD at the rate measured

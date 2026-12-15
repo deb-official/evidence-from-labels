@@ -57,6 +57,23 @@ def test_sampling_is_seeded(policy):
     assert a.texts == b.texts and torch.equal(a.reply, b.reply)
 
 
+def test_sampling_in_parts_keeps_the_log_probabilities_and_one_part_is_the_batch(policy):
+    prompts = chat(policy, [*PROMPTS, "Hola"])
+
+    def draw(rows):
+        return policy.sample(prompts, 8, n=2, generator=torch.Generator().manual_seed(5), rows=rows)
+
+    whole, parts = draw(0), draw(3)  # three replies at a time: one prompt of two
+    assert torch.equal(whole.reply, draw(6).reply) and torch.equal(whole.logp, draw(6).logp)
+    assert (
+        parts.reply.shape[0] == 6
+        and torch.equal(parts.prompt, whole.prompt)
+        and [len(t) for t in parts.texts] == [2] * 3
+    )
+    full = policy.logprobs(parts.prompt, parts.prompt_mask, parts.reply, parts.reply_mask)
+    assert torch.allclose(full, parts.logp[parts.reply_mask], atol=1e-4)  # each part's padding left out, no effect
+
+
 def test_greedy_does_not_depend_on_the_batch(policy):
     prompts = chat(policy, [*PROMPTS, "Hola"])
     together = policy.greedy(prompts, max_new=10, batch=3)
