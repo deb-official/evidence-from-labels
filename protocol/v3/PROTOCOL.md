@@ -655,11 +655,14 @@ SGD); the rate cross reads half the rate alone.
     forecast is at most 1.5, and every cell but one at most lies within a factor of 2; a cell where only one of the two
     is a time counts as a miss. Why it took the place of the three N cells: SGD's expected step does not depend on N,
     so those are three looks at nearly one number, and a guess met them with chance .11 to .26. N = 64, 256 and 1024 are
-    still reported as before, as one look. The bars were set by simulation, before any confirmatory run, on development's forms for rarity and
-    group size and on placeholder ratios for k_m, dropout, reward noise and the clip. With
-    forecast errors of log-SD .15 to .3 shared and .15 to .2 per cell, and runs of log-SD .3 to .45, a right forecast is
-    met with chance .54 to .95; one 1.5 times early with .30 to .42; the frozen speed (3 times late), one number for
-    all cells and the count of rewarded replies each with .01 or less. The setting's own chances go into the predictions
+    still reported as before, as one look. The bars were set by simulation, before any confirmatory run. With a forecast
+    error of .15 per cell they separate well; with development's forecasts and their measured errors (jackknife log
+    standard errors of .25 to .65 per cell, from one measuring run each) a right forecast is met with chance .26 to .54
+    only, one 1.5 times early with .08 to .19, published scaling from the same base with .13 to .33, and the frozen
+    speed, one wait for every cell and the count with .01 or less. Runs do not limit it, the forecast's own error does:
+    without that error the chance is .80 to .998 (runs of log-SD .3). **Open before the lock:** forecasts measured well enough
+    to be judged (the mean gradient pooled over the measuring runs), and these chances drawn again on them; the bars are
+    not widened to make up for a noisy forecast. The setting's own chances go into the predictions
     commit (tally.calibration_chance). In the replication settings, which hold the N cells only, the forecasts do not
     spread and the three N cells within 1.5 stay the reading. Two rivals are scored on the same cells by the root mean
     squared log error: the N = 256 run's time for every cell ("pilot_alone"), and, on the cells it covers, that time
