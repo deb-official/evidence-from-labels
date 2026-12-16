@@ -264,13 +264,23 @@ def look(a: argparse.Namespace) -> None:
     for p in params:
         p.requires_grad_(False)
     probes = chosen(a, "probe")
-    made = {"measured": hashlib.sha256((a.measured / "noise_sums.pt").read_bytes()).hexdigest(), "rate": a.rate}
+    norm = sum(float(mean[i].double().square().sum()) for i in sums["keep"]) ** 0.5
+    rate = a.rate or a.like * sum(mean[i].numel() for i in sums["keep"]) ** 0.5 / norm
+    if a.random:  # a random direction, each matrix as long as the mean gradient's
+        g = torch.Generator().manual_seed(a.seed)
+        for i in sums["keep"]:
+            z = torch.randn(mean[i].shape, generator=g, dtype=torch.float32)
+            mean[i] = z * (mean[i].double().norm().item() / z.double().norm().item())
+    made = {"measured": hashlib.sha256((a.measured / "noise_sums.pt").read_bytes()).hexdigest(), "rate": rate}
+    made |= {"split": hashlib.sha256(a.split.read_bytes()).hexdigest(), "random": a.random, "heat": a.heat}
     parts = push.Parts(a.out, {**made, "n": a.n, "seed": a.seed, "max_new": cfg["max_new"]})
     for at in a.at:
         with torch.no_grad():
             for i in sums["keep"]:
-                params[i].copy_(push.along([mean[i]], a.rate, at, params[i].device)[0].to(params[i].dtype))
-        got = parts.get(f"at {at:g}", lambda at=at: sampled(policy, probes, a.n, cfg["max_new"], a.seed + int(at)))
+                params[i].copy_(push.along([mean[i]], rate, at, params[i].device)[0].to(params[i].dtype))
+        got = parts.get(
+            f"at {at:g}", lambda at=at: sampled(policy, probes, a.n, cfg["max_new"], a.seed + int(at), a.heat)
+        )
         print(f"at {at:g}: share right {sum(sum(x['right']) for x in got) / len(got) / a.n:.4f}", flush=True)
     parts.get("ids", lambda: [r["id"] for r in probes])
 
@@ -319,7 +329,10 @@ def main(argv: list[str] | None = None) -> None:
             p.add_argument("--snapshot-every", type=int, default=10)
         if name == "look":
             p.add_argument("--measured", type=Path, required=True)
-            p.add_argument("--rate", type=float, required=True)
+            p.add_argument("--rate", type=float, help="without it, one update moves as far as AdamW's first at --like")
+            p.add_argument("--like", type=float, default=5e-5)
+            p.add_argument("--random", action="store_true", help="a random direction of the same length")
+            p.add_argument("--heat", type=float, default=1.0, help="the temperature of the replies")
             p.add_argument("--at", type=lambda s: [float(x) for x in s.split(",")], required=True)
             p.add_argument("--n", type=int, default=32)
     a = ap.parse_args(argv)

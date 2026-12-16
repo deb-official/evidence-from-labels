@@ -74,6 +74,13 @@ def test_a_stopped_run_ends_as_a_whole_one_and_the_look_moves(tmp_path, monkeypa
     numeric.main([*args, "--rate", "1", "--at", "0,8", "--n", "4", "--out", str(tmp_path / "look.json")])
     parts = json.loads((tmp_path / "look.json").read_text())["parts"]
     assert parts["ids"] == made["probe"] and len(parts["at 0"]) == len(parts["at 8"]) == 3
+    # without --rate, one update moves as far as AdamW's first step: the rate times each entry's sign
+    numeric.main([*args, "--at", "1", "--n", "2", "--random", "--heat", "1.5", "--out", str(tmp_path / "random.json")])
+    made_with = json.loads((tmp_path / "random.json").read_text())["made_with"]
+    grads = [sums["sum"][i].double() / 4 for i in sums["keep"]]
+    size = sum(float(x.square().sum()) for x in grads) ** 0.5
+    assert made_with["rate"] * size == pytest.approx(5e-5 * sum(x.numel() for x in grads) ** 0.5)
+    assert made_with["random"] and made_with["heat"] == 1.5
 
 
 def test_the_probes_are_problems_never_got_right(tmp_path, monkeypatch):
