@@ -284,3 +284,34 @@ evidence.pilot reads the pilot, so that no choice about its analysis is left for
 scores, into one file, whose sha256 will be given here with the judged forecast's entry. "read" takes that file, refuses any other, checks that the six runs are the ones planned
 (task, model, level, group size, batch, rate, no clipping, three seeds, evaluations 0 to 250) and applies the criteria above: the curve at N = 64 and 256, the pooled clock, and, beside
 them, who flips. The prompts are the 359 named above. Three more count as unpaid under the matrix's candidates and are left out.
+
+## The judged forecast (recorded Wed 2026-12-16 04:38 EST; every pilot job pending)
+**File:** protocol/v3/dev_forecast.json, sha256 `da7a1a390af8b791ea7bafa534c9b9744da6ab97a78ef7f65322c0bf3ca1798d`. It holds each of the 359 prompts' forecast flip time, the simpler rules' times
+and the scores of "who flips". evidence.pilot read takes this file and no other. It comes from the matrix rule on the bent line, with the float32 slopes read at all marks to update 256.
+
+| By update | 4 | 8 | 16 | 32 | 64 | 128 | 250 |
+|---|---|---|---|---|---|---|---|
+| Share flipped, judged forecast | .05 | .09 | .22 | .37 | .45 | .52 | .56 |
+| If the push never grew | .06 | .16 | .36 | .56 | .65 | .69 | .69 |
+| One factor for all prompts | .06 | .10 | .29 | .42 | .53 | .57 | .58 |
+
+- One forecast for N = 64 and N = 256. The clock is judged on the 162 prompts forecast at 4 to 100 updates. The provisional shares above are superseded.
+- **Stable.** Step halved from .2 to .1: curve .003. Coarser marks: at most .042, clock within 1%. The eight replicates against the whole: curve at most .025, clock within 3%.
+  Jackknife standard errors: curve at most .031, clock 3%.
+- **Marks unchanged:** curve within .15 at both N, and the pooled clock within 1.5-fold; beside them, who flips (area at least .80 and above the gap's).
+
+**Chance of passing, simulated** (both parts in the same made-up pilots, three seeds at each N; the spreads between runs and prompts are assumed, from mild to large):
+
+| If the truth were | Supported | Who flips met |
+|---|---|---|
+| the forecast | .73 to .99 | 1.00 |
+| the forecast, 1.25 times later | .64 to .86 | 1.00 |
+| the forecast, 1.5 times later | .48 to .51 | 1.00 |
+| the forecast, 2 times later | .03 to .21 | 1.00 |
+| one factor for all prompts | .58 to .73 | 1.00 |
+| a push that never grows | .01 to .15 | 1.00 |
+| right for half the prompts, unrelated for the rest | .65 to .96 | .01 to .02 |
+| the same times, dealt to prompts at random | .00 | .00 |
+
+So a pass would speak against a forecast off by 2-fold, a push that never grows, and times unrelated to the prompts. It would not tell the matrix from one factor for all prompts, nor rule out
+an error of 1.5-fold; and "supported" without "who flips" could mean that only part of the prompts are forecast.
