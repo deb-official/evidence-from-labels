@@ -110,10 +110,11 @@ def test_take_off_solves_the_coupled_equations():
     assert frozen["updates"] > got["updates"] and frozen["speed_up"] == 1.0 and got["speed_up"] > 1
 
 
-def world(concave, n=300, spread=0.0, noise=0.0, seed=0, sign=0.0, base=0.0):
+def world(concave, n=300, spread=0.0, noise=0.0, seed=0, sign=0.0, base=0.0, swallowed=0.0):
     """A world in parameters whose truth is known: log-odds x0 + h(phi_i . theta), h(z) = concave log(1 + z / concave);
     theta follows the pushes' true gradient, sum b_j h'_j phi_j / n, plus a steady base push. Gives take_off's inputs
-    and each item's true crossing. lr = share = tokens = 1."""
+    and each item's true crossing. lr = share = tokens = 1. swallowed: the model's rounding hides changes near the start
+    from every reading, half of them after so many updates of the line, but not from the gradients."""
     rng = np.random.default_rng(seed)
     x0 = -rng.uniform(1.0, 6.0, n)
     phi = np.concatenate([np.exp(spread * rng.standard_normal((n, 1))), noise * rng.standard_normal((n, 6))], axis=1)
@@ -126,19 +127,28 @@ def world(concave, n=300, spread=0.0, noise=0.0, seed=0, sign=0.0, base=0.0):
     def dh(z):
         return np.where(z > 0, 1 / (1 + np.maximum(z, 0) / concave), 1.0)
 
-    def grad(theta):
+    def seen(theta, ahead):
+        along = float(theta @ ahead / (ahead @ ahead)) if swallowed else 1.0
+        return h(phi @ theta) * along**2 / (along**2 + swallowed**2 + 1e-30)
+
+    def grad(theta, ahead=None):
         z = phi @ theta
-        return phi.T @ (push.push_of(x0 + h(z), 1.0, 8) * dh(z)) / n + still
+        read = h(z) if ahead is None else seen(theta, ahead)
+        return phi.T @ (push.push_of(x0 + read, 1.0, 8) * dh(z)) / n + still
 
     g0 = grad(np.zeros(7))
-    line = np.stack([h(phi @ (m * g0)) for m in push.PATH_AT], axis=1).tolist()
+    line = np.stack([seen(m * g0, g0) for m in push.PATH_AT], axis=1).tolist()
+    exact = np.stack([h(phi @ (m * g0)) for m in push.PATH_AT], axis=1).tolist()
     k, v = phi @ phi.T, phi @ g0
     gram = {"start": np.stack([x0, x0], 1), "ql": k, "ll": k, "q_push": v[None], "l_push": v[None]}
     theta, t, at = np.zeros(7), 0.0, np.full(n, np.inf)
     while t < 600:
-        theta, t = theta + 0.1 * grad(theta), t + 0.1
-        at[np.isinf(at) & (x0 + h(phi @ theta) >= 0)] = t
-    return gram, {"marks": list(push.PATH_AT), "lr": 1.0, "items": line, "margins": line}, at
+        theta, t = theta + 0.1 * grad(theta, g0), t + 0.1
+        at[np.isinf(at) & (x0 + seen(theta, g0) >= 0)] = t
+    path = {"marks": list(push.PATH_AT), "lr": 1.0, "items": line, "margins": line}
+    if swallowed:
+        path["slopes"] = {"marks": list(push.PATH_AT), "lr": 1.0, "items": exact}
+    return gram, path, at
 
 
 def ratio(gram, path, at, rule):
@@ -157,6 +167,23 @@ def test_the_kernel_rule_finds_the_truth_where_items_differ_and_some_go_back():
         w = world(8.0, spread=0.3, noise=0.15, sign=0.2, base=0.005, seed=seed)
         assert (w[0]["q_push"][0] < 0).mean() > 0.1
         assert ratio(*w, "kernel") == pytest.approx(1, abs=0.12)
+
+
+def test_changes_that_the_rounding_hides_still_push():
+    for concave, swallowed in ((8.0, 4.0), (8.0, 8.0), (3.0, 4.0)):
+        gram, path, at = world(concave, swallowed=swallowed)
+        old = {k: v for k, v in path.items() if k != "slopes"}
+        print(concave, swallowed, [ratio(gram, p, at, r) for p in (path, old) for r in ("common", "kernel")])
+        for rule in ("common", "kernel"):
+            assert ratio(gram, path, at, rule) == pytest.approx(1, abs=0.06), (concave, swallowed, rule)
+        assert abs(ratio(gram, old, at, "kernel") - 1) > 0.15
+        # nor does the forecast depend on how finely the line near the start is read
+        thin = [push.PATH_AT.index(m) for m in push.JACK_AT]
+        few = {"marks": list(push.JACK_AT), "lr": 1.0} | {
+            k: np.array(path[k])[:, thin].tolist() for k in ("items", "margins")
+        }
+        few["slopes"] = path["slopes"]
+        assert ratio(gram, few, at, "kernel") == pytest.approx(ratio(gram, path, at, "kernel"), abs=0.05)
 
 
 def test_another_rate_rescales_the_line():
@@ -247,7 +274,7 @@ def test_the_command_runs_whole_on_the_tiny_model(tokenizer_dir, tmp_path, monke
     monkeypatch.setattr(push, "grams", None)  # neither is needed again
     monkeypatch.setattr(push, "refine_items", None)
     push.main(again)
-    assert len(calls) == 10 + (1 + 8 + 2 + 7 + 2) - 5  # every line but the five saved ones
+    assert len(calls) == 10 + (1 + 8 + 2 + 7 + 2 + 3) - 5  # every line but the five saved ones
     assert json.loads((cut / "push_k16.json").read_text()) == got and not (cut / "push_k16.partial.json").exists()
     with pytest.raises(ValueError, match="lr differ"):
         push.main([*args, "--items", str(tmp_path / "items.json"), "--lr", "0.2", "--out", str(cut)])

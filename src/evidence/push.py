@@ -202,6 +202,13 @@ def take_off(
     is multiplied by that ratio (at least 0). If the gradient keeps its direction, "common" is exactly the change of
     time R = sum b_j(S) y_j'(S) / sum b_j(0) y_j'(0), y_j the log-odds on the line.
 
+    Two precisions: the model runs in bfloat16, where a change of the weights too small to move a rounded activation
+    does not show, so that near the start the line reads far less change than there is. The gradients do not lose it: they
+    pass through the rounding. So the slopes that scale the push come from path["slopes"], the same line read in float32
+    (items' log-odds at its own marks), and its slope at the start is the gradients' own, l_push. What is read, the
+    log-odds and the margins, stays the line's in the dtype the model runs in. Without "slopes" the line's own are used,
+    which is right only for a line read without rounding.
+
     rule: "frozen" (no growth), "common" (every item's speed times the prompts' mean push over its start's), "row"
     (the kernel's row means: what a prompt gains depends on the batch's total push only) or "kernel". which: the mean
     gradient's index in gram (0 the pooled one)."""
@@ -232,15 +239,19 @@ def take_off(
             return y if common else u
         return y + (u - v * s) * float(y[up].mean() / (v[up].mean() * s))
 
+    exact = path.get("slopes")
+    sx = np.asarray(exact["items"]) if exact else xs
+    sm = np.asarray(exact["marks"], dtype=float) * exact.get("lr", lr) / lr if exact else marks
+    slope0 = vl if exact else slope_at(sm, sx, 0.0)
     s, b = 0.0, b0
     while t < horizon and np.isinf(crossed).any():
-        slope = slope_at(marks, xs, s)
+        slope = slope_at(sm, sx, s) if s > 0 else slope0
         if common:  # F1's ratio: the gradient along the line over its start's
-            grown = max(float((b * slope).sum() / (b0 * slope_at(marks, xs, 0.0)).sum()), 0.0)
+            grown = max(float((b * slope).sum() / (b0 * slope0).sum()), 0.0)
             s += step * (grown if rule == "common" else 1.0)
             speed_up.append(grown if rule == "common" else 1.0)
         else:
-            bent = max(float(slope[upx].mean() / slope_at(marks, xs, 0.0)[upx].mean()), 0.0)
+            bent = max(float(slope[upx].mean() / slope0[upx].mean()), 0.0)
             dq, dl = bent * (vq + kq @ (b - b0) / n), bent * (vl + kl @ (b - b0) / n)
             uq, ul = uq + step * dq, ul + step * dl
             s = max(float(uq[upq].sum() / vq[upq].sum()), 0.0)
@@ -323,9 +334,10 @@ def main(argv: list[str] | None = None) -> None:
         cells.append(({"block_sum": sums["block_sum"], "keep": sums["keep"]}, updates, n))
     if len(seeds) != 1 or len({tuple(c[0]["keep"]) for c in cells}) != 1:
         raise ValueError("the measuring runs hold different adapters")
+    seed, keep = seeds.pop(), cells[0][0]["keep"]
     policy = Policy.load(resolve(a.model), dtype=getattr(torch, a.dtype))
-    params = [p.requires_grad_(False) for p in policy.add_lora(seed=seeds.pop())]
-    b_params = [params[i] for i in cells[0][0]["keep"]]
+    params = [p.requires_grad_(False) for p in policy.add_lora(seed=seed)]
+    b_params = [params[i] for i in keep]
     render = lambda x: policy.render(messages(x)) + STARTED  # noqa: E731
     items, every = load_items(a.items, a.task, files, a.level, render)
     mean, left_out = pooled_mean(cells), [pooled_mean(cells, [j]) for j in range(BLOCKS)]
@@ -410,6 +422,22 @@ def main(argv: list[str] | None = None) -> None:
         name: parts.get(f"check_{name}", lambda x=x: check(x)) for name, x in (("kept", items), ("all", every))
     }
     lap("the line and its replicates")
+    # the slopes that scale the push, without the rounding (take_off): the pooled line and its halves in float32
+    if a.dtype != "float32":
+        del policy, params, b_params, read
+        torch.cuda.empty_cache()
+        policy = Policy.load(resolve(a.model), dtype=torch.float32)
+        params = [p.requires_grad_(False) for p in policy.add_lora(seed=seed)]
+        read = model_reader(policy, [params[i] for i in keep], items, a.rows)
+        zero = np.array(parts.get("start_float32", lambda: read([torch.zeros_like(params[i]) for i in keep]).tolist()))
+        lines = {"slopes": (mean, PATH_AT)} | {
+            f"slopes_half_{k}": (pooled_mean(cells, range(k, BLOCKS, 2)), JACK_AT) for k in (0, 1)
+        }
+        for name, (m, marks) in lines.items():
+            result[name] = parts.get(
+                name, lambda m=m, marks=marks: read_line(read, m, a.lr, marks, zero, policy.device)
+            )
+            lap(f"float32: {name}")
     target.write_text(json.dumps(result, indent=1) + "\n")
     partial.unlink(missing_ok=True)
 
