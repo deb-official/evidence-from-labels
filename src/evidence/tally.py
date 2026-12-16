@@ -621,7 +621,13 @@ def calibration_chance(
 PROMPT_DRAWS = 2000  # bootstrap draws over the prompts
 
 
-def prompt_times(forecast: Mapping, per_seed: Sequence[Mapping[str, float]], horizon: float, seed: int = 20261215):
+def prompt_times(
+    forecast: Mapping,
+    per_seed: Sequence[Mapping[str, float]],
+    horizon: float,
+    seed: int = 20261215,
+    evals: Sequence[int] | None = None,
+):
     """The take-off forecast prompt by prompt (round 12): velocity.item_take_off's crossing gap_i/v_i against the seed
     median of the first evaluation at which the prompt's greedy quote is paid (first_paid; inf if never), over the
     prompts unpaid at the start in every seed (first_paid 0 leaves a prompt out). Two orderings that need no replay
@@ -663,7 +669,9 @@ def prompt_times(forecast: Mapping, per_seed: Sequence[Mapping[str, float]], hor
     out["within_1.5"] = float(np.mean(err <= math.log(1.5))) if both.any() else None
     out["agree"] = float(np.mean((want <= horizon) == (seen <= horizon)))
     out["stall"] = stall_test(want, by["gap"], seen, horizon, draws)
-    out["curve"] = paid_curve(want, np.array([[u.get(k, math.inf) for k in keys] for u in per_seed]), horizon)
+    each = np.array([[u.get(k, math.inf) for k in keys] for u in per_seed])
+    out["curve"] = paid_curve(want, each, horizon)
+    out["clock"] = clock_factor(want, each, evals) if evals else None  # evals: the runs' evaluation updates
     return out
 
 
@@ -704,6 +712,34 @@ def stall_test(
         "met": bool(low > 0),
         "auc": {"forecast": auc(want), "gap": auc(gap)},
     }
+
+
+CLOCK_BAR, CLOCK_WINDOW = 1.5, (4.0, 100.0)
+
+
+def clock_factor(want: np.ndarray, seen: np.ndarray, evals: Sequence[int]) -> dict | None:
+    """The forecast's clock (round 13): the median over prompts of log(observed flip / forecast flip), as a factor; 1 if
+    the clock is right, 2 if the prompts flip twice as late as forecast. The prompts are chosen by their forecast alone,
+    inside CLOCK_WINDOW, so one that never flipped counts as infinitely late instead of being left out. want: each
+    prompt's forecast; seen: seeds by prompts, the first evaluation at which it was paid (inf if never), read as the
+    geometric middle of the interval since the evaluation before (from 1 if that is 0). None under 10 prompts."""
+    use = (want >= CLOCK_WINDOW[0]) & (want <= CLOCK_WINDOW[1])
+    if use.sum() < 10:
+        return None
+    steps = sorted(evals)
+    middle = {b: math.sqrt(max(a, 1) * b) for a, b in itertools.pairwise(steps)} | {steps[0]: 1.0, math.inf: math.inf}
+    mid = np.array([[middle[t] for t in row] for row in seen[:, use]])
+    log = float(np.median(np.log(np.median(mid, axis=0) / want[use])))
+    return {"prompts": int(use.sum()), "factor": math.exp(log), "log": log}
+
+
+def clock_met(cells: Sequence[dict | None]) -> dict | None:
+    """The timing criterion over the cells of one forecast (under SGD, N = 64 and 256 share theirs): the geometric mean
+    of their clock factors within CLOCK_BAR either way. None if a cell has none."""
+    if not cells or any(c is None for c in cells):
+        return None
+    log = float(np.mean([c["log"] for c in cells]))
+    return {"factor": math.exp(log), "met": abs(log) <= math.log(CLOCK_BAR)}
 
 
 CURVE_BAR = 0.15  # the largest vertical distance between the forecast and the observed share of prompts flipped
@@ -1782,8 +1818,11 @@ def v3(
             item = ((fcast.get(opt) or {}).get(kind) or {}).get(f"N{n}") or {}
             if not item.get("items") or not runs_b.get(cell):
                 continue
-            paid = [first_paid(paid_by_step(f, xs, k3, L)) for _, (f, _) in sorted(runs_b[cell].items())]
-            prompts[f"{opt}_N{n}"] = prompt_times(item, paid, last.get(cell, HORIZON))
+            by_step = [paid_by_step(f, xs, k3, L) for _, (f, _) in sorted(runs_b[cell].items())]
+            evals = sorted(set().union(*by_step))
+            prompts[f"{opt}_N{n}"] = prompt_times(
+                item, [first_paid(x) for x in by_step], last.get(cell, HORIZON), evals=evals
+            )
     b_out["prompts"] = prompts
     judged = (final.get("absolute_sgd") or {}).get(
         "cells", [64, 256, 1024]

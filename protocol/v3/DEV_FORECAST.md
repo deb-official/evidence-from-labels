@@ -143,3 +143,29 @@ What the mark can and cannot tell (simulated, 3 seeds, straight-line paths; the 
 
 So it tests the measured per-prompt speeds and the share that never flips. It is weak on the clock: a twofold error in time often
 passes. It cannot tell the matrix from simpler rules that use the same speeds; nothing about the push's growth may be claimed from it.
+
+## A stricter test of the clock, beside the curve (fixed Tue 2026-12-15 21:55 EST; every pilot job pending, no output folder exists)
+The curve's mark lets a twofold error in time pass too often, so the clock is judged on its own, prompt by prompt (tally.clock_factor).
+
+- **Which prompts:** those the judged forecast puts at 4 to 100 updates (149 with straight lines). They are chosen by the forecast alone, so a
+  prompt that never flips counts as infinitely late and is not left out.
+- **The number:** for each, its observed flip over its forecast one, the observed the median of the 3 seeds, read as the geometric middle
+  of the interval between evaluations in which it fell; then the median over the prompts. 1 is on time, 2 is twice as late.
+- **Criterion:** the geometric mean of the factors at N = 64 and at N = 256 (one forecast serves both under SGD) lies between 1/1.5 and 1.5.
+- The pilot supports the forecast only if the curve's test (above) and this one both pass. Each is reported, and each N's factor too.
+- A flip, here and for the curve: the first evaluation at which the prompt's greedy quote is paid and is still paid at the next one (tally.first_paid).
+
+Chances (simulated with the pilot's evaluations and 3 seeds at each N; straight lines; run and prompt spreads are assumed):
+
+| If this is the truth | Clock error .1, runs .3 | .2, .3 | .3, .45 |
+|---|---|---|---|
+| The forecast | .99 | .92 | .75 |
+| 1.25 times later | .87 | .77 | .66 |
+| 1.5 times later | .49 | .50 | .48 |
+| 2 times later; 2 times earlier | .04; .03 | .10; .10 | .19; .20 |
+| 3 times later | 0 | 0 | .03 |
+| The gap alone with one speed | 0 | 0 | 0 |
+
+The forecast's own clock error, from its jackknife, is .05 in the log; the rest of the assumed error stands for what the method leaves out.
+The prompts that are forecast never to flip do not enter this test (.73 to .99 pass if they all do flip); the curve's test is the one that sees them.
+Like the curve's, it cannot tell the measured matrix from simpler rules on the same speeds: their clocks differ by 1 to 2%.

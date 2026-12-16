@@ -580,8 +580,11 @@ def test_prompt_times_score_the_forecast_prompt_by_prompt_against_the_gap_alone(
     assert forecast["items"]["p0"] is None and forecast["items"]["p1"] == pytest.approx(gap["p1"] / v["p1"])
     true = {k: math.inf if t is None or t > 450 else t for k, t in forecast["items"].items()}
     seeds = [{k: t * math.exp(rng.normal(0, 0.2)) for k, t in true.items()} for _ in range(5)]
+    stepped = [{k: float(math.ceil(t)) if math.isfinite(t) else t for k, t in u.items()} for u in seeds]
+    timed = tally.prompt_times(forecast, stepped, 450, evals=range(2000))
+    assert timed["clock"]["factor"] == pytest.approx(1, abs=0.1)
     got = tally.prompt_times(forecast, seeds, 450)
-    assert got["prompts"] == 80 and got["rho"]["forecast"] > 0.95 and got["met"]
+    assert got["clock"] is None and got["prompts"] == 80 and got["rho"]["forecast"] > 0.95 and got["met"]
     assert got["rho"]["gap"] == pytest.approx(got["rho"]["start"]) and got["over_gap"]["interval"][0] > 0
     assert 1 <= got["median_factor"] < 1.2 and got["within_1.5"] > 0.95 and got["agree"] > 0.95
     by_gap = [{k: 10 * g * math.exp(rng.normal(0, 0.05)) for k, g in gap.items()} for _ in range(5)]
@@ -628,6 +631,23 @@ def test_the_stall_test_knows_a_forecast_from_a_guess():
     never = tally.stall_test(np.full(60, 5.0), np.arange(60.0), seen, 450, draws)
     assert never["precision"] is None and never["youden"] == 0 and not never["met"]
     assert tally.stall_test(want, want, np.full(60, 5.0), 450, draws) is None  # every prompt flipped
+
+
+def test_the_clock_factor_pairs_each_prompt_with_its_own_forecast():
+    evals = [0, *range(1, 401)]
+    want = np.r_[np.linspace(5, 90, 40), 2.0, 300.0, INF]  # the last three are outside the window
+    on_time = np.ceil(np.r_[want[:40], 9, 9, 9])
+    got = tally.clock_factor(want, np.tile(on_time, (3, 1)), evals)
+    assert got["prompts"] == 40 and got["factor"] == pytest.approx(1, abs=0.03)
+    late = tally.clock_factor(want, np.ceil(2 * np.tile(on_time, (3, 1))), evals)
+    assert late["factor"] == pytest.approx(2, abs=0.06)
+    assert tally.clock_met([got, got])["met"] and not tally.clock_met([late, late])["met"]
+    assert tally.clock_met([got, late])["factor"] == pytest.approx(math.sqrt(2), rel=0.03)
+    stuck = np.tile(on_time, (3, 1))
+    stuck[:, :25] = INF  # most of the window's prompts never flip: late without bound, not left out
+    assert tally.clock_factor(want, stuck, evals)["factor"] == INF
+    assert not tally.clock_met([tally.clock_factor(want, stuck, evals)])["met"]
+    assert tally.clock_factor(want[:5], on_time[None, :5], evals) is None and tally.clock_met([None, got]) is None
 
 
 def test_the_paid_curve_is_compared_at_its_quartiles_and_by_its_largest_distance():
