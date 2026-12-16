@@ -223,3 +223,17 @@ Its chances are to be computed with the judged forecast's entry, before any pilo
 **What else this touches.** Every straight-line number in this file that says which prompts never flip (.43 never; the kernel's shares by
 update; the chances of the curve's and the clock's tests; the 149 prompts of the clock's window) assumes that first directions last. The rules stay as they were
 fixed; the judged forecast is the bent line's. Should that line be missing, the straight-line forecast is the one judged, as fixed, and is now expected to do badly.
+
+## The bent line is checked against the replays before its forecast is recorded (fixed Tue 2026-12-15 22:28 EST; the bent line not yet read, every pilot job pending)
+The pooled line and the replays follow the same thing, the starting model's gradients unchanged, so they must agree prompt by prompt. Over the
+unpaid prompts they share, against the N = 1024 replay at update 64 (N = 256's is shown beside it):
+
+| | Two replays against each other (N = 256, 1024) | The line must reach |
+|---|---|---|
+| Correlation of the margins' changes | .97 | .80 |
+| Same direction | .97 | .85 |
+| Crossed or not agrees | .93 | .80 |
+| Largest distance between the shares crossed, updates 8 to 64 | .145 | at most .15 |
+
+- If it agrees, the bent-line forecast is recorded as fixed above. If not, the cause is found first and written here, before any pilot output is opened.
+- It is a check of the line only, and not an independent one: the replays' runs are among those pooled. The replays hold no growth of the push, so they say nothing about that part of the forecast.
