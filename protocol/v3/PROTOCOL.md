@@ -40,7 +40,9 @@ printed beside p at every level and named as the candidate share.
 **Three calls, each on its own evidence** (tally.calls; section 9 gives each its chance table): N, G and, since round
 11, *when* (SGD's absolute times). The dial, a call until round 11, is a criterion read by the same rules: published
 accounts forecast its sub-linear reading too (section 3, D2c), and 5 seeds cannot part them from the clock.
-- **When** (SGD's absolute take-off times; section 4). "On time" if each of SGD's N cells (64, 256, 1024) has its
+- **When** (SGD's absolute take-off times; section 4). Since round 13 the first setting's call is the calibration
+  over every SGD cell with a replay (tally.when_call, calibration_met): "on time" if it is met, "missed" if not. The
+  replication settings hold the N cells only, and read them: "on time" if each of SGD's N cells (64, 256, 1024) has its
   seed-median take-off within 1.5 of the forecast made from the starting model with no fitted constant; "missed"
   otherwise; no call if a cell's forecast or runs are missing. A cell forecast not to take off (a replayed velocity
   that is not positive) is as forecast if its seed median is censored; with fewer than two cells given a time, no call. Every account here needs no fitted constant for a
@@ -659,7 +661,9 @@ SGD); the rate cross reads half the rate alone.
     met with chance .54 to .95; one 1.5 times early with .30 to .42; the frozen speed (3 times late), one number for
     all cells and the count of rewarded replies each with .01 or less. The setting's own chances go into the predictions
     commit (tally.calibration_chance). In the replication settings, which hold the N cells only, the forecasts do not
-    spread and the three N cells within 1.5 stay the reading. Beside it, on the cells it covers, the N = 256 run's time scaled by the published ratios.
+    spread and the three N cells within 1.5 stay the reading. Two rivals are scored on the same cells by the root mean
+    squared log error: the N = 256 run's time for every cell ("pilot_alone"), and, on the cells it covers, that time
+    scaled by published ratios ("pilot_scaled"). Each needs a training run that the forecast does not. Beside it, on the cells it covers, the N = 256 run's time scaled by the published ratios.
     **Prompt by prompt, a criterion (round 12; tally.prompt_times).** Per SGD N cell, each prompt's forecast crossing
     against the seed median of the first evaluation at which its greedy quote is paid, over the prompts unpaid at the start:
     Spearman's correlation, beside that of two orderings with no replay, the gap alone and the starting paid share. Met

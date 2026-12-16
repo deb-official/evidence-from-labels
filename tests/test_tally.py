@@ -605,6 +605,15 @@ def test_the_calibration_passes_a_right_forecast_and_fails_the_rivals():
     assert not tally.calibration_met(0.5, np.zeros(5), 0)
 
 
+def test_when_reads_the_calibration_where_the_cells_spread_and_the_n_cells_elsewhere():
+    cal = {"feedback": {"met": False}, "feedback_shared": {"met": True}}
+    both = {"calibration": cal, "absolute_sgd": {"met": False}}
+    assert tally.when_call(both, "absolute_feedback_shared") is True
+    assert tally.when_call(both, "absolute_feedback") is False
+    assert tally.when_call({"calibration": {"feedback": {"met": None}}, "absolute_sgd": {"met": True}}, None) is True
+    assert tally.when_call({}, None) is None
+
+
 def test_the_stall_test_knows_a_forecast_from_a_guess():
     rng = np.random.default_rng(0)
     draws = [rng.integers(0, 60, 60) for _ in range(400)]

@@ -563,6 +563,7 @@ def calibration(
         "factor": factor,
         "factor_interval": [float(low[1]), float(high[1])],
         "median_factor": float(np.exp(np.median(err))),
+        "rms": float(np.sqrt(np.mean(err**2))),  # of the log error: what the forecast and its rivals are compared on
         "within_1.5": float(np.mean(err <= math.log(1.5))),
         "met": calibration_met(slope, err, len(missed)) if wide else None,
     }
@@ -579,6 +580,14 @@ def calibration_met(slope: float, err: np.ndarray, missed: int) -> bool:
     e = np.sort(np.concatenate([err, np.full(missed, np.inf)]))
     low, high = SLOPE_BAR
     return bool(low <= slope <= high and np.median(e) <= math.log(TYPICAL_BAR) and e[-2] <= math.log(WORST_BAR))
+
+
+def when_call(b_out: Mapping, which: str | None) -> bool | None:
+    """What the call "when" reads (round 13): the calibration over the SGD cells, of the kind the predictions were made
+    with, where its forecasts spread enough for a slope; else (the replication settings) the N cells within 1.5."""
+    kind = {"absolute_feedback_shared": "feedback_shared"}.get(which or "", "feedback")
+    met = ((b_out.get("calibration") or {}).get(kind) or {}).get("met")
+    return met if met is not None else (b_out.get("absolute_sgd") or {}).get("met")
 
 
 def calibration_chance(
@@ -1754,6 +1763,7 @@ def v3(
             kind: calibration({c: v.get(kind) for c, v in sgd_fc.items()}, took) for kind in SGD_KINDS
         } | {
             "pilot_scaled": calibration(rival, took),  # its own cell left out; on these cells the forecasts' too:
+            "pilot_alone": calibration(dict.fromkeys(rival, pilot), took),  # one number for every cell
             "on_its_cells": {kind: calibration({c: sgd_fc[c].get(kind) for c in rival}, took) for kind in SGD_KINDS},
         }
     prompts: dict = {}  # round 12: the same forecasts prompt by prompt, from the saved replies
@@ -1854,7 +1864,7 @@ def v3(
         bn_steep=bn_chosen not in (None, "count") and steep(bn_forms.get(bn_chosen) or {}),
         sgd_coincides=alike(sgd_forms.get("count"), sgd_forms.get("replay"), sgd_keys),
         adamw_flat=alike(target_n, {"N64": 1.0, "N1024": 1.0}, ("N64", "N1024")),
-        when_met=(b_out.get("absolute_sgd") or {}).get("met"),
+        when_met=when_call(b_out, (final.get("absolute_sgd") or {}).get("forecast")),
     )
 
     # family C (not run in v3 as cut; read if its runs and predictions exist)
