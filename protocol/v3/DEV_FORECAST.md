@@ -353,3 +353,17 @@ interval over prompts, and, on the prompts where they disagree, the share each c
 Also under way, and no forecast for the pilot: a reading on the starting model of whether the gradient weakens or turns along the line (the failure named above). It changes nothing in what the pilot must pass.
 
 **How the two rivals are read** (added Wed 2026-12-16 05:44 EST, no pilot output opened): evidence.pilot read takes each with --rival NAME FILE SHA256 and adds "rivals" to its output (pilot.against). What it judges, and how, is unchanged.
+
+## The gradient turns along the line (written Wed 2026-12-16 07:40 EST; some pilot runs are done, none has been opened)
+The reading named above, on the starting model with every candidate reply listed (no training run read). P is the prompts' mean push on the weights. At two points of the line:
+
+| Mark | Size of P over the start's | Its cosine to the start's | A prompt's own gradient: median size, cosine to its start's |
+|---|---|---|---|
+| 16 | 1.05 | .54 | .74, .25 |
+| 32 | .43 | .18 | .61, .08 |
+
+- The meanings were fixed before the job was sent: at marks 16 and 32, a size of at most .6 with a cosine of at least .8 would say that the gradient weakens (the slowing is real); a size of at least .8 with a cosine of at most .6, that it turns (the
+  slowing is, at least in part, a product of following one fixed direction). Mark 16 says it turns; mark 32 says both.
+- **So the judged forecast's main assumption is wrong on development, and this is said before the pilot is opened.** Expected from it: more prompts flip late than the judged forecast says. The judged file and the criteria do not change; if the pilot does
+  not support the forecast, this is the first explanation, and if it does, the forecast was right for a reason other than the one given.
+- The same job goes on to a path that takes the gradient anew at each step (expected training on the listed replies, 20 steps to update 250). If it ends before the pilot is opened it will be recorded here as a further rival; if not, it is exploratory.
