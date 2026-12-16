@@ -456,3 +456,7 @@ running has collapsed; it is still read, and said. No clock or curve is judged: 
 of the line .98, the largest margin on the line of only 2,048 replies' mean gradient .94 (first eighth), the judged forecast .94, the gap .80. Mark 32 was chosen among six after those runs were opened (the others: .72 to .95), so it needs new runs.
 File protocol/v3/dev_who_simple.json, sha256 `4d5610a2cab1e73fae8737158cd1ff229f7b98c44771dbc48d1aab6370d4e9e3`. Predicted for N = 256, each met only if its area is at least .85 and above the gap's with the 95% interval above 0: (a) at32; (b) few_line; (c) few_at32. If (b) or (c) is met, the forecast of who flips costs 2,048 sampled
 replies and not 98,304. The rival it must then meet is a training run of the same cost: who is paid after 8 updates of N = 256, read in the same runs and reported beside.
+
+## Is plain SGD stable at a quarter of the rate? (fixed Wed 2026-12-16 12:24 EST, before the two runs are sent)
+Two development runs like the pilot's, seed 1, N = 64 and N = 256, at rate .25297 (the pilot's over 4), 250 updates. **Stable** if, in both, accuracy is never under .3 for five updates running and the gradient is never exactly 0 for ten updates running.
+If both are stable, plain SGD stays in the study at this rate or below, as a small check of the mechanism. If either is not, it leaves the main study. One seed each cannot show that a collapse is rare. No forecast is judged on them.
