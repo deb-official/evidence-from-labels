@@ -433,3 +433,21 @@ Once every reply of a group earns the same, GRPO's advantages are all 0 and plai
 - **"Who flips" must be read with this:** the prompts that count as flipped are nearly all those that flipped in the first updates. It says that the forecast ranks the earliest flips well. It does not say that it knows who flips within 250 updates of training that works.
 - The share of disagreements that the judged forecast calls rightly is inflated against any rival that forecasts more flips.
 - **What was missed:** no stability check of SGD at this rate was asked for before the pilot. The forecast follows the average path and has no way to see a collapse. The study's SGD runs must not start at this rate before that is settled.
+
+## Who flips under AdamW: exploratory at N = 64, and a test fixed for N = 256 (written Wed 2026-12-16 10:58 EST; no AdamW run at N = 256 has started)
+The three AdamW runs at N = 64 (rate 5e-5, clip 1) trained to the end. Each forecast, all recorded before, read against each run: the area for who flips (paid at two evaluations running) by update 250.
+
+| AdamW, N = 64 | Share flipped | Judged forecast | Gradient taken anew | Bending alone | Starting gap | Kernel fixed at the start |
+|---|---|---|---|---|---|---|
+| Seed 1 | .62 | .93 | .96 | .92 | .79 | .71 |
+| Seed 2 | .58 | .94 | .97 | .95 | .79 | .72 |
+| Seed 3 | .39 | .93 | .93 | .93 | .77 | .70 |
+
+The forecasts were made for plain SGD, and this reading was not planned before the runs were opened. So it is exploratory. It is not touched by the collapse: these runs work, and about half of the prompts flip late.
+
+**The test.** The three AdamW runs at N = 256 (dev_nratio_adamw_x32_s1 to s3, queued in job 12659475) are read once, when all three are done, with tally.who_flips at horizon 250 on the judged prompts, a prompt's time being the median over the seeds:
+1. the judged forecast's area is at least .85;
+2. it is above the starting gap's, with the 95% interval of the difference over prompts above 0;
+3. it is above the fixed kernel's, with the 95% interval above 0.
+**Supported only if all three hold.** Reported beside: each seed alone, the other forecasts, the first push, the ceiling between seeds, the share flipped. If fewer than 10% or more than 90% of the prompts flip, the test is void. A run whose accuracy stays under .3 for five updates
+running has collapsed; it is still read, and said. No clock or curve is judged: the forecast has no time scale for AdamW.
