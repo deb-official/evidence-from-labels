@@ -202,12 +202,12 @@ def take_off(
     is multiplied by that ratio (at least 0). If the gradient keeps its direction, "common" is exactly the change of
     time R = sum b_j(S) y_j'(S) / sum b_j(0) y_j'(0), y_j the log-odds on the line.
 
-    Two precisions: the model runs in bfloat16, where a change of the weights too small to move a rounded activation
-    does not show, so that near the start the line reads far less change than there is. The gradients do not lose it: they
-    pass through the rounding. So the slopes that scale the push come from path["slopes"], the same line read in float32
-    (items' log-odds at its own marks), and its slope at the start is the gradients' own, l_push. What is read, the
-    log-odds and the margins, stays the line's in the dtype the model runs in. Without "slopes" the line's own are used,
-    which is right only for a line read without rounding.
+    Two precisions: the model runs in bfloat16, where a change too small to move a rounded activation does not show, so
+    that near the start the line reads far less change than there is. The gradients do not lose it: they pass through
+    the rounding. So the slopes that scale the push come from path["slopes"], the same line read in float32 (items'
+    log-odds at its own marks), and its slope at the start is the gradients' own, l_push. What is read, the log-odds and
+    the margins, stays the line's in the dtype the model runs in. Without "slopes" the line's own are used, which is
+    right only for a line read without rounding.
 
     rule: "frozen" (no growth), "common" (every item's speed times the prompts' mean push over its start's), "row"
     (the kernel's row means: what a prompt gains depends on the batch's total push only) or "kernel". which: the mean
