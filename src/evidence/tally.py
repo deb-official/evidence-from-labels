@@ -657,6 +657,54 @@ def direction(
     }
 
 
+def who_flips(
+    scores: Mapping[str, Mapping[str, float]],
+    per_seed: Sequence[Mapping[str, float]],
+    horizon: float,
+    seed: int = 20261215,
+) -> dict | None:
+    """Who ever flips, by several scores read before training (higher: likelier to flip). Over the prompts every score
+    covers that are unpaid at the start in every seed; flipped: the seeds' median first paid update is within
+    horizon. Per score the area under the ROC curve (ties half); "over": the first score's area less each rival's, with
+    its 95% interval over bootstrap draws of the prompts. "ceiling": one seed's flips against the median of the others'
+    times, on average: what another run of the same training would tell. None if every prompt flipped, or none."""
+    keys = sorted(
+        k for k in set.intersection(*(set(s) for s in scores.values())) if all(u.get(k, math.inf) > 0 for u in per_seed)
+    )
+    if not keys or not per_seed:
+        return None
+    seen = np.array([[u.get(k, math.inf) for k in keys] for u in per_seed])
+
+    def auc(x: np.ndarray, y: np.ndarray) -> float | None:
+        if y.all() or not y.any():
+            return None
+        a, b = x[y][:, None], x[~y][None]
+        return float(((a > b) + 0.5 * (a == b)).mean())
+
+    flipped = np.median(seen, 0) <= horizon
+    if flipped.all() or not flipped.any():
+        return None
+    by = {name: np.array([s[k] for k in keys], dtype=float) for name, s in scores.items()}
+    got = {name: auc(x, flipped) for name, x in by.items()}
+    rng, first = np.random.default_rng(seed), next(iter(by))
+    draws = [rng.integers(0, len(keys), len(keys)) for _ in range(PROMPT_DRAWS)]
+    draws = [d for d in draws if 0 < flipped[d].sum() < len(d)]
+    base, over = [auc(by[first][d], flipped[d]) for d in draws], {}
+    for name in list(by)[1:]:
+        diff = [a - auc(by[name][d], flipped[d]) for a, d in zip(base, draws, strict=True)]
+        low, high = np.quantile(diff, [0.025, 0.975])
+        over[name] = {"difference": got[first] - got[name], "interval": [float(low), float(high)]}
+    again = [auc(-np.median(np.delete(seen, i, 0), 0), seen[i] <= horizon) for i in range(len(seen)) if len(seen) > 1]
+    again = [a for a in again if a is not None]
+    return {
+        "prompts": len(keys),
+        "flipped": float(flipped.mean()),
+        "auc": got,
+        "over": over,
+        "ceiling": float(np.mean(again)) if again else None,
+    }
+
+
 def prompt_times(
     forecast: Mapping,
     per_seed: Sequence[Mapping[str, float]],

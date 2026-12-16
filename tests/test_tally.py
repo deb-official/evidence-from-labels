@@ -710,3 +710,16 @@ def test_direction_tells_who_flips_from_who_does_not():
     assert r["auc_gap"] == 0.25  # of a-c, a-d, b-c, b-d only a's gap is below d's
     assert not tally.direction({k: -v for k, v in speeds.items()}, gaps, seeds, 250)["met"]
     assert tally.direction(speeds, gaps, seeds, 2) is None
+
+
+def test_who_flips_sets_the_forecast_against_its_rivals():
+    rng = np.random.default_rng(0)
+    keys = [f"p{i}" for i in range(60)]
+    time = dict(zip(keys, np.where(rng.random(60) < 0.4, math.inf, rng.uniform(5, 200, 60)), strict=True))
+    seeds = [{k: t * f for k, t in time.items()} for f in (1.0, 1.2, 0.9)]
+    good = {k: 0.0 if math.isinf(t) else 1 / t for k, t in time.items()}
+    noise = dict(zip(keys, rng.normal(size=60), strict=True))
+    r = tally.who_flips({"forecast": good, "gap": noise}, seeds, 250)
+    assert r["auc"]["forecast"] == 1 and r["ceiling"] == 1 and 0.2 < r["auc"]["gap"] < 0.8
+    assert r["over"]["gap"]["interval"][0] > 0 and r["prompts"] == 60
+    assert tally.who_flips({"forecast": good}, seeds, 1) is None

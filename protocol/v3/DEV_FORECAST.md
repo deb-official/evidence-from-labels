@@ -237,3 +237,16 @@ unpaid prompts they share, against the N = 1024 replay at update 64 (N = 256's i
 
 - If it agrees, the bent-line forecast is recorded as fixed above. If not, the cause is found first and written here, before any pilot output is opened.
 - It is a check of the line only, and not an independent one: the replays' runs are among those pooled. The replays hold no growth of the push, so they say nothing about that part of the forecast.
+
+## Who flips: the rivals read beside the judged forecast (fixed Tue 2026-12-15 22:44 EST; the bent line not yet read, every pilot job pending)
+Reported, not part of what the pilot must pass. tally.who_flips gives each score's area under the ROC curve for flipped within 250 updates or not, at
+N = 64 and N = 256 under SGD, and the judged forecast's area less each rival's with a 95% interval over prompts. All are read before training:
+
+1. the judged forecast: 1/(its flip time) if within 250 updates, else 0;
+2. the starting gap (smaller is likelier), and 3. the starting log-odds of a paid reply (the pass rate among passing replies);
+4. the first push: the margin's measured speed at the start (the prediction withdrawn above), and 5. that speed over the gap;
+6. the prompt's push on itself alone: the matrix's diagonal times its own starting push;
+7. the judged forecast with the push never growing: the bent line by itself.
+
+As a ceiling, one seed's flips are ranked by the other seeds' times. The case that tells 1 from 4 is the prompts that start backwards: the same
+areas are given over them alone. If 7 does as well as 1, the growth of the push adds nothing to who flips, and the paper will say so.
