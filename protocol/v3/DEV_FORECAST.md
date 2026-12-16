@@ -474,3 +474,10 @@ The exact look on those prompts (opened runs, exploratory): 318 of the 359, 55% 
 ## The look against a real short run of the same cost (exploratory; read Wed 2026-12-16 14:17 EST, scoring written before the short runs' margins existed)
 Six short AdamW runs of 2,048 replies, seeds 4 to 6 (32 updates of 64 replies, or 8 of 256), their margins on the same 359 prompts; outcome: who is solved by 250 in the opened runs at N = 64. The short run's step size was tuned on these very outcomes, in its favour; the look keeps mark 32.
 Areas: the look .96. The short runs .88, .81, .94 (updates of 64) and .85, .83, .89 (updates of 256). The look is above five of the six with the 95% interval over prompts above 0; against the best it is .016 above (-.009 to .039). Three short runs averaged, at three times the cost: .92 and .88.
+
+## Verdict: who flips under AdamW at N = 256: SUPPORTED (read once, by job 12660867, when the third run was done; written Wed 2026-12-16 15:07 EST)
+adamw_read.json, sha256 `30bbcfa10d5b95fd6d89f4523873c5ae90f0585a739e9bfab3b588af3d9e0e0e`. 356 prompts read, 65% solved by update 250; no run collapsed.
+1. Area .917, at least .85: met. 2. Above the gap's (.799) by .117 (.065 to .171): met. 3. Above the fixed kernel's (.702) by .215 (.163 to .268): met. Each seed alone: .909, .900, .910.
+Secondary, all three met: at32 .982; few_line .948; few_at32 (one look, 2,048 replies) .966, above the gap by .167 (.117 to .218) and above who is already paid after 8 updates of the same runs (.824) by .142 (.099 to .188).
+Beside: the ceiling between seeds .963. **The judged forecast is not the best one:** the line with no growth in it scores .972, above it by .056 (.031 to .082), and retaken .971. The growth model that the timing forecast needs makes the ranking worse; the single look is simpler and better.
+Not shown by this: other models, tasks, rewards or learning rates; when or how many; prompts that are trained on. Same model, task, prompts and reward as the runs the single look was chosen on; the seeds' runs and the batch size are new.
