@@ -278,3 +278,9 @@ All medians of the matrix, row and one-factor rules written above this section (
 
 **One thing the forecast leaves out:** batch noise makes the weights move further at small N, so less is hidden by rounding there: at update 8 the N = 64 replay has moved by 9.0 on average,
 the N = 1024 one by 2.2. One forecast serves both N, as fixed, so at N = 64 the first flips may come earlier than forecast.
+
+## The judge is written down too (fixed Wed 2026-12-16 02:17 EST; every pilot job pending)
+evidence.pilot reads the pilot, so that no choice about its analysis is left for after it is opened. "forecast" freezes the judged forecast prompt by prompt, with the simpler rules and
+scores, into one file, whose sha256 will be given here with the judged forecast's entry. "read" takes that file, refuses any other, checks that the six runs are the ones planned
+(task, model, level, group size, batch, rate, no clipping, three seeds, evaluations 0 to 250) and applies the criteria above: the curve at N = 64 and 256, the pooled clock, and, beside
+them, who flips. The prompts are the 359 named above. Three more count as unpaid under the matrix's candidates and are left out.
