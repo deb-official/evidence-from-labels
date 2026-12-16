@@ -91,3 +91,23 @@ push, as the forecast assumes, R must count them. Same replays, same single spee
   think it is the right reading of our own assumption; the pilot's runs can tell the two apart.
 - The paid prompts' own path has not been replayed; a measurement with it, and with how much each prompt's push moves each
   other one (evidence.push), is queued. If it comes back before the pilot it gets its own entry.
+
+## The prompts' push on each other, measured; straight-line paths (written Tue 2026-12-15 21:45 EST; preliminary, exploratory; every pilot job pending)
+evidence.push on the three measuring runs together (49,152 replies; pooled mean gradient), 427 prompts, each prompt's gradients taken at the start. The
+line's bend is still being measured, so margins here move in straight lines. Under SGD this is one forecast for every N.
+
+| Growth rule (push.take_off) | Median take-off | Its eight jackknife replicates |
+|---|---|---|
+| None (the first gradient never changes) | 35.4 | not computed |
+| One factor, the batch's mean push | 50.7 | 47.2 to 56.4 |
+| The measured matrix's row means | 47.0 | not computed |
+| **The measured matrix** | **46.6** | 41.3 to 53.7 |
+
+- The matrix holds nothing fitted. Summed over the prompts' starting pushes it gives each prompt's first-order speed with a
+  correlation of .92 to the speed measured from the gradients, and 73% of its mean (the rest: the base reward and prompts outside the probe).
+- The prompts differ far more than one shared speed allows: 39% of the unpaid prompts are not closing their gap at the start,
+  38% of the pairs push against each other, and the best rank-one matrix holds 57% of the squared entries.
+- The total push falls over the forecast run (to .47 of its start at the median take-off): the prompts already paid saturate. The entries
+  before the last section have it growing about fourfold, since they left those prompts out; the last section had it doubling.
+- Forecast shares of the unpaid prompts flipped by updates 16, 32, 64, 128, 256 and 900: .38, .46, .52, .55, .56, .57. So 43% are
+  forecast not to flip at all, and the median lies on a flat stretch of the curve: a small error in the share moves it a lot.
