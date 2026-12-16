@@ -93,3 +93,5 @@ def test_the_probes_are_problems_never_got_right(tmp_path, monkeypatch):
     assert not set(got["probe"]) & set(got["train"])
     with pytest.raises(ValueError, match="only 4"):
         numeric.main([*made, "5"])
+    with pytest.raises(ValueError, match="only 0"):  # the tiny model never gives a final answer
+        numeric.main([*made, "1", "--answered", "0.5"])

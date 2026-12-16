@@ -101,12 +101,18 @@ def sampled(policy: Policy, rows: Sequence[dict], n: int, max_new: int, seed: in
     return out
 
 
-def never(path: Path, problems: str) -> set[str]:
-    """The problems that a rates file's replies never got right."""
+def never(path: Path, problems: str, answered: float = 0.0) -> set[str]:
+    """The problems that a rates file's replies never got right; answered: only those where at least this share of the
+    replies gave a final answer, so that replies cut off at the limit do not pass for failures."""
     got = json.loads(path.read_text())
     if got["made_with"]["problems"] != problems:
         raise ValueError(f"{path} was made from another problems file")
-    return {i for part in got["parts"].values() for i, x in part.items() if not any(x["right"])}
+    return {
+        i
+        for part in got["parts"].values()
+        for i, x in part.items()
+        if not any(x["right"]) and sum(x["answered"]) >= answered * len(x["answered"])
+    }
 
 
 def split(a: argparse.Namespace) -> None:
@@ -115,7 +121,7 @@ def split(a: argparse.Namespace) -> None:
     may = {r["id"] for r in rows}
     digest = hashlib.sha256(a.problems.read_bytes()).hexdigest()
     if a.rates:
-        may = never(a.rates, digest)
+        may = never(a.rates, digest, a.answered)
     probe = [r["id"] for r in rows if r["id"] in may][: a.probes]
     if len(probe) < a.probes:
         raise ValueError(f"only {len(probe)} problems can be probes, not {a.probes}")
@@ -287,6 +293,7 @@ def main(argv: list[str] | None = None) -> None:
         if name == "split":
             p.add_argument("--probes", type=int, default=400)
             p.add_argument("--rates", type=Path)
+            p.add_argument("--answered", type=float, default=0.0)
         if name in ("rates", "train"):
             p.add_argument("--model", required=True)
             p.add_argument("--tiny", action="store_true")
