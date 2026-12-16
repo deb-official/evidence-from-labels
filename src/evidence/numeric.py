@@ -3,7 +3,9 @@
 A problem's rewarded replies cannot be listed, so the forecast of which failed problems training will solve reads them
 by sampling: the weights move along the starting model's mean gradient (push.along) and the moved model answers.
 
-  split    the probe problems (not trained on) and the training problems, drawn from a seed
+  rates    n replies to each of some problems from the starting model
+  split    the probe problems (not trained on) and the training problems, drawn from a seed; with --rates, the probes
+           are problems that the starting model got wrong every time
   train    GRPO with reward 1 for the right answer, the greedy replies to the probes saved at each evaluation; with
            --lr 0 the model never moves and the mean gradient is saved instead (grpo.GradSums)
   look     replies to the probes from the model moved --at updates of --rate along a saved mean gradient
@@ -101,8 +103,39 @@ def sampled(policy: Policy, rows: Sequence[dict], n: int, max_new: int, seed: in
 def split(a: argparse.Namespace) -> None:
     rows = read(a.problems)
     random.Random(f"split/{a.seed}").shuffle(rows)
-    made = {"probe": [r["id"] for r in rows[: a.probes]], "train": [r["id"] for r in rows[a.probes :]]}
-    save(a.out, {"problems": hashlib.sha256(a.problems.read_bytes()).hexdigest(), "seed": a.seed, **made})
+    may = {r["id"] for r in rows}
+    digest = hashlib.sha256(a.problems.read_bytes()).hexdigest()
+    if a.rates:
+        got = json.loads(a.rates.read_text())
+        if got["made_with"]["problems"] != digest:
+            raise ValueError(f"{a.rates} was made from another problems file")
+        may = {i for part in got["parts"].values() for i, x in part.items() if not any(x["right"])}
+    probe = [r["id"] for r in rows if r["id"] in may][: a.probes]
+    if len(probe) < a.probes:
+        raise ValueError(f"only {len(probe)} problems can be probes, not {a.probes}")
+    held = set(probe)
+    save(
+        a.out,
+        {"problems": digest, "seed": a.seed, "probe": probe, "train": [r["id"] for r in rows if r["id"] not in held]},
+    )
+
+
+def rates(a: argparse.Namespace) -> None:
+    rows = read(a.problems)
+    random.Random(f"rates/{a.seed}").shuffle(rows)
+    rows = rows[: a.first] if a.first else rows
+    policy = Policy.load(resolve(a.model), tiny=a.tiny)
+    made = {"problems": hashlib.sha256(a.problems.read_bytes()).hexdigest(), "model": a.model, "seed": a.seed}
+    parts = push.Parts(a.out, {**made, "n": a.n, "max_new": a.max_new, "first": a.first})
+    for i in range(0, len(rows), a.part):  # saved part by part, so that a job cut off goes on
+        some = rows[i : i + a.part]
+
+        def one(some=some, i=i) -> dict:
+            got = sampled(policy, some, a.n, a.max_new, a.seed * 1_000_003 + i)
+            return {r["id"]: x for r, x in zip(some, got, strict=True)}
+
+        got = parts.get(f"from {i}", one)
+        print(f"from {i}: never right {sum(not any(x['right']) for x in got.values()) / len(got):.3f}", flush=True)
 
 
 def chosen(a: argparse.Namespace, part: str) -> list[dict]:
@@ -233,25 +266,33 @@ def main(argv: list[str] | None = None) -> None:
     def numbers(s: str) -> list[int]:
         return sorted({int(x) for x in s.split(",")})
 
-    for name, run in (("split", split), ("train", train), ("look", look)):
+    for name, run in (("rates", rates), ("split", split), ("train", train), ("look", look)):
         p = sub.add_parser(name)
         p.set_defaults(run=run)
         p.add_argument("--problems", type=Path, required=True)
         p.add_argument("--out", type=Path, required=True)
         p.add_argument("--seed", type=int, default=0)
-        if name != "split":
+        if name in ("train", "look"):
             p.add_argument("--split", type=Path, required=True)
         if name == "split":
             p.add_argument("--probes", type=int, default=400)
-        if name == "train":
+            p.add_argument("--rates", type=Path)
+        if name in ("rates", "train"):
             p.add_argument("--model", required=True)
             p.add_argument("--tiny", action="store_true")
+            p.add_argument("--max-new", type=int, default=768)
+        if name == "rates":
+            p.add_argument("--n", type=int, default=64)
+            p.add_argument(
+                "--first", type=int, default=0, help="only so many problems, in an order drawn from the seed"
+            )
+            p.add_argument("--part", type=int, default=100)
+        if name == "train":
             p.add_argument("--k", type=int, default=8)
             p.add_argument("--prompts", type=int, default=32)
             p.add_argument("--steps", type=int, default=250)
             p.add_argument("--lr", type=float, default=5e-5)
             p.add_argument("--clip", type=float, default=1.0)
-            p.add_argument("--max-new", type=int, default=512)
             p.add_argument("--eval-at", type=numbers, default=[0])
             p.add_argument("--eval-batch", type=int, default=128)
             p.add_argument("--sample-rows", type=int, default=128)

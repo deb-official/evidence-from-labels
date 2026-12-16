@@ -74,3 +74,19 @@ def test_a_stopped_run_ends_as_a_whole_one_and_the_look_moves(tmp_path, monkeypa
     numeric.main([*args, "--rate", "1", "--at", "0,8", "--n", "4", "--out", str(tmp_path / "look.json")])
     parts = json.loads((tmp_path / "look.json").read_text())["parts"]
     assert parts["ids"] == made["probe"] and len(parts["at 0"]) == len(parts["at 8"]) == 3
+
+
+def test_the_probes_are_problems_never_got_right(tmp_path, monkeypatch):
+    rows = [{"id": str(i), "problem": f"What is {i} + 1?", "answer": i + 1} for i in range(8)]
+    data, out, plan = tmp_path / "p.jsonl", tmp_path / "rates.json", tmp_path / "split.json"
+    data.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    monkeypatch.setattr(numeric, "right", lambda text, answer: answer > 4)
+    args = ["rates", "--problems", str(data), "--model", "Qwen3-4B", "--tiny", "--n", "2", "--max-new", "4"]
+    numeric.main([*args, "--part", "3", "--out", str(out)])
+    made = ["split", "--problems", str(data), "--rates", str(out), "--out", str(plan), "--probes"]
+    numeric.main([*made, "3"])
+    got = json.loads(plan.read_text())
+    assert set(got["probe"]) < {"0", "1", "2", "3"} and len(got["train"]) == 5
+    assert not set(got["probe"]) & set(got["train"])
+    with pytest.raises(ValueError, match="only 4"):
+        numeric.main([*made, "5"])
