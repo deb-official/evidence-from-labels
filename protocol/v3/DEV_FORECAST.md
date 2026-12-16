@@ -206,3 +206,20 @@ Chances at one N (simulated, 3 seeds; run and prompt spreads assumed, two settin
 | All unrelated; the gap alone decides | 0 |
 
 It says who flips and not when, and any rule on the same starting speeds predicts it equally well.
+
+## The first push's direction does not last: the prediction above is withdrawn (written Tue 2026-12-15 22:26 EST; every pilot job pending, the bent line not yet read)
+The section "Who ever flips" was fixed from straight lines only. Development's replays, read along their path after it was written, contradict it:
+
+- They follow the updates of the lr-0 runs, whose gradients are all the starting model's, for 64 updates (SGD, N = 1024; N = 256 agrees).
+- Of the 140 prompts the first push moves the wrong way, .74 are behind their start at update 8, .41 at 16 and .21 at 64. Half of the 140 have
+  crossed their gap on that path by 64, against .76 of the 219 others.
+- So the first direction is measured well but is a matter of the first updates: the path bends, prompt by prompt, with no change in the
+  gradient at all. The prediction is expected to fail. It is not used as evidence for or against the forecast; its number is still reported.
+
+**In its place,** with the same mark and the same function: the score is the judged forecast's own flip time (the matrix rule on the bent line), as
+1/time if it is within 250 updates and 0 if not. Criterion at N = 64 and at N = 256 under SGD: area under the ROC curve at least .80 and above the gap's.
+Its chances are to be computed with the judged forecast's entry, before any pilot output is opened. If no bent line is read, there is no such test.
+
+**What else this touches.** Every straight-line number in this file that says which prompts never flip (.43 never; the kernel's shares by
+update; the chances of the curve's and the clock's tests; the 149 prompts of the clock's window) assumes that first directions last. The rules stay as they were
+fixed; the judged forecast is the bent line's. Should that line be missing, the straight-line forecast is the one judged, as fixed, and is now expected to do badly.
