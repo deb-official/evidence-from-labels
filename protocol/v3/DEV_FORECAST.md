@@ -332,3 +332,8 @@ Found by switching parts off after the forecast was recorded. The judged file an
   The pilot cannot tell it from the judged forecast, so a pass will not be called evidence for the matrix of the prompts' effects on each other.
 - **Where this would fail:** the slowing is read along one fixed direction. Training takes its gradient anew at each step; if that gradient turns, learning goes on where the line has
   flattened, and more prompts flip after about update 30 than forecast. An observed curve above the forecast there would point to this.
+
+## The two halves of the gradients give the same forecast (written Wed 2026-12-16 05:11 EST; every pilot job pending)
+The float32 slopes were also read along the mean gradient of each half of the updates. With either half's slopes in place of the whole's, the forecast's curve moves by at most .022, the clock by
+3%, and 98% of the prompts keep their call to flip by update 250 or not; the two halves differ from each other by .011 and 3%. By update 250 the forecast has come only as far as mark 31 of the line; up to mark 32
+the halves' mean change is within 5% of the whole's. Beyond mark 128 the halves fall well short of it (.27 and .42 at 256), so the line's far end is not to be relied on. The judged file is unchanged.
