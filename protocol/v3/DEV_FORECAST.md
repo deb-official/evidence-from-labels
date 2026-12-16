@@ -367,3 +367,7 @@ The reading named above, on the starting model with every candidate reply listed
 - **So the judged forecast's main assumption is wrong on development, and this is said before the pilot is opened.** Expected from it: more prompts flip late than the judged forecast says. The judged file and the criteria do not change; if the pilot does
   not support the forecast, this is the first explanation, and if it does, the forecast was right for a reason other than the one given.
 - The same job goes on to a path that takes the gradient anew at each step (expected training on the listed replies, 20 steps to update 250). If it ends before the pilot is opened it will be recorded here as a further rival; if not, it is exploratory.
+
+**The path with the gradient taken anew: how it becomes a forecast** (fixed Wed 2026-12-16 07:43 EST, before any of its readings). Updates 0, 1, 2, 4, 6, 8, 11, 14, 18, 22, 27, 32, 40, 50, 64, 80, 100, 128, 160, 200, 250. At each, the prompts' mean push is computed on the listed replies at the current weights;
+the part of the starting gradient that it does not explain is held fixed. Between readings margins are joined by straight lines, and a prompt flips at its first crossing, as in the judged forecast. Known flaws: the steps are coarse; a
+probe prompt pushes itself here, which it does not in training; the held part cannot turn. It costs about as much computing as the other readings but is a simulated training, so it is a rival and a diagnosis, not a reading of the start alone.
