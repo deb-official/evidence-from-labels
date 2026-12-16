@@ -371,3 +371,18 @@ The reading named above, on the starting model with every candidate reply listed
 **The path with the gradient taken anew: how it becomes a forecast** (fixed Wed 2026-12-16 07:43 EST, before any of its readings). Updates 0, 1, 2, 4, 6, 8, 11, 14, 18, 22, 27, 32, 40, 50, 64, 80, 100, 128, 160, 200, 250. At each, the prompts' mean push is computed on the listed replies at the current weights;
 the part of the starting gradient that it does not explain is held fixed. Between readings margins are joined by straight lines, and a prompt flips at its first crossing, as in the judged forecast. Known flaws: the steps are coarse; a
 probe prompt pushes itself here, which it does not in training; the held part cannot turn. It costs about as much computing as the other readings but is a simulated training, so it is a rival and a diagnosis, not a reading of the start alone.
+
+## A third rival: the gradient taken anew (written Wed 2026-12-16 08:20 EST; four pilot runs are done, two of them SGD at the judged cells; none has been opened)
+protocol/v3/dev_forecast_retaken.json, sha256 `de587864e3e47a3dbe0469135d7283f30dbedba011ea112f4a7a36b257d58c31`, made by the rule fixed above.
+
+| By update | 4 | 8 | 16 | 32 | 64 | 128 | 250 |
+|---|---|---|---|---|---|---|---|
+| Share flipped, gradient taken anew | .06 | .16 | .40 | .60 | .67 | .69 | .71 |
+| Judged forecast | .05 | .09 | .22 | .37 | .45 | .52 | .56 |
+
+- Curve .23 from the judged one, clock .55 of it (the typical prompt flips almost twice as early); 15% of the prompts get another answer on who flips by 250, every one of them flipping only here.
+- It is .15 above the judged share at 250. Before it was run, more than .10 above was named as the sign that the judged forecast is too low late.
+- It counts a prompt's first crossing. At any one reading fewer stand past their flip (.58 to .63 from update 64 on): some cross back. The pilot counts a flip only if the prompt is still paid at the next evaluation, so the observed share may lie below this one.
+- **Caution.** The prompts' push turns at once (cosine to its start .55 at update 14, .05 at 32), but the weights stay near the line (cosine .96 at 32, .91 at 250). The part of the starting gradient that the pushes do not explain is most of it
+  (the pushes' part is .42 of its size, at cosine .56) and is held fixed here. Whether that part also turns in training is not known from this.
+- Read beside the others by evidence.pilot read --rival; the criteria do not change.
