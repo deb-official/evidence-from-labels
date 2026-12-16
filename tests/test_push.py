@@ -1,0 +1,140 @@
+import math
+
+import numpy as np
+import pytest
+import torch
+
+from evidence import clock, push, velocity
+from evidence.lm import Policy
+
+
+@pytest.fixture
+def adapted(tokenizer_dir):
+    torch.manual_seed(0)
+    p = Policy.load(tokenizer_dir, tiny=True, dtype=torch.float32, device=torch.device("cpu"))
+    params = [x.requires_grad_(True) for x in p.add_lora(seed=0)]
+    return p, [x for x in params if not x.detach().any()]
+
+
+ITEMS = [
+    velocity.ProbeItem("a", "Nota: fiebre y tos.\nRespuesta:", ["fiebre", "fiebre y"], ["tos", "Nota"], 0.0),
+    velocity.ProbeItem("b", "Nota: dolor.\nRespuesta:", ["dolor"], ["Nota"], 0.0),
+]
+
+
+def test_the_pooled_mean_weighs_runs_by_replies_and_drops_blocks():
+    def run(values):
+        return {"block_sum": [[torch.tensor([v])] for v in values]}
+
+    # two updates a block of 10 replies, one a block of 40: each block's sum over its updates
+    cells = [(run([2.0] * 8), 16, 10), (run([4.0] * 7 + [12.0]), 8, 40)]
+    assert float(push.pooled_mean(cells)[0]) == pytest.approx((8 * 2 * 10 + (28 + 12) * 40) / (160 + 320))
+    assert float(push.pooled_mean(cells, [7])[0]) == pytest.approx((7 * 2 * 10 + 28 * 40) / (140 + 280))
+    with pytest.raises(ValueError, match="blocks"):
+        push.pooled_mean([(run([1.0] * 4), 8, 8)])
+
+
+def test_the_grams_are_the_gradients_products(adapted):
+    policy, params = adapted
+    torch.manual_seed(1)
+    means = [[torch.randn_like(p) for p in params] for _ in range(2)]
+    got = push.grams(policy, params, ITEMS, means, rows=3)
+    assert got["start"] == pytest.approx(velocity.item_margins(policy, ITEMS), abs=1e-5)
+    each = [velocity.probe_grad(policy, params, [x])[1] for x in ITEMS]
+
+    def dot(a, b):
+        return float(sum((x * y).sum() for x, y in zip(a, b, strict=True)))
+
+    size = max(abs(dot(x, x)) for x in each)
+    for i in range(2):
+        for j in range(2):
+            assert got["ll"][i, j] == pytest.approx(dot(each[i], each[j]), abs=2e-3 * size)
+        for m in range(2):
+            assert got["l_push"][m, i] == pytest.approx(-dot(means[m], each[i]), rel=0.01, abs=1e-3)
+    # item b holds one quote a side: its margin is its log-odds
+    assert got["ql"][1] == pytest.approx(got["ll"][1], abs=2e-3 * size)
+    assert got["q_push"][:, 1] == pytest.approx(got["l_push"][:, 1], rel=1e-3)
+
+
+def test_the_line_is_the_replay_of_an_unchanging_gradient(adapted):
+    policy, params = adapted
+    read = velocity.model_reader(policy, params, ITEMS)
+    _, q = velocity.probe_grad(policy, params, ITEMS)
+    start = read([torch.zeros_like(p) for p in params])
+    line = push.read_line(read, [-x for x in q], 0.01, (2, 4), start)
+    rolled = velocity.rollout(read, params, [[-x for x in q]] * 4, "sgd", 0.01, 0.0, q, (2, 4), start=start)
+    assert np.mean(line["items"], axis=0) == pytest.approx(rolled["change"], rel=1e-4)
+    assert np.mean(line["margins"], axis=0) == pytest.approx(rolled["margin_change"], rel=1e-4)
+
+
+def made(n=40, seed=0, own=0.0, spread=0.3):
+    """A world whose kernel is c_i c_j + own on the diagonal, every push from the paid replies; lr = share = tokens = 1.
+    The margin is the log-odds."""
+    rng = np.random.default_rng(seed)
+    x0 = -rng.uniform(1.0, 6.0, n)
+    c = np.exp(spread * rng.standard_normal(n))
+    k = np.outer(c, c) + own * np.eye(n)
+    b0 = push.push_of(x0, 1.0, 8)
+    v = (k * (1 - np.eye(n))) @ b0 / (n - 1)
+    gram = {"start": np.stack([x0, x0], 1), "ql": k, "ll": k, "q_push": v[None], "l_push": v[None]}
+    line = np.outer(v, push.PATH_AT).tolist()
+    return gram, {"marks": list(push.PATH_AT), "items": line, "margins": line}, x0, c
+
+
+def test_take_off_solves_the_coupled_equations():
+    gram, path, x0, _ = made()
+    n = len(x0)
+    k = gram["ql"] * (1 - np.eye(n)) / (n - 1)
+    x, t, at = x0.copy(), 0.0, np.full(n, np.inf)
+    while t < 400:  # the plain equations dx/dt = K b(x)
+        x = x + 0.1 * k @ push.push_of(x, 1.0, 8)
+        t += 0.1
+        at[np.isinf(at) & (x >= 0)] = t
+    got = push.take_off(gram, path, 1.0, 1.0, 1.0, 1.0, 8, "kernel", horizon=400)
+    assert math.isfinite(np.median(at)) and got["updates"] == pytest.approx(float(np.median(at)), rel=0.01)
+    assert [math.inf if t is None else t for t in got["items"]] == pytest.approx(at, rel=0.02, abs=0.2)
+    frozen = push.take_off(gram, path, 1.0, 1.0, 1.0, 1.0, 8, "frozen", horizon=400)
+    first = -x0 / gram["q_push"][0]
+    assert all(
+        t == pytest.approx(f, rel=0.01, abs=0.1) if f < 399 else t is None or t > 390
+        for t, f in zip(frozen["items"], first, strict=True)
+    )
+    assert frozen["updates"] > got["updates"] and frozen["speed_up"] == 1.0 and got["speed_up"] > 1
+
+
+def test_one_common_factor_is_exact_when_the_kernel_is_one_even_on_a_bent_line():
+    gram, path, _, _ = made(n=200, spread=0.0)  # equal speeds: every gain is the batch total's
+    bent = (8 * np.log1p(np.array(path["margins"]) / 8)).tolist()
+    path = path | {"margins": bent, "items": bent}
+    rules = {r: push.take_off(gram, path, 1.0, 1.0, 1.0, 1.0, 8, r, 2000) for r in ("common", "row", "kernel")}
+    assert rules["row"]["updates"] == pytest.approx(rules["common"]["updates"], rel=0.01)
+    assert rules["kernel"]["updates"] == pytest.approx(rules["common"]["updates"], rel=0.01)
+
+
+def test_take_off_reads_paid_items_as_crossed_and_a_still_one_as_never():
+    gram, path, _, _ = made(n=6)
+    gram["start"] = gram["start"].copy()
+    gram["start"][0] = 1.0
+    gram["q_push"], path["margins"] = np.zeros((1, 6)) + 1e-12, np.zeros((6, len(push.PATH_AT))).tolist()
+    got = push.take_off(gram, path, 1.0, 1.0, 1.0, 1.0, 8, "frozen", horizon=20)
+    assert got["items"][0] == 0.0 and got["items"][1:] == [None] * 5 and got["updates"] == "no take-off"
+
+
+def test_the_line_is_straight_between_marks_and_keeps_its_mean_speed_past_them():
+    change = np.array([[2.0, 3.0]])
+    assert [float(push.line_at((2, 4), change, s)[0]) for s in (0, 1, 2, 3, 4, 8)] == [0, 1, 2, 2.5, 3, 6]
+
+
+def test_the_push_is_the_gate_s_share_times_the_paid_replies_advantage():
+    x = 0.3
+    p = 1 / (1 + math.exp(-x))
+    a = clock.class_advantages([0.2, 0.8 * (1 - p), 0.8 * p], [0.0, 1.0, 2.0], 8)
+    assert push.push_of(np.array([x]), 0.8, 8)[0] == pytest.approx(0.8 * p * (1 - p) * (a[2] - a[1]), rel=1e-3)
+
+
+def test_structure_knows_a_rank_one_kernel():
+    gram, _, _, _ = made(n=60)
+    got = push.structure(gram, 1.0, 1.0, 1.0, 8)
+    assert got["modelled"] == pytest.approx(1.0) and got["correlation"] == pytest.approx(1.0)
+    assert got["rank_one"] > 0.95 and got["negative"] == 0 and got["mean_diagonal_over_off"] > 1
+    assert push.structure(made(n=60, own=50.0)[0], 1.0, 1.0, 1.0, 8)["mean_diagonal_over_off"] > 20

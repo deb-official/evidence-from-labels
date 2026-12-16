@@ -287,6 +287,8 @@ def test_probe_items_are_the_clocks_items_with_a_positive_gap(corpus, tmp_path):
     assert kept == got[1] and [x.key for x in full] == [x.key for x in kept[:2]]
     whole = velocity.probe_items("codiesp", [path], [1], lambda x: f"P {x.note.id}", keep=0.0, cap=10**9)[1]
     assert full == whole[:2]
+    both = velocity.probe_items("codiesp", [path], [1], lambda x: f"P {x.note.id}", paid_too=True)[1]
+    assert [x for x in both if x in got[1]] == got[1] and len(both) >= len(got[1])  # push.py's: any gap
     other = tmp_path / "other.jsonl.gz"
     other.write_bytes(path.read_bytes())
     with pytest.raises(ValueError, match="files"):

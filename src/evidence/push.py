@@ -1,0 +1,331 @@
+"""The take-off forecast from the starting model's mean push (round 13; exploratory until a protocol version names it).
+
+velocity.py replays a measuring run's gradients one by one, so a batch's noise bends the path it reads. Under plain SGD
+the expected path at frozen gradients is a straight line along the mean gradient, so here every measuring run's
+gradients are pooled into one mean and the probe is read along that line, at any number of updates (mean_path).
+
+The push grows as the policy moves. Two ways to let it:
+  common: every prompt's push grows by one factor (velocity.feedback_take_off's assumption);
+  kernel: each prompt's push on each other is measured at the start, from per-prompt gradients (grams), and a prompt's
+  speed grows by what the others' pushes gain (take_off).
+Nothing is fitted on a training run. Nothing here is in the code id."""
+
+from __future__ import annotations
+
+import functools
+import json
+import math
+import time
+from collections.abc import Callable, Sequence
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from evidence import clock
+from evidence.velocity import ProbeItem, load_items, model_reader, refine_items, sequence_logps
+
+PATH_AT = (2, 4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256)  # updates at which the line is read
+JACK_AT = (4, 8, 16, 32, 64, 128, 256)  # and for the jackknife's replicates
+CHECK, CHECK_AT = 32, (16, 48, 96, 192)  # the kept candidates' check: items, and updates away from SCORE_AT
+BLOCKS = 8  # grpo.GradSums'
+SCORE_AT = (8, 24, 64, 128, 256)  # where every candidate is scored, so that one that comes to lead is kept
+
+
+def pooled_mean(cells: Sequence[tuple[dict, int, int]], drop: Sequence[int] = ()) -> list[torch.Tensor]:
+    """The mean gradient of one update on B over several measuring runs, weighted by their replies; drop: blocks left
+    out of every run (the jackknife, the halves). cells: (noise_sums.pt, the run's updates, its replies an update)."""
+    total, replies = None, 0.0
+    for sums, updates, n in cells:
+        blocks = sums["block_sum"]
+        if len(blocks) != BLOCKS:
+            raise ValueError(f"a run of {len(blocks)} blocks, not {BLOCKS}")
+        for j in range(BLOCKS):
+            if j in drop:
+                continue
+            total = total or [torch.zeros_like(x, dtype=torch.float32) for x in blocks[j]]
+            for t, x in zip(total, blocks[j], strict=True):
+                t.add_(x, alpha=n)
+            replies += n * updates / BLOCKS
+    return [t / replies for t in total]
+
+
+def along(direction: Sequence[torch.Tensor], lr: float, at: float, device=None) -> list[torch.Tensor]:
+    """B after `at` updates of plain SGD at rate lr on one unchanging gradient."""
+    return [(-lr * at) * x.to(device or x.device) for x in direction]
+
+
+def read_line(read: Callable, direction, lr: float, marks: Sequence[int], start: np.ndarray, device=None) -> dict:
+    """The items' change in log-odds and margin at each mark of the line (items by marks)."""
+    moved = np.stack([read(along(direction, lr, m, device)) - start for m in marks], axis=1)
+    return {"marks": list(marks), "items": moved[..., 0].tolist(), "margins": moved[..., 1].tolist()}
+
+
+def item_grads(policy, params: Sequence[torch.nn.Parameter], items: Sequence[ProbeItem], rows: int = 128):
+    """Per item, at the current weights: (log-odds, margin) and the gradients of both on params, as two lists of
+    matrices, one per parameter, a row per item, in half precision with each row divided by its scale."""
+    device = params[0].device
+    values, scales = np.empty((len(items), 2)), torch.ones(2, len(items), device=device)
+    made = [[torch.empty(len(items), p.numel(), dtype=torch.float16, device=device) for p in params] for _ in range(2)]
+    for i, x in enumerate(items):
+        s = sequence_logps(policy, x.prompt, x.paid + x.unpaid, rows)
+        n = len(x.paid)
+        both = (torch.logsumexp(s[:n], 0) - torch.logsumexp(s[n:], 0), s[:n].max() - s[n:].max())
+        for w, value in enumerate(both):
+            values[i, w] = float(value.detach())
+            g = torch.autograd.grad(value, params, retain_graph=w == 0)
+            scale = max(float(max(a.abs().max() for a in g)), 1e-30)
+            scales[w, i] = scale
+            for m, a in zip(made[w], g, strict=True):
+                m[i] = (a.float() / scale).flatten().half()
+    return values, made, scales
+
+
+def dots(a: Sequence[torch.Tensor], a_scale, b: Sequence[torch.Tensor], b_scale) -> np.ndarray:
+    """The rows' dot products over all parameters, one parameter at a time."""
+    total = sum((x.float() @ y.float().T).double() for x, y in zip(a, b, strict=True))
+    return (total * a_scale.double()[:, None] * b_scale.double()[None]).cpu().numpy()
+
+
+def grams(policy, params, items: Sequence[ProbeItem], means: Sequence[Sequence[torch.Tensor]], rows: int = 128) -> dict:
+    """What take_off needs: ql[i, j], the margin of item i against the log-odds of item j; ll, log-odds against
+    log-odds; and per mean gradient m (the pooled one, then its replicates) -g_m against each (q_push, l_push), the
+    first-order speed per unit of rate."""
+    values, (l_rows, q_rows), (l_scale, q_scale) = item_grads(policy, params, items, rows)
+    flat = [torch.stack([-m[i].flatten().to(p.device) for m in means]) for i, p in enumerate(params)]
+    one = torch.ones(len(means), device=params[0].device)
+    return {
+        "start": values,
+        "ql": dots(q_rows, q_scale, l_rows, l_scale),
+        "ll": dots(l_rows, l_scale, l_rows, l_scale),
+        "q_push": dots(flat, one, q_rows, q_scale),
+        "l_push": dots(flat, one, l_rows, l_scale),
+    }
+
+
+@functools.lru_cache(maxsize=64)
+def rate_table(gate: float, g: int) -> np.ndarray:
+    """clock.gated_rate, kept: take_off reads it at every step."""
+    return clock.gated_rate(gate, g)
+
+
+def push_of(logodds: np.ndarray, gate: float, g: int) -> np.ndarray:
+    """Each prompt's push along its log-odds' gradient, per reply: with a share `gate` of the replies passing the base
+    reward and P = sigmoid(log-odds) of those paid, gate P(1 - P) times the advantage of a paid reply over a passing
+    unpaid one (clock.gated_rate)."""
+    e = np.exp(-np.abs(logodds))
+    return gate * np.interp(logodds, clock.LOGITS, rate_table(round(gate, 3), g)) * e / (1 + e) ** 2
+
+
+def line_at(marks: Sequence[int], change: np.ndarray, s: float) -> np.ndarray:
+    """The items' change after s updates along the line: straight between marks, and past the last at the mean speed."""
+    t = np.array([0, *marks], dtype=float)
+    if s >= t[-1]:
+        return change[:, -1] * s / t[-1]
+    y = np.concatenate([np.zeros((len(change), 1)), change], axis=1)
+    j = int(np.searchsorted(t, s, side="right"))
+    return y[:, j - 1] + (y[:, j] - y[:, j - 1]) * (s - t[j - 1]) / (t[j] - t[j - 1])
+
+
+def take_off(
+    gram: dict,
+    path: dict,
+    lr: float,
+    share: float,
+    tokens: float,
+    gate: float,
+    g: int,
+    rule: str = "kernel",
+    horizon: float = 900.0,
+    step: float = 0.1,
+    which: int = 0,
+) -> dict:
+    """When each unpaid item's margin crosses 0, at rate lr, and the median over them.
+
+    To first order item i's margin moves at v_i + lr·share/tokens · mean_j ql[i, j] (b_j(t) - b_j(0)): v_i is measured
+    (gram's q_push, every source of push in it), and only the growth of the paid replies' push b (push_of) is modelled.
+    The probe's items stand for the training prompts, share of all prompts have replies of both kinds, and the loss
+    divides by the batch's reply tokens (`tokens` a reply). An item is not a training prompt, so j = i is left out.
+    The log-odds move the same way with ll. The line's bend enters through the prompts' common progress
+    S = sum u / sum v (u: first-order change so far): the change is line(S) + (u - v S)·bend(S), with bend(S) the mean
+    change on the line over its first-order size. If every push grows by one factor (ql[i, j] = c_i w_j with v_i in
+    proportion to c_i) that is exactly the line read at S.
+
+    rule: "frozen" (no growth), "common" (every item's speed times the prompts' mean push over its start's), "row"
+    (the kernel's row means: what a prompt gains depends on the batch's total push only) or "kernel". which: the mean
+    gradient's index in gram (0 the pooled one)."""
+    start = np.asarray(gram["start"])
+    x0, m0 = start[:, 0], start[:, 1]
+    n = len(x0)
+    vq, vl = lr * np.asarray(gram["q_push"])[which], lr * np.asarray(gram["l_push"])[which]
+    qs, xs = np.asarray(path["margins"]), np.asarray(path["items"])
+    off = (1 - np.eye(n)) * n / (n - 1)
+    kq, kl = (lr * share / tokens * np.asarray(gram[k]) * off for k in ("ql", "ll"))
+    if rule == "row":
+        kq, kl = (np.repeat(k.mean(1, keepdims=True), n, axis=1) for k in (kq, kl))
+    b0 = push_of(x0, gate, g)
+    uq, ul = np.zeros(n), np.zeros(n)
+    need = -m0
+    crossed = np.where(need <= 0, 0.0, np.inf)
+    before, t, speed_up = np.zeros(n), 0.0, []
+    common = rule in ("frozen", "common")
+
+    def along_line(u: np.ndarray, v: np.ndarray, s: float, change: np.ndarray) -> np.ndarray:
+        y = line_at(path["marks"], change, s)
+        if common or s <= 0:
+            return y if common else u
+        return y + (u - v * s) * float(y.mean() / (v.mean() * s))
+
+    s = 0.0
+    while t < horizon and np.isinf(crossed).any():
+        x = x0 + along_line(ul, vl, s, xs)
+        b = push_of(x, gate, g)
+        grown = b.mean() / b0.mean()
+        if common:
+            s += step * (grown if rule == "common" else 1.0)
+            speed_up.append(grown if rule == "common" else 1.0)
+        else:
+            dq, dl = vq + kq @ (b - b0) / n, vl + kl @ (b - b0) / n
+            uq, ul = uq + step * dq, ul + step * dl
+            s = max(float(uq.sum() / vq.sum()), 0.0)
+            speed_up.append(float(dq.sum() / vq.sum()))
+        now = along_line(uq, vq, s, qs)
+        hit = np.isinf(crossed) & (now >= need)
+        crossed[hit] = t + step * ((need - before) / np.where(now > before, now - before, 1.0))[hit].clip(0, 1)
+        before, t = now, t + step
+    unpaid = need > 0
+    mid = float(np.median(crossed[unpaid]))
+    at = min(int((mid if math.isfinite(mid) else horizon) / step), len(speed_up) - 1) if speed_up else None
+    return {
+        "updates": mid if math.isfinite(mid) else "no take-off",
+        "items": [float(c) if math.isfinite(c) else None for c in crossed],
+        "speed_up": speed_up[at] if at is not None else None,
+    }
+
+
+def structure(gram: dict, share: float, tokens: float, gate: float, g: int) -> dict:
+    """How near the measured kernel is to one common factor. modelled: the mean first-order speed the paid push gives
+    at the start over the measured one (the rest is the base reward's and the other prompts'); own: the share of a
+    prompt's push on itself if it is trained on, against one batch-mean push of the others; rank_one: the share of
+    ql's squared entries (off the diagonal) in its best rank-one fit; row: the share in its row means."""
+    ql, v = np.asarray(gram["ql"]), np.asarray(gram["q_push"])[0]
+    b0 = push_of(np.asarray(gram["start"])[:, 0], gate, g)
+    n = len(b0)
+    off = ql * (1 - np.eye(n))
+    pred = share / tokens * off @ b0 / (n - 1)
+    total = float((off**2).sum())
+    values = np.linalg.svd(off, compute_uv=False)
+    return {
+        "modelled": float(pred.mean() / v.mean()),
+        "correlation": float(np.corrcoef(pred, v)[0, 1]),
+        "mean_diagonal_over_off": float(np.diag(ql).mean() / (off.sum() / (n * (n - 1)))),
+        "rank_one": float(values[0] ** 2 / total),
+        "row": float((off.sum(1) ** 2).sum() / (n - 1) / total),
+        "effective_rank": float((values**2).sum() ** 2 / (values**4).sum()),
+        "negative": float((off < 0).sum() / (n * (n - 1))),
+    }
+
+
+def main(argv: list[str] | None = None) -> None:
+    import argparse
+
+    from evidence import curve
+    from evidence.lm import Policy
+    from evidence.models import resolve
+    from evidence.prompt import STARTED, messages
+
+    ap = argparse.ArgumentParser(prog="python -m evidence.push", description="the starting model's push, measured")
+    ap.add_argument("--task", required=True)
+    ap.add_argument("--files", required=True, help="the setting's pass files (a glob)")
+    ap.add_argument("--model", required=True)
+    ap.add_argument("--level", type=int, required=True)
+    ap.add_argument("--cells", nargs="+", required=True, help="the level's measuring runs' folders (the base reward)")
+    ap.add_argument("--items", required=True, help="velocity's items --paid-too file, every candidate kept")
+    ap.add_argument("--lr", type=float, required=True, help="the plain SGD rate the line's marks are counted at")
+    ap.add_argument("--rows", type=int, default=128)
+    ap.add_argument("--dtype", default="bfloat16")
+    ap.add_argument("--out", required=True, help="a folder")
+    a = ap.parse_args(argv)
+    pattern = Path(a.files)
+    files = sorted(pattern.parent.glob(pattern.name))
+    if not json.loads(Path(a.items).read_text()).get("paid_too"):
+        raise ValueError(f"{a.items}: made without --paid-too")
+    cells, tokens, seeds = [], [], set()
+    for folder in map(Path, a.cells):
+        config = json.loads((folder / "config.json").read_text())
+        want = {"task": a.task, "model": a.model, "top_k": a.level, "lr": 0.0}
+        if odd := [k for k, v in want.items() if config.get(k) != v]:
+            raise ValueError(f"{folder}: its {', '.join(odd)} differ")
+        if config.get("dither") or config.get("reward_noise"):
+            raise ValueError(f"{folder}: not the base reward")
+        n, updates = config["k"] * config["prompts"], json.loads((folder / "noise.json").read_text())["updates"]
+        steps = [json.loads(x) for x in (folder / "steps.jsonl").read_text().splitlines()]
+        tokens += [(n, x["tokens"]) for x in steps]
+        seeds.add(config["seed"])
+        sums = torch.load(folder / "noise_sums.pt")
+        cells.append(({"block_sum": sums["block_sum"], "keep": sums["keep"]}, updates, n))
+    if len(seeds) != 1 or len({tuple(c[0]["keep"]) for c in cells}) != 1:
+        raise ValueError("the measuring runs hold different adapters")
+    policy = Policy.load(resolve(a.model), dtype=getattr(torch, a.dtype))
+    params = [p.requires_grad_(False) for p in policy.add_lora(seed=seeds.pop())]
+    b_params = [params[i] for i in cells[0][0]["keep"]]
+    render = lambda x: policy.render(messages(x)) + STARTED  # noqa: E731
+    items, every = load_items(a.items, a.task, files, a.level, render)
+    mean, left_out = pooled_mean(cells), [pooled_mean(cells, [j]) for j in range(BLOCKS)]
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    last = time.time()
+
+    def lap(what: str) -> None:
+        nonlocal last
+        print(f"{what}: {time.time() - last:.0f} s", flush=True)
+        last = time.time()
+
+    # the push matrix first: it reads the candidates likely at the start, and needs no line
+    for p in b_params:
+        p.requires_grad_(True)
+    gram = grams(policy, b_params, items, [mean, *left_out], a.rows)
+    for p in b_params:
+        p.requires_grad_(False)
+    torch.cuda.empty_cache()
+    np.savez(out / f"grams_k{a.level}.npz", keys=np.array([x.key for x in items]), **gram)
+    lap("the push matrix")
+    items = refine_items(
+        policy, b_params, items, every, [along(mean, a.lr, m, policy.device) for m in SCORE_AT], a.rows
+    )
+    lap(f"every candidate scored at {len(SCORE_AT)} points")
+    read = model_reader(policy, b_params, items, a.rows)
+    start = read([torch.zeros_like(p) for p in b_params])
+    result = {
+        "task": a.task,
+        "model": a.model,
+        "dtype": a.dtype,
+        "level": a.level,
+        "lr": a.lr,
+        "cells": [str(c) for c in a.cells],
+        "replies": sum(u * n for _, u, n in cells),
+        "tokens": float(sum(n * t for n, t in tokens) / sum(n for n, _ in tokens)),
+        "share": len(items) / curve.PROBE,
+        "keys": [x.key for x in items],
+        "start_items": start[:, 0].tolist(),
+        "start_margins": start[:, 1].tolist(),
+        "path": read_line(read, mean, a.lr, PATH_AT, start, policy.device),
+        "path_jack": [read_line(read, m, a.lr, JACK_AT, start, policy.device) for m in left_out],
+    }
+    # what is left of the noise in the pooled mean bends the line too: the line on each half of the updates shows by
+    # how much (twice the noise)
+    result["path_halves"] = [
+        read_line(read, pooled_mean(cells, range(k, BLOCKS, 2)), a.lr, JACK_AT, start, policy.device) for k in (0, 1)
+    ]
+    # the kept candidates' check, at points that did not choose them
+    some, full = (model_reader(policy, b_params, x[:CHECK], a.rows) for x in (items, every))
+    zero = [torch.zeros_like(p) for p in b_params]
+    result["candidates"] = {
+        name: read_line(r, mean, a.lr, CHECK_AT, r(zero), policy.device) for name, r in (("kept", some), ("all", full))
+    }
+    lap("the line and its replicates")
+    (out / f"push_k{a.level}.json").write_text(json.dumps(result, indent=1) + "\n")
+
+
+if __name__ == "__main__":
+    main()

@@ -70,10 +70,12 @@ def probe_items(
     keep: float = KEEP,
     cap: int = CAP,
     only: set[str] | None = None,
+    paid_too: bool = False,
 ) -> dict[int, list[ProbeItem]]:
     """Per level, the probe items the clock integrates (clock.family_a's reading of the passes): an item read by
     regime.read_candidates, its paid set at k (clock.paid_sets on the label reward), a cut with both classes non-empty
-    and a positive gap; only: these items' keys alone. render(item) gives the prompt up to the reply (the passes':
+    and a positive gap (paid_too: any gap, so also the items whose greedy quote is paid at the start); only: these
+    items' keys alone. render(item) gives the prompt up to the reply (the passes':
     policy.render(messages(x)) +
     STARTED)."""
     import gzip
@@ -103,7 +105,7 @@ def probe_items(
                 prompt = render(x)
                 for k in levels:
                     r = clock.item_inputs(lp, sets[k])
-                    if r is None or r["gap"] <= 0:
+                    if r is None or (r["gap"] <= 0 and not paid_too):
                         continue
                     kp, ku = kept_candidates(lp, sets[k], keep, cap)
                     key = f"{x.note.id}\t{x.label}"
@@ -111,16 +113,18 @@ def probe_items(
     return out
 
 
-def store_items(task: str, files: Sequence, levels: Sequence[int], out: object, full: int = 32) -> dict:
+def store_items(
+    task: str, files: Sequence, levels: Sequence[int], out: object, full: int = 32, paid_too: bool = False
+) -> dict:
     """probe_items written once for every later step (it reads each pass's candidates on the CPU, minutes per setting):
     per level the items with their kept candidates, and the first `full` items with all of theirs (the pruning check),
     without the prompts, which load_items renders; with what it was made from."""
     from evidence.clock import provenance
 
-    kept = probe_items(task, files, levels, lambda x: "")
+    kept = probe_items(task, files, levels, lambda x: "", paid_too=paid_too)
     every = {k: {x.key for x in v[:full]} for k, v in kept.items()}
     wanted = set().union(*every.values()) if every else set()
-    whole = probe_items(task, files, levels, lambda x: "", keep=0.0, cap=10**9, only=wanted)
+    whole = probe_items(task, files, levels, lambda x: "", keep=0.0, cap=10**9, only=wanted, paid_too=paid_too)
 
     def rows(items: Sequence[ProbeItem]) -> list[dict]:
         return [{"key": x.key, "paid": x.paid, "unpaid": x.unpaid, "logit": x.logit} for x in items]
@@ -129,6 +133,7 @@ def store_items(task: str, files: Sequence, levels: Sequence[int], out: object, 
         "task": task,
         "keep": KEEP,
         "cap": CAP,
+        "paid_too": paid_too,
         "files": provenance(files)["files"],
         "levels": {str(k): rows(kept[k]) for k in levels},
         "full": {str(k): rows([x for x in whole[k] if x.key in every[k]]) for k in levels},
@@ -1565,6 +1570,7 @@ def main(argv: list[str] | None = None) -> None:
     stored.add_argument("--files", required=True, help="the setting's pass files (a glob)")
     stored.add_argument("--levels", required=True, help="comma-separated levels")
     stored.add_argument("--full", type=int, default=32, help="items kept with every candidate, for the pruning check")
+    stored.add_argument("--paid-too", action="store_true", help="also the items already paid at the start (push.py)")
     stored.add_argument("--out", required=True, help="the file to write")
     scope = sub.add_parser("scope", help="R0 from the replays' files (no model)")
     scope.add_argument("--replays", nargs="+", required=True)
@@ -1582,7 +1588,7 @@ def main(argv: list[str] | None = None) -> None:
     if a.command == "items":
         pattern = Path(a.files)
         levels = [int(k) for k in a.levels.split(",")]
-        got = store_items(a.task, sorted(pattern.parent.glob(pattern.name)), levels, a.out, a.full)
+        got = store_items(a.task, sorted(pattern.parent.glob(pattern.name)), levels, a.out, a.full, a.paid_too)
         print({k: len(v) for k, v in got["levels"].items()})
         return
     if a.command == "scope":
