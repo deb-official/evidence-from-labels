@@ -68,3 +68,7 @@ replicate lies 1.31-fold from the point, beyond 1.25):
 | N = 256, three quarters of the advantages dropped | 74.8 | 41.8 | **29.6** |
 
 Also the SGD run with the clip that binds (N = 64, rate 2.02376, clip .11246): frozen, one speed, 86.1; growing 25.9.
+- Correction (Tue 2026-12-15 20:08 EST): the heading above and this file's first paragraph are wrong about the pilot's runs. It also holds AdamW at 5e-5,
+  clip 1, seeds 1 to 3 at N = 64 and at N = 256. All of its jobs were still pending when this section was written, so its
+  forecasts stand before those runs too. Read at a 2-fold mark: on time is 21.0 to 83.8 updates at N = 64 and 12.9 to 51.4 at
+  N = 256; the frozen forecasts (118.4 and 67.6 with one speed) lie outside both.
