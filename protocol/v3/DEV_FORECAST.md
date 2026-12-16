@@ -169,3 +169,17 @@ Chances (simulated with the pilot's evaluations and 3 seeds at each N; straight 
 The forecast's own clock error, from its jackknife, is .05 in the log; the rest of the assumed error stands for what the method leaves out.
 The prompts that are forecast never to flip do not enter this test (.73 to .99 pass if they all do flip); the curve's test is the one that sees them.
 Like the curve's, it cannot tell the measured matrix from simpler rules on the same speeds: their clocks differ by 1 to 2%.
+
+## How the bent line enters the judged forecast, corrected (written Tue 2026-12-15 22:00 EST; every pilot job pending; the bent line not yet read)
+An independent check of the code against its mathematics found two errors in how push.take_off used a line that bends. Both were
+fixed before the bent line was available, on made-up worlds whose true take-off is known (tests/test_push.py):
+- The prompts' common progress was a sum of speeds over all prompts, though 39% of the unpaid ones move backwards at the start. It is now read on those that rise.
+- Where the line bends, the gradients that carry the push have changed too, and the rule did not say so. Every speed is now
+  multiplied by the line's slope there over its slope at the start. Without this a bent line made the forecast early by 10 to 40% in that check.
+- In 12 kinds of world (straight, bent and hard bent; alike and unlike prompts; up to a third moving backwards; two draws of each), the matrix rule's median
+  now lies within 5% of the truth in all but the hardest kind (.82 and 1.05 of it).
+
+On straight lines the judged forecast does not move (46.6; replicates 41.3 to 53.7). The simpler rules do: one factor 146.8 (it was 50.7), now the ratio
+of gradients and not of pushes; the row means 51.9 (it was 47.0), now without the prompt's own entry. So the sentence above
+that their clocks differ from the matrix's by 1 to 2% holds for the rule with no growth only, and the curve's and clock's marks
+stay as they were fixed.

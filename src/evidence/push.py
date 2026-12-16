@@ -71,7 +71,7 @@ def along(direction: Sequence[torch.Tensor], lr: float, at: float, device=None) 
 def read_line(read: Callable, direction, lr: float, marks: Sequence[int], start: np.ndarray, device=None) -> dict:
     """The items' change in log-odds and margin at each mark of the line (items by marks)."""
     moved = np.stack([read(along(direction, lr, m, device)) - start for m in marks], axis=1)
-    return {"marks": list(marks), "items": moved[..., 0].tolist(), "margins": moved[..., 1].tolist()}
+    return {"marks": list(marks), "lr": lr, "items": moved[..., 0].tolist(), "margins": moved[..., 1].tolist()}
 
 
 def item_grads(policy, params: Sequence[torch.nn.Parameter], items: Sequence[ProbeItem], rows: int = 128):
@@ -140,6 +140,17 @@ def line_at(marks: Sequence[int], change: np.ndarray, s: float) -> np.ndarray:
     return y[:, j - 1] + (y[:, j] - y[:, j - 1]) * (s - t[j - 1]) / (t[j] - t[j - 1])
 
 
+def slope_at(marks: Sequence[float], change: np.ndarray, s: float) -> np.ndarray:
+    """The items' slope on the line at s: the changes between marks, joined at the marks' midpoints so that it does not
+    jump; before the first midpoint the first one, and past the last mark the last."""
+    t = np.array([0, *marks], dtype=float)
+    y = np.concatenate([np.zeros((len(change), 1)), change], axis=1)
+    slopes, mid = np.diff(y, axis=1) / np.diff(t), (t[1:] + t[:-1]) / 2
+    j = int(np.clip(np.searchsorted(mid, s), 1, len(mid) - 1))
+    w = float(np.clip((s - mid[j - 1]) / (mid[j] - mid[j - 1]), 0, 1))
+    return (1 - w) * slopes[:, j - 1] + w * slopes[:, j]
+
+
 def take_off(
     gram: dict,
     path: dict,
@@ -159,10 +170,14 @@ def take_off(
     (gram's q_push, every source of push in it), and only the growth of the paid replies' push b (push_of) is modelled.
     The probe's items stand for the training prompts, share of all prompts have replies of both kinds, and the loss
     divides by the batch's reply tokens (`tokens` a reply). An item is not a training prompt, so j = i is left out.
-    The log-odds move the same way with ll. The line's bend enters through the prompts' common progress
-    S = sum u / sum v (u: first-order change so far): the change is line(S) + (u - v S)·bend(S), with bend(S) the mean
-    change on the line over its first-order size. If every push grows by one factor (ql[i, j] = c_i w_j with v_i in
-    proportion to c_i) that is exactly the line read at S.
+    The log-odds move the same way with ll.
+
+    The line's bend enters twice. Reading: with S = sum u / sum v over the items that rise at the start (u: first-order
+    change so far; items with v <= 0 would make the sums meaningless), the change is line(S) + (u - v S)·bend(S),
+    bend(S) the rising items' mean change on the line over its first-order size. Pushing: the log-odds' gradients carry
+    the push, and where the line bends they have changed by its slope there over its slope at the start, so every speed
+    is multiplied by that ratio (at least 0). If the gradient keeps its direction, "common" is exactly the change of
+    time R = sum b_j(S) y_j'(S) / sum b_j(0) y_j'(0), y_j the log-odds on the line.
 
     rule: "frozen" (no growth), "common" (every item's speed times the prompts' mean push over its start's), "row"
     (the kernel's row means: what a prompt gains depends on the batch's total push only) or "kernel". which: the mean
@@ -173,36 +188,42 @@ def take_off(
     vq, vl = lr * np.asarray(gram["q_push"])[which], lr * np.asarray(gram["l_push"])[which]
     qs, xs = np.asarray(path["margins"]), np.asarray(path["items"])
     off = (1 - np.eye(n)) * n / (n - 1)
+    # "row": what an item gains depends on the batch's total push alone, its own left out of it as in "kernel"
     kq, kl = (lr * share / tokens * np.asarray(gram[k]) * off for k in ("ql", "ll"))
     if rule == "row":
-        kq, kl = (np.repeat(k.mean(1, keepdims=True), n, axis=1) for k in (kq, kl))
+        kq, kl = (np.repeat(k.sum(1, keepdims=True) / (n - 1), n, axis=1) * (1 - np.eye(n)) for k in (kq, kl))
+    marks = np.asarray(path["marks"], dtype=float) * path.get("lr", lr) / lr  # the line was read at its own rate
     b0 = push_of(x0, gate, g)
     uq, ul = np.zeros(n), np.zeros(n)
     need = -m0
     crossed = np.where(need <= 0, 0.0, np.inf)
     before, t, speed_up = np.zeros(n), 0.0, []
     common = rule in ("frozen", "common")
+    upq, upx = vq > 0, vl > 0  # the items that rise at the start: the progress S and the bend are read on them
+    if not upq.any() or not upx.any():
+        raise ValueError("no item rises at the start")
 
-    def along_line(u: np.ndarray, v: np.ndarray, s: float, change: np.ndarray) -> np.ndarray:
-        y = line_at(path["marks"], change, s)
+    def along_line(u: np.ndarray, v: np.ndarray, up: np.ndarray, s: float, change: np.ndarray) -> np.ndarray:
+        y = line_at(marks, change, s)
         if common or s <= 0:
             return y if common else u
-        return y + (u - v * s) * float(y.mean() / (v.mean() * s))
+        return y + (u - v * s) * float(y[up].mean() / (v[up].mean() * s))
 
-    s = 0.0
+    s, b = 0.0, b0
     while t < horizon and np.isinf(crossed).any():
-        x = x0 + along_line(ul, vl, s, xs)
-        b = push_of(x, gate, g)
-        grown = b.mean() / b0.mean()
-        if common:
+        slope = slope_at(marks, xs, s)
+        if common:  # F1's ratio: the gradient along the line over its start's
+            grown = max(float((b * slope).sum() / (b0 * slope_at(marks, xs, 0.0)).sum()), 0.0)
             s += step * (grown if rule == "common" else 1.0)
             speed_up.append(grown if rule == "common" else 1.0)
         else:
-            dq, dl = vq + kq @ (b - b0) / n, vl + kl @ (b - b0) / n
+            bent = max(float(slope[upx].mean() / slope_at(marks, xs, 0.0)[upx].mean()), 0.0)
+            dq, dl = bent * (vq + kq @ (b - b0) / n), bent * (vl + kl @ (b - b0) / n)
             uq, ul = uq + step * dq, ul + step * dl
-            s = max(float(uq.sum() / vq.sum()), 0.0)
-            speed_up.append(float(dq.sum() / vq.sum()))
-        now = along_line(uq, vq, s, qs)
+            s = max(float(uq[upq].sum() / vq[upq].sum()), 0.0)
+            speed_up.append(float(dq[upq].sum() / vq[upq].sum()))
+        now = along_line(uq, vq, upq, s, qs)
+        b = push_of(x0 + along_line(ul, vl, upx, s, xs), gate, g)
         hit = np.isinf(crossed) & (now >= need)
         crossed[hit] = t + step * ((need - before) / np.where(now > before, now - before, 1.0))[hit].clip(0, 1)
         before, t = now, t + step

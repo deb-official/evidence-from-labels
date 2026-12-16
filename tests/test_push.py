@@ -110,13 +110,59 @@ def test_take_off_solves_the_coupled_equations():
     assert frozen["updates"] > got["updates"] and frozen["speed_up"] == 1.0 and got["speed_up"] > 1
 
 
+def world(concave, n=300, spread=0.0, noise=0.0, seed=0, sign=0.0, base=0.0):
+    """A world in parameters whose truth is known: log-odds x0 + h(phi_i . theta), h(z) = concave log(1 + z / concave);
+    theta follows the pushes' true gradient, sum b_j h'_j phi_j / n, plus a steady base push. Gives take_off's inputs
+    and each item's true crossing. lr = share = tokens = 1."""
+    rng = np.random.default_rng(seed)
+    x0 = -rng.uniform(1.0, 6.0, n)
+    phi = np.concatenate([np.exp(spread * rng.standard_normal((n, 1))), noise * rng.standard_normal((n, 6))], axis=1)
+    phi[: int(sign * n)] *= -1  # items that the batch pushes back
+    still = np.r_[base, np.zeros(6)]
+
+    def h(z):
+        return np.where(z > 0, concave * np.log1p(np.maximum(z, 0) / concave), z)
+
+    def dh(z):
+        return np.where(z > 0, 1 / (1 + np.maximum(z, 0) / concave), 1.0)
+
+    def grad(theta):
+        z = phi @ theta
+        return phi.T @ (push.push_of(x0 + h(z), 1.0, 8) * dh(z)) / n + still
+
+    g0 = grad(np.zeros(7))
+    line = np.stack([h(phi @ (m * g0)) for m in push.PATH_AT], axis=1).tolist()
+    k, v = phi @ phi.T, phi @ g0
+    gram = {"start": np.stack([x0, x0], 1), "ql": k, "ll": k, "q_push": v[None], "l_push": v[None]}
+    theta, t, at = np.zeros(7), 0.0, np.full(n, np.inf)
+    while t < 600:
+        theta, t = theta + 0.1 * grad(theta), t + 0.1
+        at[np.isinf(at) & (x0 + h(phi @ theta) >= 0)] = t
+    return gram, {"marks": list(push.PATH_AT), "lr": 1.0, "items": line, "margins": line}, at
+
+
+def ratio(gram, path, at, rule):
+    return push.take_off(gram, path, 1.0, 1.0, 1.0, 1.0, 8, rule, 600)["updates"] / float(np.median(at))
+
+
 def test_one_common_factor_is_exact_when_the_kernel_is_one_even_on_a_bent_line():
-    gram, path, _, _ = made(n=200, spread=0.0)  # equal speeds: every gain is the batch total's
-    bent = (8 * np.log1p(np.array(path["margins"]) / 8)).tolist()
-    path = path | {"margins": bent, "items": bent}
-    rules = {r: push.take_off(gram, path, 1.0, 1.0, 1.0, 1.0, 8, r, 2000) for r in ("common", "row", "kernel")}
-    assert rules["row"]["updates"] == pytest.approx(rules["common"]["updates"], rel=0.01)
-    assert rules["kernel"]["updates"] == pytest.approx(rules["common"]["updates"], rel=0.01)
+    for concave in (1e6, 8.0, 3.0):  # straight, bent, bent hard
+        w = world(concave)
+        for rule in ("common", "row", "kernel"):
+            assert ratio(*w, rule) == pytest.approx(1, abs=0.04), (concave, rule)
+
+
+def test_the_kernel_rule_finds_the_truth_where_items_differ_and_some_go_back():
+    for seed in range(3):
+        w = world(8.0, spread=0.3, noise=0.15, sign=0.2, base=0.005, seed=seed)
+        assert (w[0]["q_push"][0] < 0).mean() > 0.1
+        assert ratio(*w, "kernel") == pytest.approx(1, abs=0.12)
+
+
+def test_another_rate_rescales_the_line():
+    gram, path, _ = world(8.0, n=60)
+    one, two = (push.take_off(gram, path, lr, 1.0, 1.0, 1.0, 8, "kernel", 600, 0.02)["updates"] for lr in (1.0, 2.0))
+    assert two == pytest.approx(one / 2, rel=0.01)
 
 
 def test_take_off_reads_paid_items_as_crossed_and_a_still_one_as_never():
