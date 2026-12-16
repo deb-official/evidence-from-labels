@@ -509,6 +509,7 @@ def rarity_sgd(took: Mapping, forms: Mapping, horizon: Mapping, sgd_cells: Mappi
     }
 
 
+SGD_KINDS = ("frozen", "feedback", "feedback_shared")  # velocity.forecasts' sgd_cells
 CALIBRATION_SPREAD = 2.0  # a slope is read only if the forecasts differ by at least this factor
 
 
@@ -1676,13 +1677,16 @@ def v3(
         ("sgd", {64: "b_sgd_n64", 256: "b_sgd_g8", 1024: "b_sgd_n1024"}),
     ):
         for n, cell in cells_n.items():
-            # the growing push is plain SGD's; AdamW's reported times read the margin at its frozen speed
-            want = when_time(fcast.get(opt), n, which if opt == "sgd" else "absolute_margin")
+            # round 13: AdamW's push grows too (its step is mostly the noise's size); its frozen speed stays beside it
+            want = when_time(fcast.get(opt), n, which)
+            frozen = when_time(fcast.get(opt), n, "absolute_margin")
+            want = frozen if want is None and opt == "adamw" else want
             beside = (((fcast.get(opt) or {}).get("absolute_deficit")) or {}).get(f"N{n}")
             seen = [v for v in took.get(cell, {}).values() if v is not None]
             if want and seen:
                 med = float(np.median(seen))
                 row = {"forecast": want, "forecast_deficit": beside, "observed": med}
+                row["forecast_frozen"] = frozen
                 row["forecast_shared"] = when_time(fcast.get(opt), n, "absolute")  # one velocity for every item
                 row["forecast_item"] = when_time(fcast.get(opt), n, "absolute_item")  # each item's own
                 if isinstance(want, str):  # "no take-off": the replay's velocity was not positive
@@ -1704,12 +1708,10 @@ def v3(
         pilot = median(took["b_sgd_g8"].values()) if took.get("b_sgd_g8") else math.inf
         rival = {c: pilot * v for c, v in scaled.items() if v and c in sgd_fc} if math.isfinite(pilot) else {}
         b_out["calibration"] = {
-            kind: calibration({c: v.get(kind) for c, v in sgd_fc.items()}, took) for kind in ("frozen", "feedback")
+            kind: calibration({c: v.get(kind) for c, v in sgd_fc.items()}, took) for kind in SGD_KINDS
         } | {
             "pilot_scaled": calibration(rival, took),  # its own cell left out; on these cells the forecasts' too:
-            "on_its_cells": {
-                kind: calibration({c: sgd_fc[c].get(kind) for c in rival}, took) for kind in ("frozen", "feedback")
-            },
+            "on_its_cells": {kind: calibration({c: sgd_fc[c].get(kind) for c in rival}, took) for kind in SGD_KINDS},
         }
     prompts: dict = {}  # round 12: the same forecasts prompt by prompt, from the saved replies
     for opt, cells_n in (
@@ -1734,6 +1736,11 @@ def v3(
         "met": all(r["as_forecast"] for r in rows_sgd) if all(rows_sgd) and timed_cells >= 2 else None,
         "chance_if_right": (final.get("absolute_sgd") or {}).get("chance_if_right"),
         "chance_if_early": (final.get("absolute_sgd") or {}).get("chance_if_early"),
+    }
+    rows_adamw = [absolute.get(f"adamw_N{n}") for n in judged]
+    b_out["absolute_adamw"] = {  # round 13: AdamW's own criterion, at a factor of 2 in every N cell
+        "cells": judged,
+        "met": all(r.get("within_2", r["as_forecast"]) for r in rows_adamw) if all(rows_adamw) else None,
     }
     timed = {n: r for n, r in zip(judged, rows_sgd, strict=True) if r and not isinstance(r["forecast"], str)}
     tau_3 = per_level(fa, fa["levels"][2]).get("tau_log")

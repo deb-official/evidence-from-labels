@@ -1004,7 +1004,7 @@ def one_speed(cell: dict | None) -> dict | None:
     return out
 
 
-def feedback_take_off(forecast: dict | None, cell: dict | None, gate: float, g: int) -> dict | None:
+def feedback_take_off(forecast: dict | None, cell: dict | None, gate: float, g: int, damp: float = 0.0) -> dict | None:
     """The take-off forecast with the speed following the policy (round 12). The replay holds the starting model's
     gradients, so its speeds are frozen; but under a plain gradient a prompt's expected push grows with the chance p
     of a rewarded reply, as E[sqrt(m(G - m))]/G (clock.group_weight times p(1 - p)), here with the replies that fail
@@ -1012,7 +1012,10 @@ def feedback_take_off(forecast: dict | None, cell: dict | None, gate: float, g: 
     mean push now over their mean push at the start: the prompts share LoRA's weights, so one prompt's rewards move
     the others (an assumption, stated; with it no kernel between prompts is needed). Each prompt's log-odds then pass
     through the frozen path x_i + v_i s at a later or earlier update, and a crossing the frozen forecast puts at s
-    falls at the integral of ds/R up to s. Nothing is fitted. For plain SGD only: AdamW divides the push's size out.
+    falls at the integral of ds/R up to s. Nothing is fitted. AdamW divides the step by the gradient's size, signal
+    and noise together (round 13): with damp = N/b, the signal's share of the noise at the start, a step grows as
+    R sqrt((1 + damp)/(1 + R^2 damp)), which is R while the noise leads and stops growing once the signal does. damp 0
+    is plain SGD.
     forecast: item_take_off's; cell: the same replay. Gives the updates (the median, "no take-off" if half never
     cross), each prompt's, and R at the frozen forecast's median."""
     from evidence import clock
@@ -1039,6 +1042,7 @@ def feedback_take_off(forecast: dict | None, cell: dict | None, gate: float, g: 
     at = {k: t for k, t in forecast["items"].items() if t is not None}
     grid = np.unique(np.concatenate([[0.0], np.geomspace(1e-2, max(at.values(), default=1.0), 2000)]))
     speed = np.array([push(s) for s in grid]) / push(0.0)
+    speed = speed * np.sqrt((1 + damp) / (1 + speed**2 * damp))
     with np.errstate(divide="ignore"):
         slow = np.where(speed > 0, 1 / speed, np.inf)
     passed = np.concatenate([[0.0], np.cumsum((slow[1:] + slow[:-1]) / 2 * np.diff(grid))])
@@ -1066,6 +1070,7 @@ def forecasts(
     item_gaps: dict[str, float] | None = None,
     gate: float | None = None,
     other: dict[str, tuple[int, dict[str, float]]] | None = None,
+    b: float | None = None,
 ) -> dict:
     """Round 8's forecasts from the replays at level k_3, all read before the runs (PROTOCOL.md section 4), each a
     ratio_of row (the point, its jackknife interval, why). rates: {"sgd": the rate in force, "adamw": 5e-5}; sgd_clip:
@@ -1087,8 +1092,9 @@ def forecasts(
       forecast on the margin and the one with the push growing. other: the cells at another level, (the level, its
       item_gaps): k_m, and k_1 and k_4 in the first setting;
     - absolute_margin: the same with the gap's own closing speed, so that distance and speed are one quantity;
-    - absolute_feedback: under SGD, absolute_margin with the push growing as the reward gets common (feedback_take_off;
-      gate: the share of the starting model's replies that earn the base reward)."""
+    - absolute_feedback: absolute_margin with the push growing as the reward gets common (feedback_take_off; gate: the
+      share of the starting model's replies that earn the base reward); under AdamW only when b, the noise scale in
+      replies, is given."""
 
     def find(
         opt: str,
@@ -1118,6 +1124,12 @@ def forecasts(
             raise ValueError(f"two replays for {opt}, N {n}, G {g}, dither {dither}, clip {want_clip}")
         return got[0] if got else None
 
+    def grown(opt: str, n: int, c: dict | None) -> dict | None:
+        if not item_gaps or not gate or (opt == "adamw" and not b):
+            return None
+        damp = n / b if opt == "adamw" else 0.0
+        return feedback_take_off(item_take_off(item_gaps, c, "v_margins"), c, gate, 8, damp)
+
     positive = [x for x in (gaps or ()) if x > 0]
     gap = float(np.median(positive)) if positive else None
     out: dict = {"level": level, "rates": rates, "sgd_clip": sgd_clip, "median_deficit": deficit, "median_gap": gap}
@@ -1137,19 +1149,11 @@ def forecasts(
                 f"N{n}": item_take_off(item_gaps, find(opt, n, 8), "v_margins") if item_gaps else None
                 for n in (64, 256, 1024)
             },
-            "absolute_feedback": {  # round 12: the margin's forecast with the push growing (plain SGD only)
-                f"N{n}": feedback_take_off(item_take_off(item_gaps, c, "v_margins"), c, gate, 8)
-                if item_gaps and gate and opt == "sgd"
-                else None
-                for n in (64, 256, 1024)
-                for c in [find(opt, n, 8)]
+            "absolute_feedback": {  # round 12: the margin's forecast with the push growing
+                f"N{n}": grown(opt, n, find(opt, n, 8)) for n in (64, 256, 1024)
             },
             "absolute_feedback_shared": {  # the same with one speed, the prompts' mean, for every prompt
-                f"N{n}": feedback_take_off(item_take_off(item_gaps, c, "v_margins"), c, gate, 8)
-                if item_gaps and gate and opt == "sgd"
-                else None
-                for n in (64, 256, 1024)
-                for c in [one_speed(find(opt, n, 8))]
+                f"N{n}": grown(opt, n, one_speed(find(opt, n, 8))) for n in (64, 256, 1024)
             },
             "absolute_first_order": {  # the same gap over L alone: what the second-order term changes (round 9)
                 f"N{n}": in_updates(gap, {"v_roll": c["L"]} if c and "L" in c else None)
@@ -1179,10 +1183,14 @@ def forecasts(
         out["sgd_cells"] = {}
         for name, (n, g, more) in plan.items():
             cell = find("sgd", n, g, **more)
-            frozen = item_take_off(other[name][1] if name in other else item_gaps, cell, "v_margins")
-            grown = feedback_take_off(frozen, cell, gate, g) if gate else None
+            own = other[name][1] if name in other else item_gaps
+            frozen = item_take_off(own, cell, "v_margins")
             if frozen:
-                out["sgd_cells"][name] = {"frozen": frozen["updates"], "feedback": (grown or {}).get("updates")}
+                row = {"frozen": frozen["updates"]}
+                for kind, c in (("feedback", cell), ("feedback_shared", one_speed(cell))):
+                    got = feedback_take_off(item_take_off(own, c, "v_margins"), c, gate, g) if gate else None
+                    row[kind] = (got or {}).get("updates")
+                out["sgd_cells"][name] = row
     if k4 is not None:  # BR4 (round 10): ReDit's lever at k_4, against family A's k_4 cell
         noisy = find("adamw", 256, 8, noise=REWARD_NOISE, at=k4)
         out["adamw"]["redit_k4"] = {"M1": ratio_of(find("adamw", 256, 8, at=k4), noisy, "adamw reward noise at k_4")}
@@ -1641,6 +1649,7 @@ def main(argv: list[str] | None = None) -> None:
             by_item,
             fa.get("g0"),
             other,
+            noise["b"],
         )
         if missing := missing_forecasts(fc, a.reduced, a.with_dither):
             raise ValueError(f"no replay, or no finite ratio, for the planned forecasts: {', '.join(missing)}")

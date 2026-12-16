@@ -607,7 +607,7 @@ SGD); the rate cross reads half the rate alone.
     If the development forecast of SGD's N = 1024 take-off is beyond 170 updates, b_sgd_n1024 and its replications run to
     350 updates in all three settings, with ABSOLUTE_HORIZONS and the run lists changed before the lock (the last updates
     given as 250 for these cells elsewhere in this file then read 350). If the hours for that are not available, the
-    runs keep 250 updates and the chances above, which count the censoring, are quoted with the call. **Under AdamW reported only.**
+    runs keep 250 updates and the chances above, which count the censoring, are quoted with the call. **AdamW has a criterion of its own, below.**
     **Which forecast the call reads (round 12; written 2026-12-15, before any replay had been read).** The distance and
     the speed are read on one quantity, the prompt's margin: the log-probability of its likeliest paid quote less that
     of its likeliest unpaid one (velocity.item_margins), minus the gap at the start; the greedy quote turns paid where
@@ -626,8 +626,12 @@ SGD); the rate cross reads half the rate alone.
     Under SGD the call reads the second; the frozen one is reported beside it, with the two forecasts read before round
     12. If on development, at N = 64, 256 or 1024, a jackknife replicate of the frozen forecast lies beyond 1.25 of its
     point, every prompt takes the prompts' mean speed instead ("absolute_feedback_shared"; velocity.when_rule; the
-    choice is velocity.WHEN_FORECAST, recorded in velocity.json). Under AdamW the frozen margin forecast is reported
-    (AdamW divides the push's size out), and it leaves A's motion out (the replay moves B only).
+    choice is velocity.WHEN_FORECAST, recorded in velocity.json). Under AdamW the same two steps are read, with the growth
+    damped (round 13): the size AdamW divides by holds signal and noise, and at N replies an update the signal's share is
+    N/b of the noise's, so a step grows as R·sqrt((1 + N/b)/(1 + R²·N/b)); at development's b/N of about 70 that is
+    nearly R. It leaves A's motion out (the replay moves B only). **AdamW's times are a criterion of their own
+    (tally, absolute_adamw):** met if the seed-median take-off lies within a factor of 2 of the forecast at every N the
+    setting judges. The bar is wider than SGD's because the argument is an approximation; the frozen forecast stays beside it.
     **Baselines added in round 12** (tally.baselines), none with a say in the call: *naive*, half of each cell's last
     update; *first order*, the median gap over the first-order speed, no replay; *early slope*, seed 1's N = 256 run
     extrapolated from its first 64 updates as item_take_off reads the replay, at the measuring run's own compute
@@ -777,7 +781,7 @@ the same locked code (scripts/v3_runs.py's REPLICATIONS names both):
   section 4's rules; the N call by section 1's rule on them; on HateXplain BD and BJ (AdamW's dither, alone and with
   the batch); and **the call "when" over SGD's N = 64, 256 and 1024** (sections 1 and 4; each cell's
   seed-median take-off within 1.5 of its forecast, with its chance when the forecasts are right in velocity.json's
-  absolute_sgd), beside all three baselines, the two carried ones from the first setting's tally; AdamW's reported. The paper reports each setting's call as a replication beside the first
+  absolute_sgd), beside all three baselines, the two carried ones from the first setting's tally, and AdamW's at 2. The paper reports each setting's call as a replication beside the first
   setting's; they are not pooled. G, the rate cross, SGD's dither, the ReDit contrast and the clip are not run in
   these settings.
 

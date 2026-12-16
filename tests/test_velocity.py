@@ -690,6 +690,10 @@ def test_the_feedback_forecast_integrates_the_push_and_adds_no_constant():
         assert got["updates"] == pytest.approx(closed(p0) / 0.1, rel=0.02)
         assert got["gaps"] == frozen["gaps"] and got["start"] == frozen["start"]  # what tally.prompt_times reads
         assert frozen["updates"] / got["updates"] == pytest.approx(late, rel=0.03) and got["speed_up"] > 1
+    late = {d: velocity.feedback_take_off(frozen, cell, 1.0, 8, d)["updates"] for d in (0.0, 1 / 70, 1.0, 1e6)}
+    assert late[0.0] == got["updates"] and late[0.0] < late[1 / 70] < late[1.0] < late[1e6]
+    assert late[1 / 70] == pytest.approx(late[0.0], rel=0.1)  # AdamW in the noise: nearly SGD's growth
+    assert late[1e6] == pytest.approx(frozen["updates"], rel=1e-3)  # no noise: the size is divided out
     still = {"v_items": {"a": 0.0, "b": 1e-6}, "start_items": {"a": -2.0, "b": -2.0}}
     frozen = velocity.item_take_off({"a": 1.0, "b": 1e-5}, still)
     got = velocity.feedback_take_off(frozen, still, 1.0, 8)
