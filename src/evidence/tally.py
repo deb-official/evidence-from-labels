@@ -523,7 +523,8 @@ def calibration(
     intercept + slope * log(forecast), least squares. A right forecast with no fitted constant has slope 1 and lies on
     the line observed = forecast, so "factor", exp of the mean log error, is read beside the slope (the intercept
     itself is at a forecast of one update, far outside the cells). 95% intervals over draws of each cell's seeds.
-    within_1.5 and median_factor over the timed cells. A cell with no time forecast, or whose median is censored, is
+    within_1.5 and median_factor over the timed cells; "met": calibration_met, None if the
+    forecasts spread too little for a slope. A cell with no time forecast, or whose median is censored, is
     left out and named: "stalls" where both agree it never takes off, else "missed". None under three timed cells."""
     cells = {c: v for c, v in forecast.items() if v is not None and took.get(c)}
     timed, stalls, missed = [], [], []
@@ -563,7 +564,49 @@ def calibration(
         "factor_interval": [float(low[1]), float(high[1])],
         "median_factor": float(np.exp(np.median(err))),
         "within_1.5": float(np.mean(err <= math.log(1.5))),
+        "met": calibration_met(slope, err, len(missed)) if wide else None,
     }
+
+
+# round 13: the calibration as the criterion "when", its bars fixed on simulated power before the lock
+SLOPE_BAR, TYPICAL_BAR, WORST_BAR = (0.67, 1.5), 1.5, 2.0
+
+
+def calibration_met(slope: float, err: np.ndarray, missed: int) -> bool:
+    """Met if the slope lies in SLOPE_BAR, the median factor between observed and forecast over all cells is at most
+    TYPICAL_BAR, and all cells but one at most lie within WORST_BAR. err: the timed cells' |log error|; a missed cell
+    (one side a time, the other none) counts as infinitely far."""
+    e = np.sort(np.concatenate([err, np.full(missed, np.inf)]))
+    low, high = SLOPE_BAR
+    return bool(low <= slope <= high and np.median(e) <= math.log(TYPICAL_BAR) and e[-2] <= math.log(WORST_BAR))
+
+
+def calibration_chance(
+    forecast: Mapping[str, float],
+    true: Mapping[str, float],
+    seeds: Mapping[str, int],
+    horizons: Mapping[str, float],
+    sd: float = 0.3,
+    common: float = 0.15,
+    own: float = 0.15,
+    sims: int = 4000,
+    seed: int = 20261215,
+) -> float:
+    """The chance that the calibration is met when the cells' median take-offs are `true` (a form's times) and the
+    forecasts are `forecast`, each run log-normal with log-SD sd and censored past its cell's horizon; common and own:
+    the log-SDs of the forecast's own error, one draw for every cell and one for each."""
+    rng = np.random.default_rng(seed)
+    cells = [c for c, v in forecast.items() if isinstance(v, (int, float)) and c in true]
+    at, ok = np.array([float(forecast[c]) for c in cells]), 0
+    for _ in range(sims):
+        x = np.log(at) + rng.normal(0, common) + rng.normal(0, own, len(cells))
+        y = np.array([np.median(math.log(true[c]) + rng.normal(0, sd, seeds[c])) for c in cells])
+        late = y > np.log([horizons[c] for c in cells])
+        if len(cells) - late.sum() < 3:
+            continue
+        slope = float(np.polyfit(x[~late], y[~late], 1)[0])
+        ok += calibration_met(slope, np.abs(y - x)[~late], int(late.sum()))
+    return ok / sims
 
 
 PROMPT_DRAWS = 2000  # bootstrap draws over the prompts

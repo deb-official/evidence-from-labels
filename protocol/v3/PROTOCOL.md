@@ -645,11 +645,21 @@ SGD); the rate cross reads half the rate alone.
     push grows with the reward, the noise also delays the mean, in one direction, proved for one prompt alone) and the forecast's own relative
     error, one draw for the three cells (they share the gaps and SGD's first-order speed, so they are not three
     independent tests, and the paper says so), beside the chances without them.
-    **The calibration, reported (round 12; tally.calibration).** Every SGD cell with a replay of its own is forecast
+    **The calibration, the criterion "when" (round 12, judged since round 13; tally.calibration).** Every SGD cell with a replay of its own is forecast
     the same way (velocity.forecasts' sgd_cells): N, G = 2 and 16, k_m, N = 64 at a quarter of the rate, dropout, ReDit
     and the binding clip. Read: the least-squares slope of log observed on log forecast (if the forecasts span at least
     a factor of 2) and the mean factor between the two, with 95% intervals over the seeds; 1 and 1 if the forecast is
-    right. Beside it, on the cells it covers, the N = 256 run's time scaled by the published ratios.
+    right. **Met** (tally.calibration_met) if the slope lies in [0.67, 1.5], the median factor between observed and
+    forecast is at most 1.5, and every cell but one at most lies within a factor of 2; a cell where only one of the two
+    is a time counts as a miss. Why it took the place of the three N cells: SGD's expected step does not depend on N,
+    so those are three looks at nearly one number, and a guess met them with chance .11 to .26. N = 64, 256 and 1024 are
+    still reported as before, as one look. The bars were set by simulation, before any confirmatory run, on development's forms for rarity and
+    group size and on placeholder ratios for k_m, dropout, reward noise and the clip. With
+    forecast errors of log-SD .15 to .3 shared and .15 to .2 per cell, and runs of log-SD .3 to .45, a right forecast is
+    met with chance .54 to .95; one 1.5 times early with .30 to .42; the frozen speed (3 times late), one number for
+    all cells and the count of rewarded replies each with .01 or less. The setting's own chances go into the predictions
+    commit (tally.calibration_chance). In the replication settings, which hold the N cells only, the forecasts do not
+    spread and the three N cells within 1.5 stay the reading. Beside it, on the cells it covers, the N = 256 run's time scaled by the published ratios.
     **Prompt by prompt, a criterion (round 12; tally.prompt_times).** Per SGD N cell, each prompt's forecast crossing
     against the seed median of the first evaluation at which its greedy quote is paid, over the prompts unpaid at the start:
     Spearman's correlation, beside that of two orderings with no replay, the gap alone and the starting paid share. Met

@@ -591,6 +591,20 @@ def test_prompt_times_score_the_forecast_prompt_by_prompt_against_the_gap_alone(
     assert tally.prompt_times({"items": {"a": 1.0}, "gaps": {"a": 1.0}}, [{"a": 1.0}], 450) is None
 
 
+def test_the_calibration_passes_a_right_forecast_and_fails_the_rivals():
+    cells = [f"c{i}" for i in range(12)]
+    wait = np.array([1, 1, 1, 2.6, 0.7, 2, 0.7, 0.85, 4, 1.3, 1, 1.2])
+    right = dict(zip(cells, 25 * wait, strict=True))
+    seeds, far = dict.fromkeys(cells, 3), dict.fromkeys(cells, 1e4)
+    assert tally.calibration_chance(right, right, seeds, far, sims=400) > 0.85
+    assert tally.calibration_chance(dict.fromkeys(cells, 25.0), right, seeds, far, sims=400) < 0.02
+    assert tally.calibration_chance({c: 3 * t for c, t in right.items()}, right, seeds, far, sims=400) < 0.02
+    assert tally.calibration_chance(right, {c: t**2 / 25 for c, t in right.items()}, seeds, far, sims=400) < 0.05
+    assert tally.calibration_met(1.0, np.array([0.1, 0.1, 0.1, 0.9]), 0)  # one cell may be far off
+    assert not tally.calibration_met(1.0, np.array([0.1, 0.1, 0.1, 0.9]), 1)  # not two
+    assert not tally.calibration_met(0.5, np.zeros(5), 0)
+
+
 def test_the_stall_test_knows_a_forecast_from_a_guess():
     rng = np.random.default_rng(0)
     draws = [rng.integers(0, 60, 60) for _ in range(400)]
