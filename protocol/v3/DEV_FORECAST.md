@@ -414,3 +414,22 @@ the login node died without output or file; the same command then ran as a job.
 
 So for who flips, reading the model along the line beats the kernel fixed at the start; the prompts' effects on each other add nothing; and no rival gets the number that flip right (curve distances .24 to .53).
 AdamW and G = 2 are still running and will be read apart.
+
+## Why: every SGD run of the pilot collapsed (exploratory, written Wed 2026-12-16 10:50 EST, after the verdict; the verdict stands)
+The runs' logs show training that broke, not training that was slow. The rate is 1.01, plain SGD without clipping.
+
+| Run | What happened | When |
+|---|---|---|
+| N = 256, seed 1 | accuracy under .1, no reply passes, gradient exactly 0 | from about update 13 |
+| N = 256, seed 2 | gradient 0 from about update 10, accuracy about .5; then broken | from about update 52 |
+| N = 256, seed 3 | accuracy under .1, replies of 125 tokens, gradient 0 | from about update 18 |
+| N = 64, seed 1 | gradient 0, accuracy about .5 | from about update 10 |
+| N = 64, seed 2 | accuracy near 0, gradient 0 | from about update 6 |
+| N = 64, seed 3 | gradient 0, accuracy about .5; then near 0 | from about update 10; 132 |
+
+Once every reply of a group earns the same, GRPO's advantages are all 0 and plain SGD stops for good: the run cannot come back. The AdamW runs at N = 64 ended at accuracies of .75 to .85, one of them after a long stretch with gradients near 0.
+
+- **What the pilot did not test:** the forecast past the first 10 to 20 updates. The shares .08 and .28 at update 250 are what the runs had reached when they broke.
+- **"Who flips" must be read with this:** the prompts that count as flipped are nearly all those that flipped in the first updates. It says that the forecast ranks the earliest flips well. It does not say that it knows who flips within 250 updates of training that works.
+- The share of disagreements that the judged forecast calls rightly is inflated against any rival that forecasts more flips.
+- **What was missed:** no stability check of SGD at this rate was asked for before the pilot. The forecast follows the average path and has no way to see a collapse. The study's SGD runs must not start at this rate before that is settled.
