@@ -621,6 +621,42 @@ def calibration_chance(
 PROMPT_DRAWS = 2000  # bootstrap draws over the prompts
 
 
+DIRECTION_BAR = 0.8  # DEV_FORECAST: the first push's direction against who ever flips, area under the ROC curve
+
+
+def direction(
+    speeds: Mapping[str, float], gaps: Mapping[str, float], per_seed: Sequence[Mapping[str, float]], horizon: float
+) -> dict | None:
+    """Does a prompt's first push say whether it ever flips? speeds: the measured first-order speed of each prompt's
+    margin at the start; gaps: its starting gap; per_seed: each seed's first_paid. Over the prompts unpaid at the start
+    in every seed, "flipped" if the seeds' median first paid update is within horizon. "rising" and "backwards": the
+    share flipped among prompts whose speed is above 0, and the others; "auc": the chance that a flipped prompt's speed
+    is above an unflipped one's (ties count half); "auc_gap" the same for the smaller gap. "met": auc at least
+    DIRECTION_BAR and above auc_gap. None if every prompt flipped, or none, or all move one way."""
+    keys = sorted(k for k in speeds if all(u.get(k, math.inf) > 0 for u in per_seed))
+    if not keys or not per_seed:
+        return None
+    flipped = np.array([np.median([u.get(k, math.inf) for u in per_seed]) <= horizon for k in keys])
+    v, near = np.array([speeds[k] for k in keys]), -np.array([gaps[k] for k in keys])
+    up = v > 0
+    if flipped.all() or not flipped.any() or up.all() or not up.any():
+        return None
+
+    def auc(x: np.ndarray) -> float:
+        d = x[flipped][:, None] - x[~flipped][None]
+        return float(((d > 0) + 0.5 * (d == 0)).mean())
+
+    a, b = auc(v), auc(near)
+    return {
+        "prompts": len(keys),
+        "rising": float(flipped[up].mean()),
+        "backwards": float(flipped[~up].mean()),
+        "auc": a,
+        "auc_gap": b,
+        "met": a >= DIRECTION_BAR and a > b,
+    }
+
+
 def prompt_times(
     forecast: Mapping,
     per_seed: Sequence[Mapping[str, float]],

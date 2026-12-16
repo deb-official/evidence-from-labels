@@ -183,3 +183,26 @@ On straight lines the judged forecast does not move (46.6; replicates 41.3 to 53
 of gradients and not of pushes; the row means 51.9 (it was 47.0), now without the prompt's own entry. So the sentence above
 that their clocks differ from the matrix's by 1 to 2% holds for the rule with no growth only, and the curve's and clock's marks
 stay as they were fixed.
+
+## Who ever flips: the first push's direction (fixed Tue 2026-12-15 22:16 EST; every pilot job pending, the bent line not yet read)
+Read beside the two tests above; it changes neither of them, nor what the pilot needs to support the forecast.
+
+- **The prediction:** a prompt whose margin the starting gradient moves towards being paid will flip within 250 updates, and one it moves
+  away will not. The speeds are the starting model's alone (gram's q_push, the pooled mean gradient); nothing about the push's growth,
+  the bent line or the clock enters.
+- Of the 362 prompts unpaid at the start under the matrix's candidates, 222 move towards and 140 away; 126 of the 140 by more
+  than two jackknife standard errors, and 200 of the 222.
+- On straight lines the matrix rule has .88 of the first kind flip by 250 and .05 of the second (its replicates .87 to .90, .04 to .06).
+- **Criterion** (tally.direction), at N = 64 and at N = 256 under SGD, the flip the median of the 3 seeds: the area under the ROC curve of the starting
+  speed against flipped or not is at least .80 and above the starting gap's. The rule forecasts .985 against the gap's .62.
+
+Chances at one N (simulated, 3 seeds; run and prompt spreads assumed, two settings):
+
+| If this is the truth | Met |
+|---|---|
+| The forecast, on time or twice as late | 1.00 |
+| A quarter of the prompts' flips unrelated to it | 1.00 |
+| Half of them unrelated | 0 to .03 |
+| All unrelated; the gap alone decides | 0 |
+
+It says who flips and not when, and any rule on the same starting speeds predicts it equally well.

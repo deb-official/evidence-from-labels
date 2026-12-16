@@ -699,3 +699,14 @@ def test_rarity_under_sgd_picks_the_nearest_law_and_reads_a_censored_level_as_a_
         tally.rarity_sgd(runs({"b_sgd_k1": 1.0, "b_sgd_g8": 1.0, "b_sgd_k4": 1.0}), forms, horizon, {})["forecast"]
         is None
     )
+
+
+def test_direction_tells_who_flips_from_who_does_not():
+    speeds = {"a": 0.5, "b": 0.2, "c": -0.1, "d": -0.4, "paid": 1.0}
+    gaps = {"a": 4.0, "b": 9.0, "c": 1.0, "d": 5.0, "paid": 0.5}
+    seeds = [{"a": 8, "b": 60, "paid": 0}, {"a": 4, "b": 90, "c": 30, "paid": 0}, {"a": 8, "b": math.inf, "paid": 0}]
+    r = tally.direction(speeds, gaps, seeds, 250)  # medians: a 8, b 90, c and d never; "paid" is left out
+    assert r["prompts"] == 4 and r["rising"] == 1 and r["backwards"] == 0 and r["auc"] == 1 and r["met"]
+    assert r["auc_gap"] == 0.25  # of a-c, a-d, b-c, b-d only a's gap is below d's
+    assert not tally.direction({k: -v for k, v in speeds.items()}, gaps, seeds, 250)["met"]
+    assert tally.direction(speeds, gaps, seeds, 2) is None
