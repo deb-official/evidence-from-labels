@@ -112,3 +112,34 @@ line's bend is still being measured, so margins here move in straight lines. Und
   before the last section have it growing about fourfold, since they left those prompts out; the last section had it doubling.
 - Forecast shares of the unpaid prompts flipped by updates 16, 32, 64, 128, 256 and 900: .38, .46, .52, .55, .56, .57. So 43% are
   forecast not to flip at all, and the median lies on a flat stretch of the curve: a small error in the share moves it a lot.
+
+## How the pilot will be read: the whole curve (fixed Tue 2026-12-15 21:50 EST; every pilot job pending, no output folder exists)
+The median take-off lies on a flat stretch of the forecast curve, so a small error in the share flipped moves it a lot. The
+judged quantity is therefore the curve itself, the share of prompts flipped by each update.
+
+- **Prompts:** the 359 whose greedy quote is unpaid at the start (a positive gap in the passes).
+- **Forecast:** push.take_off with the measured matrix (rule "kernel") and the measured bent line, for plain SGD at rate 1.01188. The
+  line is still being read. It gets its own entry before any pilot output is opened; if it cannot be read, the straight-line
+  forecast above is the judged one. No other rule will be put in its place after the pilot is seen.
+- **Observed:** for each of seeds 1 to 3, the first evaluation at which a prompt's greedy quote is paid; the share flipped by each
+  update, averaged over the seeds (tally.paid_curve).
+- **Criterion:** the largest vertical distance between the two curves, over updates 2 to 250, is at most .15. Judged at N = 64 and at
+  N = 256; the forecast holds if both pass.
+- **Reported beside it, with no say:** the same distance for every forecast recorded above, the median and the quarter's time, the
+  one time factor that fits best, the prompt-by-prompt order and stall tests, AdamW's curves, and the G = 2 run.
+- The marks written earlier for the median (1.5-fold for SGD, 2-fold for AdamW) are still read and reported for the forecasts they were written for.
+
+What the mark can and cannot tell (simulated, 3 seeds, straight-line paths; the spreads are assumed: first the milder, then the rougher set):
+
+| If this is the truth | Chance to pass |
+|---|---|
+| The forecast | 1.00, .96 |
+| Every prompt 1.5 times later | .90, .83 |
+| Every prompt 2 times later; 2 times earlier | .59, .60; .64, .62 |
+| The prompts forecast never to flip all flip between updates 60 and 250 | 0, 0 |
+| The shared-speed forecasts recorded first (unpaid prompts only; frozen) | 0, 0 |
+| The gap alone with one speed, or one time for every prompt, set to this forecast's median | 0, 0 |
+| No growth rule at all, one factor, or the row means, with the same measured speeds | .99 to 1.00, .95 to .96 |
+
+So it tests the measured per-prompt speeds and the share that never flips. It is weak on the clock: a twofold error in time often
+passes. It cannot tell the matrix from simpler rules that use the same speeds; nothing about the push's growth may be claimed from it.

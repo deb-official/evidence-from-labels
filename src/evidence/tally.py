@@ -706,10 +706,14 @@ def stall_test(
     }
 
 
+CURVE_BAR = 0.15  # the largest vertical distance between the forecast and the observed share of prompts flipped
+
+
 def paid_curve(want: np.ndarray, seen: np.ndarray, horizon: float) -> dict:
     """The take-off as a curve, not one update: the share of the prompts paid so far, as forecast (want: each prompt's
-    crossing) and as observed (seen: seeds by prompts, the first paid evaluation; the seeds' mean share). Reported, no
-    criterion. "quartiles": the update at which a quarter, half and three quarters are paid, forecast and observed
+    crossing) and as observed (seen: seeds by prompts, the first paid evaluation; the seeds' mean share). "met":
+    the distance is at most CURVE_BAR (round 13: the curve is judged, since the median can lie on a flat stretch of it).
+    "quartiles": the update at which a quarter, half and three quarters are paid, forecast and observed
     (None past the horizon). "distance": the largest vertical distance between the two curves over the evaluations at
     which a prompt was first paid, and the horizon; "at": where."""
     late = np.where(seen <= horizon, seen, np.inf)
@@ -720,9 +724,11 @@ def paid_curve(want: np.ndarray, seen: np.ndarray, horizon: float) -> dict:
         at = float(np.sort(x)[math.ceil(share * len(x) - 1e-9) - 1])
         return at if at <= horizon else None
 
+    far = float(np.max(np.abs(gap)))
     return {
+        "met": far <= CURVE_BAR,
         "quartiles": {str(q): [reach(want, q), reach(late.ravel(), q)] for q in (0.25, 0.5, 0.75)},
-        "distance": float(np.max(np.abs(gap))),
+        "distance": far,
         "at": float(times[int(np.argmax(np.abs(gap)))]),
     }
 
