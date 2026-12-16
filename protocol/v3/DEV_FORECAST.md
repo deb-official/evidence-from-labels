@@ -53,3 +53,18 @@ From the replays of dev_meas_n256 (AdamW, file 8627ddd68872689d) and dev_meas_n2
   2.37; the clock's curve at the measured noise says 1.99, a count of rewarded replies 4.
 - SGD at N = 256 with three quarters of the advantages dropped, shared speed, push growing: 20.3 updates against 15.3 without. The
   pilot has no such run.
+
+## AdamW with the push growing (written Tue 2026-12-15 20:07 EST; exploratory; the pilot has no AdamW run)
+Until now AdamW was forecast at its frozen speed, on the argument that its division by the gradient's size removes the push's growth.
+At the measured noise scale (b = 17,878 replies, b/N about 70 at N = 256) that is wrong: the size it divides by is nearly all
+noise, which the push does not move, so the step still grows with the push. With R the push over its start's, a step goes as
+R·sqrt((1 + N/b)/(1 + R²N/b)); nothing is fitted. One speed for all prompts, as when_rule's test says here too (at N = 64 a
+replicate lies 1.31-fold from the point, beyond 1.25):
+
+| AdamW at 5e-5, clip 1 | Frozen, each prompt (above) | Growing, each prompt | **Growing, one speed for all** |
+|---|---|---|---|
+| N = 64 | 130.0 | 69.6 | **41.9** |
+| N = 256 | 54.8 | 30.1 | **25.7** |
+| N = 256, three quarters of the advantages dropped | 74.8 | 41.8 | **29.6** |
+
+Also the SGD run with the clip that binds (N = 64, rate 2.02376, clip .11246): frozen, one speed, 86.1; growing 25.9.
