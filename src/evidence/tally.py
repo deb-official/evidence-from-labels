@@ -609,8 +609,48 @@ def prompt_times(forecast: Mapping, per_seed: Sequence[Mapping[str, float]], hor
     out["median_factor"] = float(np.exp(np.median(err))) if both.any() else None
     out["within_1.5"] = float(np.mean(err <= math.log(1.5))) if both.any() else None
     out["agree"] = float(np.mean((want <= horizon) == (seen <= horizon)))
+    out["stall"] = stall_test(want, by["gap"], seen, horizon, draws)
     out["curve"] = paid_curve(want, np.array([[u.get(k, math.inf) for k in keys] for u in per_seed]), horizon)
     return out
+
+
+STALL_LEAST = 10  # the stall test needs this many prompts that flipped, and this many that did not
+
+
+def stall_test(
+    want: np.ndarray, gap: np.ndarray, seen: np.ndarray, horizon: float, draws: Sequence[np.ndarray]
+) -> dict | None:
+    """Will it ever move (round 13)? The prompts forecast not to be paid by the run's last update (want past the
+    horizon, or inf) against those that were not (the seed median of the first paid evaluation). "precision": of the
+    prompts forecast to stall, the share that did; "recall": of those that stalled, the share forecast to; "youden":
+    recall less the share of the prompts that flipped but were forecast to stall, 0 for a forecast that knows nothing,
+    with its 95% interval over bootstrap draws of the prompts; "met" if the interval lies above 0. "auc": the chance
+    that a prompt that stalled is ordered after one that flipped, by the forecast and by the gap alone (the gap gives
+    an order but no update, so it cannot say which prompts stall). None under STALL_LEAST of either kind."""
+    said, did = want > horizon, seen > horizon
+    if min(did.sum(), (~did).sum()) < STALL_LEAST:
+        return None
+
+    def youden(a: np.ndarray, b: np.ndarray) -> float:
+        return float(a[b].mean() - a[~b].mean()) if b.any() and not b.all() else math.nan
+
+    def auc(x: np.ndarray) -> float:
+        a, b = x[did][:, None], x[~did][None]
+        return float(np.mean((a > b) + 0.5 * (a == b)))
+
+    reps = [youden(said[d], did[d]) for d in draws]
+    low, high = np.nanquantile(reps, [0.025, 0.975])
+    return {
+        "forecast": int(said.sum()),
+        "observed": int(did.sum()),
+        "both": int((said & did).sum()),
+        "precision": float(did[said].mean()) if said.any() else None,
+        "recall": float(said[did].mean()),
+        "youden": youden(said, did),
+        "interval": [float(low), float(high)],
+        "met": bool(low > 0),
+        "auc": {"forecast": auc(want), "gap": auc(gap)},
+    }
 
 
 def paid_curve(want: np.ndarray, seen: np.ndarray, horizon: float) -> dict:

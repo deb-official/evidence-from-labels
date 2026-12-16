@@ -651,6 +651,12 @@ SGD); the rate cross reads half the rate alone.
     Spearman's correlation, beside that of two orderings with no replay, the gap alone and the starting paid share. Met
     in a cell if the 95% interval over the prompts of the forecast's correlation less the gap's lies above 0. If it is
     not met, the replayed speed adds nothing to the gap prompt by prompt, and the paper says so.
+    **Will it ever move (round 13; tally.stall_test), a criterion.** In the same cells: the prompts forecast not to be
+    paid by the run's last update, or never, against those whose seed median was not. Read as precision, recall and
+    Youden's index (recall less the share of the flipped prompts that were forecast to stall; 0 for a forecast that
+    knows nothing). Met in a cell if its 95% interval over the prompts lies above 0; no reading with fewer than 10
+    prompts of either kind. Beside it, the gap alone as an order (the area under the curve): it names no update, so it
+    cannot say which prompts stall.
     Beside it, reported (tally.paid_curve): the whole curve of the share of prompts paid so far, forecast against
     observed (the seeds' mean): the updates at which a quarter, half and three quarters are paid, and the largest
     vertical distance between the curves.

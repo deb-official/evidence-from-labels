@@ -591,6 +591,22 @@ def test_prompt_times_score_the_forecast_prompt_by_prompt_against_the_gap_alone(
     assert tally.prompt_times({"items": {"a": 1.0}, "gaps": {"a": 1.0}}, [{"a": 1.0}], 450) is None
 
 
+def test_the_stall_test_knows_a_forecast_from_a_guess():
+    rng = np.random.default_rng(0)
+    draws = [rng.integers(0, 60, 60) for _ in range(400)]
+    seen = np.r_[np.full(20, INF), np.linspace(10, 440, 40)]
+    want = np.r_[np.full(18, INF), [100.0, 200.0], np.linspace(12, 400, 38), [INF, 900.0]]
+    got = tally.stall_test(want, np.arange(60.0), seen, 450, draws)
+    assert (got["forecast"], got["observed"], got["both"]) == (20, 20, 18) and got["met"]
+    assert got["precision"] == got["recall"] == 0.9 and got["youden"] == pytest.approx(0.9 - 2 / 40)
+    assert got["auc"]["forecast"] > 0.9 and got["auc"]["gap"] == 0  # a gap that runs the wrong way
+    guess = tally.stall_test(rng.permutation(want), np.arange(60.0), seen, 450, draws)
+    assert not guess["met"] and guess["interval"][0] < 0 < guess["interval"][1]
+    never = tally.stall_test(np.full(60, 5.0), np.arange(60.0), seen, 450, draws)
+    assert never["precision"] is None and never["youden"] == 0 and not never["met"]
+    assert tally.stall_test(want, want, np.full(60, 5.0), 450, draws) is None  # every prompt flipped
+
+
 def test_the_paid_curve_is_compared_at_its_quartiles_and_by_its_largest_distance():
     want = np.array([10.0, 20.0, 30.0, math.inf])
     same = tally.paid_curve(want, np.array([[10.0, 20.0, 30.0, math.inf]] * 2), 100)
