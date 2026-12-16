@@ -83,6 +83,9 @@ def test_the_probes_are_problems_never_got_right(tmp_path, monkeypatch):
     monkeypatch.setattr(numeric, "right", lambda text, answer: answer > 4)
     args = ["rates", "--problems", str(data), "--model", "Qwen3-4B", "--tiny", "--n", "2", "--max-new", "4"]
     numeric.main([*args, "--part", "3", "--out", str(out)])
+    numeric.main([*args, "--seed", "1", "--among", str(out), "--out", str(tmp_path / "more.json")])
+    more = json.loads((tmp_path / "more.json").read_text())["parts"]
+    assert {i for part in more.values() for i in part} == {"0", "1", "2", "3"}
     made = ["split", "--problems", str(data), "--rates", str(out), "--out", str(plan), "--probes"]
     numeric.main([*made, "3"])
     got = json.loads(plan.read_text())

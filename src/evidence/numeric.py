@@ -3,7 +3,8 @@
 A problem's rewarded replies cannot be listed, so the forecast of which failed problems training will solve reads them
 by sampling: the weights move along the starting model's mean gradient (push.along) and the moved model answers.
 
-  rates    n replies to each of some problems from the starting model
+  rates    n replies to each of some problems from the starting model; with --among, only to those that an earlier
+           file's replies never got right (a cheap first pass, then more replies to what is left)
   split    the probe problems (not trained on) and the training problems, drawn from a seed; with --rates, the probes
            are problems that the starting model got wrong every time
   train    GRPO with reward 1 for the right answer, the greedy replies to the probes saved at each evaluation; with
@@ -100,16 +101,21 @@ def sampled(policy: Policy, rows: Sequence[dict], n: int, max_new: int, seed: in
     return out
 
 
+def never(path: Path, problems: str) -> set[str]:
+    """The problems that a rates file's replies never got right."""
+    got = json.loads(path.read_text())
+    if got["made_with"]["problems"] != problems:
+        raise ValueError(f"{path} was made from another problems file")
+    return {i for part in got["parts"].values() for i, x in part.items() if not any(x["right"])}
+
+
 def split(a: argparse.Namespace) -> None:
     rows = read(a.problems)
     random.Random(f"split/{a.seed}").shuffle(rows)
     may = {r["id"] for r in rows}
     digest = hashlib.sha256(a.problems.read_bytes()).hexdigest()
     if a.rates:
-        got = json.loads(a.rates.read_text())
-        if got["made_with"]["problems"] != digest:
-            raise ValueError(f"{a.rates} was made from another problems file")
-        may = {i for part in got["parts"].values() for i, x in part.items() if not any(x["right"])}
+        may = never(a.rates, digest)
     probe = [r["id"] for r in rows if r["id"] in may][: a.probes]
     if len(probe) < a.probes:
         raise ValueError(f"only {len(probe)} problems can be probes, not {a.probes}")
@@ -124,8 +130,12 @@ def rates(a: argparse.Namespace) -> None:
     rows = read(a.problems)
     random.Random(f"rates/{a.seed}").shuffle(rows)
     rows = rows[: a.first] if a.first else rows
-    policy = Policy.load(resolve(a.model), tiny=a.tiny)
     made = {"problems": hashlib.sha256(a.problems.read_bytes()).hexdigest(), "model": a.model, "seed": a.seed}
+    if a.among:
+        left = never(a.among, made["problems"])
+        rows = [r for r in rows if r["id"] in left]
+        made["among"] = hashlib.sha256(a.among.read_bytes()).hexdigest()
+    policy = Policy.load(resolve(a.model), tiny=a.tiny)
     parts = push.Parts(a.out, {**made, "n": a.n, "max_new": a.max_new, "first": a.first})
     for i in range(0, len(rows), a.part):  # saved part by part, so that a job cut off goes on
         some = rows[i : i + a.part]
@@ -287,6 +297,7 @@ def main(argv: list[str] | None = None) -> None:
                 "--first", type=int, default=0, help="only so many problems, in an order drawn from the seed"
             )
             p.add_argument("--part", type=int, default=100)
+            p.add_argument("--among", type=Path)
         if name == "train":
             p.add_argument("--k", type=int, default=8)
             p.add_argument("--prompts", type=int, default=32)
