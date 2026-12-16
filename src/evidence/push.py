@@ -97,6 +97,17 @@ class Parts:
         return self.data["parts"][name]
 
 
+def saved_line(
+    parts: Parts, name: str, read: Callable, direction, lr: float, marks: Sequence[int], start: np.ndarray, device
+) -> dict:
+    """read_line, each mark saved as its own part, so that a job cut off loses one reading and not the line."""
+    if name in parts.data["parts"]:
+        return parts.data["parts"][name]
+    one = [parts.get(f"{name}@{m}", lambda m=m: read_line(read, direction, lr, [m], start, device)) for m in marks]
+    moved = {w: [[x[0] for x in row] for row in zip(*(o[w] for o in one), strict=True)] for w in ("items", "margins")}
+    return parts.get(name, lambda: {"marks": list(marks), "lr": lr, **moved})
+
+
 def item_grads(policy, params: Sequence[torch.nn.Parameter], items: Sequence[ProbeItem], rows: int = 128):
     """Per item, at the current weights: (log-odds, margin) and the gradients of both on params, as two lists of
     matrices, one per parameter, a row per item, in half precision with each row divided by its scale."""
@@ -386,7 +397,7 @@ def main(argv: list[str] | None = None) -> None:
     start = np.array(parts.get("start", lambda: read([torch.zeros_like(p) for p in b_params]).tolist()))
 
     def line(name: str, direction, marks: Sequence[int]) -> dict:
-        return parts.get(name, lambda: read_line(read, direction, a.lr, marks, start, policy.device))
+        return saved_line(parts, name, read, direction, a.lr, marks, start, policy.device)
 
     result = {
         "task": a.task,
@@ -434,9 +445,7 @@ def main(argv: list[str] | None = None) -> None:
             f"slopes_half_{k}": (pooled_mean(cells, range(k, BLOCKS, 2)), JACK_AT) for k in (0, 1)
         }
         for name, (m, marks) in lines.items():
-            result[name] = parts.get(
-                name, lambda m=m, marks=marks: read_line(read, m, a.lr, marks, zero, policy.device)
-            )
+            result[name] = saved_line(parts, name, read, m, a.lr, marks, zero, policy.device)
             lap(f"float32: {name}")
     target.write_text(json.dumps(result, indent=1) + "\n")
     partial.unlink(missing_ok=True)

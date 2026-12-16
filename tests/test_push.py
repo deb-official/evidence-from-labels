@@ -255,12 +255,13 @@ def test_the_command_runs_whole_on_the_tiny_model(tokenizer_dir, tmp_path, monke
         took = push.take_off(dict(gram), got["path"], 0.1, got["share"], 30.0, 0.8, 8, rule, 50)
         assert len(took["items"]) == 2
 
-    # cut off after the fourth replicate's line, the same command goes on from there and ends with the same numbers
+    # cut off in the second replicate's line, the same command goes on from that reading and ends with the same numbers
     cut, real, calls = tmp_path / "cut", push.read_line, []
+    done = len(push.PATH_AT) + len(push.JACK_AT) + 3
 
     def dies(*a, **k):
         calls.append(1)
-        if len(calls) == 6:
+        if len(calls) == done + 1:
             raise KeyboardInterrupt
         return real(*a, **k)
 
@@ -270,11 +271,13 @@ def test_the_command_runs_whole_on_the_tiny_model(tokenizer_dir, tmp_path, monke
         push.main(again)
     early = json.loads((cut / "push_k16.partial.json").read_text())
     assert early["path"] == got["path"] and not (cut / "push_k16.json").exists()
-    calls[:] = [1] * 10
+    calls[:] = [1] * 1000
     monkeypatch.setattr(push, "grams", None)  # neither is needed again
     monkeypatch.setattr(push, "refine_items", None)
     push.main(again)
-    assert len(calls) == 10 + (1 + 8 + 2 + 7 + 2 + 3) - 5  # every line but the five saved ones
+    # two pooled lines, eight replicates, seven of the cost curve and two pairs of halves, mark by mark; two checks
+    every = 2 * len(push.PATH_AT) + (8 + 7 + 2 + 2) * len(push.JACK_AT) + 2
+    assert len(calls) == 1000 + every - done
     assert json.loads((cut / "push_k16.json").read_text()) == got and not (cut / "push_k16.partial.json").exists()
     with pytest.raises(ValueError, match="lr differ"):
         push.main([*args, "--items", str(tmp_path / "items.json"), "--lr", "0.2", "--out", str(cut)])
