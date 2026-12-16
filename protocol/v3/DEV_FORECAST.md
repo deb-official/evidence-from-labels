@@ -470,3 +470,7 @@ Reported beside: direction b (the last 8 updates), marks 16 and 64, 8 and 16 rep
 
 **Added to the sampling test** (Wed 2026-12-16 13:23 EST; the job is still queued; the mark above is unchanged). Two controls of 32 replies a prompt: the weights moved as far along a random direction (each matrix as long as the mean gradient's), and the starting model sampled at temperature 1.5. Also read apart: the prompts whose exact starting share paid is under 1/256. If a control ranks as well as the look, the gradient is not what the look reads.
 The exact look on those prompts (opened runs, exploratory): 318 of the 359, 55% of them solved; area .95 at mark 32 of 2,048 replies' gradient (the other 2,048: .96), the starting share .79.
+
+## The look against a real short run of the same cost (exploratory; read Wed 2026-12-16 14:17 EST, scoring written before the short runs' margins existed)
+Six short AdamW runs of 2,048 replies, seeds 4 to 6 (32 updates of 64 replies, or 8 of 256), their margins on the same 359 prompts; outcome: who is solved by 250 in the opened runs at N = 64. The short run's step size was tuned on these very outcomes, in its favour; the look keeps mark 32.
+Areas: the look .96. The short runs .88, .81, .94 (updates of 64) and .85, .83, .89 (updates of 256). The look is above five of the six with the 95% interval over prompts above 0; against the best it is .016 above (-.009 to .039). Three short runs averaged, at three times the cost: .92 and .88.
