@@ -13,6 +13,7 @@ Nothing is fitted on a training run. Nothing here is in the code id."""
 from __future__ import annotations
 
 import functools
+import hashlib
 import json
 import math
 import time
@@ -72,6 +73,28 @@ def read_line(read: Callable, direction, lr: float, marks: Sequence[int], start:
     """The items' change in log-odds and margin at each mark of the line (items by marks)."""
     moved = np.stack([read(along(direction, lr, m, device)) - start for m in marks], axis=1)
     return {"marks": list(marks), "lr": lr, "items": moved[..., 0].tolist(), "margins": moved[..., 1].tolist()}
+
+
+class Parts:
+    """What main has finished so far, in one JSON file written again (whole, then renamed) after every part, so a job
+    that is cut off goes on where it stopped. `made_with` must be the same in both jobs; a file made with anything
+    else is refused, never mixed in."""
+
+    def __init__(self, path: Path, made_with: dict):
+        self.path, made_with = path, json.loads(json.dumps(made_with))
+        self.data = json.loads(path.read_text()) if path.exists() else {"made_with": made_with, "parts": {}}
+        if odd := [k for k, v in made_with.items() if self.data["made_with"].get(k) != v]:
+            raise ValueError(f"{path}: saved by a job whose {', '.join(odd)} differ; move it away to start again")
+
+    def get(self, name: str, make: Callable):
+        """The part if it is saved, else make() saved under the name; as JSON gives it back, either way."""
+        if name not in self.data["parts"]:
+            self.data["parts"][name] = json.loads(json.dumps(make()))
+            half = self.path.with_suffix(".tmp")
+            half.write_text(json.dumps(self.data))
+            half.replace(self.path)
+            print(f"saved: {name}", flush=True)
+        return self.data["parts"][name]
 
 
 def item_grads(policy, params: Sequence[torch.nn.Parameter], items: Sequence[ProbeItem], rows: int = 128):
@@ -316,21 +339,43 @@ def main(argv: list[str] | None = None) -> None:
         print(f"{what}: {time.time() - last:.0f} s", flush=True)
         last = time.time()
 
+    made_with = {
+        **{k: getattr(a, k) for k in ("task", "model", "level", "lr", "dtype")},
+        "cells": [[str(c), u, n] for c, (_, u, n) in zip(a.cells, cells, strict=True)],
+        "items": hashlib.sha256(Path(a.items).read_bytes()).hexdigest(),
+        "marks": [PATH_AT, JACK_AT, CHECK_AT, SCORE_AT],
+    }
+    parts = Parts(out / f"push_k{a.level}.parts.json", made_with)
+
     # the push matrix first: it reads the candidates likely at the start, and needs no line
-    for p in b_params:
-        p.requires_grad_(True)
-    gram = grams(policy, b_params, items, [mean, *left_out, *few.values()], a.rows)
-    for p in b_params:
-        p.requires_grad_(False)
-    torch.cuda.empty_cache()
-    np.savez(out / f"grams_k{a.level}.npz", keys=np.array([x.key for x in items]), **gram)
+    def matrix() -> bool:
+        for p in b_params:
+            p.requires_grad_(True)
+        gram = grams(policy, b_params, items, [mean, *left_out, *few.values()], a.rows)
+        for p in b_params:
+            p.requires_grad_(False)
+        torch.cuda.empty_cache()
+        np.savez(out / f"grams_k{a.level}.npz", keys=np.array([x.key for x in items]), **gram)
+        return True
+
+    if not (out / f"grams_k{a.level}.npz").exists():
+        parts.data["parts"].pop("matrix", None)
+    parts.get("matrix", matrix)
     lap("the push matrix")
-    items = refine_items(
-        policy, b_params, items, every, [along(mean, a.lr, m, policy.device) for m in SCORE_AT], a.rows
-    )
+
+    def refined() -> list:
+        shadows = [along(mean, a.lr, m, policy.device) for m in SCORE_AT]
+        return [[x.paid, x.unpaid] for x in refine_items(policy, b_params, items, every, shadows, a.rows)]
+
+    kept = parts.get("candidates_kept", refined)
+    items = [ProbeItem(x.key, x.prompt, paid, unpaid, x.logit) for x, (paid, unpaid) in zip(items, kept, strict=True)]
     lap(f"every candidate scored at {len(SCORE_AT)} points")
     read = model_reader(policy, b_params, items, a.rows)
-    start = read([torch.zeros_like(p) for p in b_params])
+    start = np.array(parts.get("start", lambda: read([torch.zeros_like(p) for p in b_params]).tolist()))
+
+    def line(name: str, direction, marks: Sequence[int]) -> dict:
+        return parts.get(name, lambda: read_line(read, direction, a.lr, marks, start, policy.device))
+
     result = {
         "task": a.task,
         "model": a.model,
@@ -344,24 +389,29 @@ def main(argv: list[str] | None = None) -> None:
         "keys": [x.key for x in items],
         "start_items": start[:, 0].tolist(),
         "start_margins": start[:, 1].tolist(),
-        "path": read_line(read, mean, a.lr, PATH_AT, start, policy.device),
-        "path_jack": [read_line(read, m, a.lr, JACK_AT, start, policy.device) for m in left_out],
     }
+    target = out / f"push_k{a.level}.json"
+    partial = out / f"push_k{a.level}.partial.json"  # readable by itself as soon as the pooled line is in
+    result["path"] = line("path", mean, PATH_AT)
+    partial.write_text(json.dumps(result, indent=1) + "\n")
+    result["path_jack"] = [line(f"path_jack_{j}", m, JACK_AT) for j, m in enumerate(left_out)]
     # what is left of the noise in the pooled mean bends the line too: the line on each half of the updates shows by
     # how much (twice the noise)
-    result["path_halves"] = [
-        read_line(read, pooled_mean(cells, range(k, BLOCKS, 2)), a.lr, JACK_AT, start, policy.device) for k in (0, 1)
-    ]
+    result["path_halves"] = [line(f"path_half_{k}", pooled_mean(cells, range(k, BLOCKS, 2)), JACK_AT) for k in (0, 1)]
     # the cost curve: the line from fewer batches (gram's q_push rows after the pooled mean and its replicates)
-    result["path_few"] = {k: read_line(read, m, a.lr, JACK_AT, start, policy.device) for k, m in few.items()}
+    result["path_few"] = {k: line(f"path_few_{k}", m, JACK_AT) for k, m in few.items()}
+
     # the kept candidates' check, at points that did not choose them
-    some, full = (model_reader(policy, b_params, x[:CHECK], a.rows) for x in (items, every))
-    zero = [torch.zeros_like(p) for p in b_params]
+    def check(x: Sequence[ProbeItem]) -> dict:
+        r = model_reader(policy, b_params, x[:CHECK], a.rows)
+        return read_line(r, mean, a.lr, CHECK_AT, r([torch.zeros_like(p) for p in b_params]), policy.device)
+
     result["candidates"] = {
-        name: read_line(r, mean, a.lr, CHECK_AT, r(zero), policy.device) for name, r in (("kept", some), ("all", full))
+        name: parts.get(f"check_{name}", lambda x=x: check(x)) for name, x in (("kept", items), ("all", every))
     }
     lap("the line and its replicates")
-    (out / f"push_k{a.level}.json").write_text(json.dumps(result, indent=1) + "\n")
+    target.write_text(json.dumps(result, indent=1) + "\n")
+    partial.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
