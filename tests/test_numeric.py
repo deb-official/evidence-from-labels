@@ -1,0 +1,76 @@
+import json
+
+import pytest
+import torch
+
+from evidence import numeric
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("1,234", 1234),
+        ("1{,}000", 1000),
+        ("\\$32", 32),
+        ("12.0", 12),
+        ("-7", -7),
+        ("72\\%", 72),
+        ("5\\text{ cm}", 5),
+        ("\\frac{1}{2}", None),
+        ("3.5", None),
+        ("12,5", None),
+        ("x=3", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_whole(text, value):
+    assert numeric.whole(text) == value
+
+
+def test_boxed():
+    assert numeric.boxed("a \\boxed{3} then \\boxed{\\frac{1}{2}}.") == "\\frac{1}{2}"
+    assert numeric.boxed("\\boxed{4") is None and numeric.boxed("4") is None
+    assert numeric.right("so \\boxed{4}", 4) and not numeric.right("so 4", 4)
+
+
+def test_a_stopped_run_ends_as_a_whole_one_and_the_look_moves(tmp_path, monkeypatch):
+    rows = [{"id": str(i), "problem": f"What is {i} + 1?", "answer": i + 1} for i in range(10)]
+    data, plan = tmp_path / "p.jsonl", tmp_path / "split.json"
+    data.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    numeric.main(["split", "--problems", str(data), "--out", str(plan), "--probes", "3"])
+    made = json.loads(plan.read_text())
+    assert len(made["probe"]) == 3 and len(made["train"]) == 7 and not set(made["probe"]) & set(made["train"])
+    # a tiny random model never answers: pay even-length replies, so that there is a gradient
+    monkeypatch.setattr(numeric, "right", lambda text, answer: len(text) % 2 == 0)
+    base = ["train", "--problems", str(data), "--split", str(plan), "--model", "Qwen3-4B", "--tiny", "--k", "4"]
+    base += ["--prompts", "2", "--max-new", "6", "--eval-at", "0,2,4", "--steps", "4"]
+    numeric.main([*base, "--out", str(tmp_path / "whole")])
+    update, calls = numeric.grpo.update, []
+
+    def stops(*x, **y):
+        calls.append(1)
+        if len(calls) == 4:
+            raise KeyboardInterrupt
+        return update(*x, **y)
+
+    cut = [*base, "--out", str(tmp_path / "cut"), "--snapshot-every", "2"]
+    with monkeypatch.context() as m:
+        m.setattr(numeric.grpo, "update", stops)
+        with pytest.raises(KeyboardInterrupt):
+            numeric.main(cut)
+    numeric.main(cut)
+    keep = ("step", "reward", "tokens", "grad_norm")
+    logs = [
+        [{k: json.loads(x)[k] for k in keep} for x in (tmp_path / d / "steps.jsonl").read_text().splitlines()]
+        for d in ("whole", "cut")
+    ]
+    assert logs[0] == logs[1] and len(logs[0]) == 4 and any(x["grad_norm"] > 0 for x in logs[0])
+    assert (tmp_path / "whole/evals/0004.json").read_text() == (tmp_path / "cut/evals/0004.json").read_text()
+    numeric.main([*base, "--out", str(tmp_path / "still"), "--lr", "0"])
+    sums = torch.load(tmp_path / "still/noise_sums.pt")
+    assert any(sums["sum"][i].any() for i in sums["keep"])
+    args = ["look", "--problems", str(data), "--split", str(plan), "--measured", str(tmp_path / "still")]
+    numeric.main([*args, "--rate", "1", "--at", "0,8", "--n", "4", "--out", str(tmp_path / "look.json")])
+    parts = json.loads((tmp_path / "look.json").read_text())["parts"]
+    assert parts["ids"] == made["probe"] and len(parts["at 0"]) == len(parts["at 8"]) == 3
