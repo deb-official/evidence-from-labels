@@ -451,3 +451,8 @@ The forecasts were made for plain SGD, and this reading was not planned before t
 3. it is above the fixed kernel's, with the 95% interval above 0.
 **Supported only if all three hold.** Reported beside: each seed alone, the other forecasts, the first push, the ceiling between seeds, the share flipped. If fewer than 10% or more than 90% of the prompts flip, the test is void. A run whose accuracy stays under .3 for five updates
 running has collapsed; it is still read, and said. No clock or curve is judged: the forecast has no time scale for AdamW.
+
+**Added to the AdamW test, secondary** (fixed Wed 2026-12-16 11:43 EST; no AdamW run at N = 256 has started; the three tests above are unchanged). On the opened N = 64 runs the simplest readings ranked who flips as well as the judged forecast. Seeds' median, area: the margin at mark 32
+of the line .98, the largest margin on the line of only 2,048 replies' mean gradient .94 (first eighth), the judged forecast .94, the gap .80. Mark 32 was chosen among six after those runs were opened (the others: .72 to .95), so it needs new runs.
+File protocol/v3/dev_who_simple.json, sha256 `4d5610a2cab1e73fae8737158cd1ff229f7b98c44771dbc48d1aab6370d4e9e3`. Predicted for N = 256, each met only if its area is at least .85 and above the gap's with the 95% interval above 0: (a) at32; (b) few_line; (c) few_at32. If (b) or (c) is met, the forecast of who flips costs 2,048 sampled
+replies and not 98,304. The rival it must then meet is a training run of the same cost: who is paid after 8 updates of N = 256, read in the same runs and reported beside.
