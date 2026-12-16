@@ -337,3 +337,17 @@ Found by switching parts off after the forecast was recorded. The judged file an
 The float32 slopes were also read along the mean gradient of each half of the updates. With either half's slopes in place of the whole's, the forecast's curve moves by at most .022, the clock by
 3%, and 98% of the prompts keep their call to flip by update 250 or not; the two halves differ from each other by .011 and 3%. By update 250 the forecast has come only as far as mark 31 of the line; up to mark 32
 the halves' mean change is within 5% of the whole's. Beyond mark 128 the halves fall well short of it (.27 and .42 at 256), so the line's far end is not to be relied on. The judged file is unchanged.
+
+## A second rival, the kernel fixed at the start (written Wed 2026-12-16 05:43 EST, after the pilot's first runs had started at 05:12; no output of any pilot run had been opened, only update counts, speeds and errors)
+A paper posted on 15 December (arXiv 2612.24033) predicts runs' final accuracy from a kernel fixed at the starting weights. Its idea applied here: our matrix and first speeds, with every margin and log-odds linear in the
+weights, so the model is never read again. Its forecast, protocol/v3/dev_forecast_fixed_kernel.json, sha256 `89d9ae977e70fe2fbdc7d728b6a05d24bb460a362c3c9fd87aba804610e17a47`:
+
+| By update | 4 | 8 | 16 | 32 | 64 | 128 | 250 |
+|---|---|---|---|---|---|---|---|
+| Share flipped, kernel fixed | .12 | .23 | .37 | .46 | .52 | .54 | .55 |
+| Judged forecast | .05 | .09 | .22 | .37 | .45 | .52 | .56 |
+
+The two end at the same share but disagree on 37% of the prompts about who flips by update 250. Reported at N = 64 and N = 256 beside the judged forecast: the same curve and clock, the area for who flips with the difference's 95%
+interval over prompts, and, on the prompts where they disagree, the share each calls rightly. It is our version of the idea, not that paper's method. The judged file, the criteria and the other rivals are unchanged.
+
+Also under way, and no forecast for the pilot: a reading on the starting model of whether the gradient weakens or turns along the line (the failure named above). It changes nothing in what the pilot must pass.
