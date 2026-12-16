@@ -107,7 +107,8 @@ line's bend is still being measured, so margins here move in straight lines. Und
   correlation of .92 to the speed measured from the gradients, and 73% of its mean (the rest: the base reward and prompts outside the probe).
 - The prompts differ far more than one shared speed allows: 39% of the unpaid prompts are not closing their gap at the start,
   38% of the pairs push against each other, and the best rank-one matrix holds 57% of the squared entries.
-- The total push falls over the forecast run (to .47 of its start at the median take-off): the prompts already paid saturate. The entries
+- The push falls over the forecast run: at the median take-off the mean closing speed is .47 of its start under the matrix, and the
+  mean push .41 of its start under one factor. The prompts already paid saturate. The entries
   before the last section have it growing about fourfold, since they left those prompts out; the last section had it doubling.
 - Forecast shares of the unpaid prompts flipped by updates 16, 32, 64, 128, 256 and 900: .38, .46, .52, .55, .56, .57. So 43% are
   forecast not to flip at all, and the median lies on a flat stretch of the curve: a small error in the share moves it a lot.
