@@ -72,3 +72,22 @@ Also the SGD run with the clip that binds (N = 64, rate 2.02376, clip .11246): f
   clip 1, seeds 1 to 3 at N = 64 and at N = 256. All of its jobs were still pending when this section was written, so its
   forecasts stand before those runs too. Read at a 2-fold mark: on time is 21.0 to 83.8 updates at N = 64 and 12.9 to 51.4 at
   N = 256; the frozen forecasts (118.4 and 67.6 with one speed) lie outside both.
+
+## The push of every prompt, not only the unpaid ones (written Tue 2026-12-15 20:28 EST; exploratory; every pilot job pending)
+The growing push above is the mean over the 359 prompts whose greedy quote is unpaid at the start. Of the 500 probe prompts
+whose answer is yes, 427 have candidate quotes of both kinds, and the other 68 of these are paid already. At the start
+those 68 hold 55% of the total p(1 - p), and their push falls as they improve. If every prompt is moved by the batch's total
+push, as the forecast assumes, R must count them. Same replays, same single speed, the 68 moved along the same mean path:
+
+| Growing push, one speed for all | Unpaid prompts only (recorded above; the call's form so far) | **All 427** | All 427, the paid ones' push held at its start |
+|---|---|---|---|
+| SGD, N = 64 | 22.3 | **45.4** | 35.9 |
+| SGD, N = 256 | 15.3 | **29.4** | 22.7 |
+| SGD, N = 64, the binding clip | 25.9 | **50.8** | 39.8 |
+| AdamW, N = 64 | 41.9 | **76.7** | 60.5 |
+| AdamW, N = 256 | 25.7 | **45.4** | 36.0 |
+
+- The entries above stay, and the pilot is read against them first. This is a second forecast, about twice as late, and we
+  think it is the right reading of our own assumption; the pilot's runs can tell the two apart.
+- The paid prompts' own path has not been replayed; a measurement with it, and with how much each prompt's push moves each
+  other one (evidence.push), is queued. If it comes back before the pilot it gets its own entry.
