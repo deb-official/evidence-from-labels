@@ -50,6 +50,19 @@ def pooled_mean(cells: Sequence[tuple[dict, int, int]], drop: Sequence[int] = ()
     return [t / replies for t in total]
 
 
+def fewer(cells: Sequence[tuple[dict, int, int]], n: int = 256) -> dict[str, list[torch.Tensor]]:
+    """The cost curve's mean gradients, from the run of n replies an update alone: its first and its last eighth,
+    quarter and half of the updates, and all of them. Key: updates, then "a" (first) or "b" (last)."""
+    (cell,) = [c for c in cells if c[2] == n]
+    out = {}
+    for blocks in (1, 2, 4, 8):
+        name = cell[1] * blocks // BLOCKS
+        out[f"{name}a"] = pooled_mean([cell], range(blocks, BLOCKS))
+        if blocks < BLOCKS:
+            out[f"{name}b"] = pooled_mean([cell], range(BLOCKS - blocks))
+    return out
+
+
 def along(direction: Sequence[torch.Tensor], lr: float, at: float, device=None) -> list[torch.Tensor]:
     """B after `at` updates of plain SGD at rate lr on one unchanging gradient."""
     return [(-lr * at) * x.to(device or x.device) for x in direction]
@@ -272,6 +285,7 @@ def main(argv: list[str] | None = None) -> None:
     render = lambda x: policy.render(messages(x)) + STARTED  # noqa: E731
     items, every = load_items(a.items, a.task, files, a.level, render)
     mean, left_out = pooled_mean(cells), [pooled_mean(cells, [j]) for j in range(BLOCKS)]
+    few = fewer(cells)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     last = time.time()
@@ -284,7 +298,7 @@ def main(argv: list[str] | None = None) -> None:
     # the push matrix first: it reads the candidates likely at the start, and needs no line
     for p in b_params:
         p.requires_grad_(True)
-    gram = grams(policy, b_params, items, [mean, *left_out], a.rows)
+    gram = grams(policy, b_params, items, [mean, *left_out, *few.values()], a.rows)
     for p in b_params:
         p.requires_grad_(False)
     torch.cuda.empty_cache()
@@ -317,6 +331,8 @@ def main(argv: list[str] | None = None) -> None:
     result["path_halves"] = [
         read_line(read, pooled_mean(cells, range(k, BLOCKS, 2)), a.lr, JACK_AT, start, policy.device) for k in (0, 1)
     ]
+    # the cost curve: the line from fewer batches (gram's q_push rows after the pooled mean and its replicates)
+    result["path_few"] = {k: read_line(read, m, a.lr, JACK_AT, start, policy.device) for k, m in few.items()}
     # the kept candidates' check, at points that did not choose them
     some, full = (model_reader(policy, b_params, x[:CHECK], a.rows) for x in (items, every))
     zero = [torch.zeros_like(p) for p in b_params]

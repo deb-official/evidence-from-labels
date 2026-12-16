@@ -34,6 +34,14 @@ def test_the_pooled_mean_weighs_runs_by_replies_and_drops_blocks():
         push.pooled_mean([(run([1.0] * 4), 8, 8)])
 
 
+def test_the_cost_curve_takes_the_first_and_last_batches_of_one_run():
+    run = {"block_sum": [[torch.tensor([float(j)])] for j in range(8)]}  # 8 updates a block, each summing to j
+    got = push.fewer([(run, 64, 256), (run, 256, 64)])
+    assert list(got) == ["8a", "8b", "16a", "16b", "32a", "32b", "64a"]
+    want = {"8a": 0.0, "8b": 7.0, "16b": 6.5, "32a": 1.5, "64a": 3.5}
+    assert {k: float(got[k][0]) * 8 for k in want} == pytest.approx(want)
+
+
 def test_the_grams_are_the_gradients_products(adapted):
     policy, params = adapted
     torch.manual_seed(1)
