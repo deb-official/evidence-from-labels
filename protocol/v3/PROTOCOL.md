@@ -667,6 +667,25 @@ SGD); the rate cross reads half the rate alone.
     spread and the three N cells within 1.5 stay the reading. Two rivals are scored on the same cells by the root mean
     squared log error: the N = 256 run's time for every cell ("pilot_alone"), and, on the cells it covers, that time
     scaled by published ratios ("pilot_scaled"). Each needs a training run that the forecast does not. Beside it, on the cells it covers, the N = 256 run's time scaled by the published ratios.
+    **DRAFT, to take the calibration's place (round 14; tally.curves_met; to be settled after the pilot and before the
+    lock).** The calibration judges medians, and a median can lie where the curve is flat: on development about half of the prompts ever
+    flip, and the median forecast moves from 69 to 88 updates with a reading choice that moves the curve by .04. So the
+    main study would be judged on what the pilot is. Every cell's forecast comes from evidence.push (the measured line, the
+    push matrix, the float32 slopes), at the cell's own level, group size and rate. Met if the typical cell passes the
+    pilot's marks (median distance between the curves at most .15, median clock factor within 1.5) and every cell but one at
+    most lies within .25 and 2. Simulated on ten cells whose waits differ 6-fold, copies of development's provisional forecast
+    stretched in time, 3 seeds, for three assumed sizes of the errors (the forecast's, the runs' and the prompts'):
+
+    | If this is the truth | Met (small, middle, large errors) |
+    |---|---|
+    | The forecast | 1.00, .93, .61 |
+    | Every wait 1.5 times, 2 times as long | .55, .40, .28; .01, .03, .04 |
+    | One wait in every cell; waits spread as the forecast's square | .07, .04, .06; .03, .02, .01 |
+    | Every prompt flips in the end; who flips is unrelated | 0; 0 |
+
+    The calibration's own chance of passing a right forecast was .26 to .54. **Still open:** these chances on each setting's own forecasts; published
+    scaling as a judged rival on the same cells (the N = 256 run's observed curve stretched by the published ratio, the
+    smaller mean distance wins); and the replication settings, whose three N cells share one forecast under SGD.
     **Prompt by prompt, a criterion (round 12; tally.prompt_times).** Per SGD N cell, each prompt's forecast crossing
     against the seed median of the first evaluation at which its greedy quote is paid, over the prompts unpaid at the start:
     Spearman's correlation, beside that of two orderings with no replay, the gap alone and the starting paid share. Met

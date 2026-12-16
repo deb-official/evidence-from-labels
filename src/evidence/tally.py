@@ -853,6 +853,33 @@ def paid_curve(want: np.ndarray, seen: np.ndarray, horizon: float) -> dict:
     }
 
 
+CURVE_WORST = 0.25  # the main study: every cell but one lies at most this far from its forecast curve
+
+
+def curves_met(cells: Mapping[str, Mapping | None]) -> dict | None:
+    """The main study's "when" over one setting's SGD cells (a draft), from what the pilot is judged on. cells: per
+    cell {"distance": paid_curve's, "log": clock_factor's, or None where too few prompts are timed}. Met if the typical
+    cell passes the pilot's marks (the median distance at most CURVE_BAR, the median |log clock factor| at most
+    CLOCK_BAR's) and every cell but one at most lies within CURVE_WORST and WORST_BAR. Waits that grow across the cells
+    otherwise than forecast show in the clock factors, so no slope is read apart. None with under 3 cells, or with a
+    cell without a curve."""
+    if len(cells) < 3 or any(c is None for c in cells.values()):
+        return None
+    far = np.sort([c["distance"] for c in cells.values()])
+    off = np.sort([math.inf if c["log"] is None else abs(c["log"]) for c in cells.values()])
+    return {
+        "cells": len(cells),
+        "distance": float(np.median(far)),
+        "factor": math.exp(float(np.median(off))),
+        "met": bool(
+            np.median(far) <= CURVE_BAR
+            and far[-2] <= CURVE_WORST
+            and np.median(off) <= math.log(CLOCK_BAR)
+            and off[-2] <= math.log(WORST_BAR)
+        ),
+    }
+
+
 # -- family C: divergence and C1 ---------------------------------------------------------------------------------------
 
 LEAD, HOLD = 0.10, 3  # divergence: a lead over the control of at least LEAD, held at HOLD evaluations in a row

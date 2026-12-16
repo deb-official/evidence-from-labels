@@ -723,3 +723,15 @@ def test_who_flips_sets_the_forecast_against_its_rivals():
     assert r["auc"]["forecast"] == 1 and r["ceiling"] == 1 and 0.2 < r["auc"]["gap"] < 0.8
     assert r["over"]["gap"]["interval"][0] > 0 and r["prompts"] == 60
     assert tally.who_flips({"forecast": good}, seeds, 1) is None
+
+
+def test_curves_met_allows_one_bad_cell_and_no_typical_miss():
+    good, far, late = {"distance": 0.1, "log": 0.2}, {"distance": 0.4, "log": 0.2}, {"distance": 0.1, "log": None}
+    assert tally.curves_met({"a": good, "b": good, "c": good, "d": far})["met"]
+    assert not tally.curves_met({"a": good, "b": good, "c": far, "d": far})["met"]
+    assert not tally.curves_met({"a": good, "b": good, "c": good, "d": far, "e": late, "f": late})["met"]
+    typical = {k: {"distance": 0.1, "log": s * 0.5} for k, s in zip("abcd", (1, -1, 1, -1), strict=True)}
+    assert not tally.curves_met(typical)["met"]  # each within a factor of 2, the typical one not within 1.5
+    assert (
+        tally.curves_met({"a": good, "b": good}) is None and tally.curves_met({"a": good, "b": good, "c": None}) is None
+    )
