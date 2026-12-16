@@ -386,3 +386,31 @@ protocol/v3/dev_forecast_retaken.json, sha256 `de587864e3e47a3dbe0469135d7283f30
 - **Caution.** The prompts' push turns at once (cosine to its start .55 at update 14, .05 at 32), but the weights stay near the line (cosine .96 at 32, .91 at 250). The part of the starting gradient that the pushes do not explain is most of it
   (the pushes' part is .42 of its size, at cosine .56) and is held fixed here. Whether that part also turns in training is not known from this.
 - Read beside the others by evidence.pilot read --rival; the criteria do not change.
+
+## THE PILOT'S VERDICT: NOT SUPPORTED (written Wed 2026-12-16 10:49 EST; read once, by evidence.pilot read, finished 10:47 EST)
+protocol/v3/dev_pilot_read.json, sha256 `7320b1db0a6e8072c9d528444e759a85afd1e1e6d01e95992158f550c766f6db`. 356 prompts (three of the 359 were paid at the start in a run), three seeds at each N, plain SGD. A first attempt on
+the login node died without output or file; the same command then ran as a job.
+
+| | Forecast | Observed, N = 64 | Observed, N = 256 | Mark |
+|---|---|---|---|---|
+| Flipped by update 250 (median over seeds) | .56 | .08 | .28 | |
+| Largest distance between the curves | | .39 (at 250) | .24 (at 250) | .15: NOT MET at either |
+| Clock, observed over forecast | | not defined: most never flipped | .98 | within 1.5 pooled: NOT MET |
+| Who flips, area under the curve | | .92 (gap .87) | .92 (gap .77) | .80 and above the gap's: MET at both |
+
+- **The forecast is wrong about how many flip, and the expectation written at 07:39 EST was wrong too:** it said that more would flip late than forecast. Far fewer did. The turning of the gradient is therefore not the explanation given there.
+- The two N differ by far (.08 and .28) where the forecast has one curve for both. At N = 256 the first quarter flips earlier than forecast (by update 10, not 19) and then few follow.
+- **Who flips is forecast well, ranked by the judged forecast:** at N = 256 its area is above the gap's by .15 (95% interval .11 to .20), above the starting log-odds' by .15 (.10 to .20) and above the first push's by .22 (.16 to .28). At N = 64 only 8% flip; above the gap's by .05 (.00 to .09).
+  Ranked by the other seeds' times, one seed's flips have an area of .79 (N = 256) and .52 (N = 64): which prompts flip differs much between seeds at N = 64.
+- Of the prompts forecast never to flip (157), one flipped at N = 256 and none at N = 64. The errors are nearly all prompts forecast to flip that did not.
+
+**The rivals** (reported only; judged area less the rival's, 95% interval over prompts):
+
+| Rival | N = 256 | N = 64 | Where the two disagree, the judged one is right (N = 256, N = 64) |
+|---|---|---|---|
+| The kernel fixed at the start | +.22 (.16 to .28) | +.16 (.05 to .27) | 71% (64 to 79), 55% (46 to 63) of 132 |
+| The bending alone | -.01 (-.01 to .00) | +.01 (-.01 to .04) | 50%, 58% of 12 |
+| The gradient taken anew | .00 (-.01 to .01) | -.00 (-.02 to .02) | 100%, 100% of 52 |
+
+So for who flips, reading the model along the line beats the kernel fixed at the start; the prompts' effects on each other add nothing; and no rival gets the number that flip right (curve distances .24 to .53).
+AdamW and G = 2 are still running and will be read apart.
