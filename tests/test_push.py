@@ -146,3 +146,38 @@ def test_structure_knows_a_rank_one_kernel():
     assert got["modelled"] == pytest.approx(1.0) and got["correlation"] == pytest.approx(1.0)
     assert got["rank_one"] > 0.95 and got["negative"] == 0 and got["mean_diagonal_over_off"] > 1
     assert push.structure(made(n=60, own=50.0)[0], 1.0, 1.0, 1.0, 8)["mean_diagonal_over_off"] > 20
+
+
+def test_the_command_runs_whole_on_the_tiny_model(tokenizer_dir, tmp_path, monkeypatch):
+    import json
+
+    load = Policy.load
+    tiny = {"tiny": True, "dtype": torch.float32, "device": torch.device("cpu")}
+    monkeypatch.setattr(Policy, "load", lambda *a, **k: load(tokenizer_dir, **tiny))
+    monkeypatch.setattr("evidence.models.resolve", lambda name: name)
+    monkeypatch.setattr(push, "load_items", lambda *a: (ITEMS, ITEMS))
+    torch.manual_seed(0)
+    params = load(tokenizer_dir, **tiny).add_lora(seed=0)
+    keep = [i for i, p in enumerate(params) if not p.detach().any()]
+    cells = []
+    for prompts, updates in ((8, 16), (32, 64)):
+        cell = tmp_path / f"n{prompts}"
+        cell.mkdir()
+        config = {"task": "codiesp", "model": "m", "top_k": 16, "lr": 0.0, "k": 8, "prompts": prompts, "seed": 0}
+        (cell / "config.json").write_text(json.dumps(config))
+        (cell / "noise.json").write_text(json.dumps({"updates": updates}))
+        (cell / "steps.jsonl").write_text("\n".join(json.dumps({"tokens": 30.0}) for _ in range(updates)))
+        blocks = [[1e-3 * torch.randn_like(params[i]) for i in keep] for _ in range(8)]
+        torch.save({"block_sum": blocks, "keep": keep}, cell / "noise_sums.pt")
+        cells.append(str(cell))
+    (tmp_path / "items.json").write_text(json.dumps({"paid_too": True}))
+    args = ["--task", "codiesp", "--files", str(tmp_path / "none*"), "--model", "m", "--level", "16", "--cells", *cells]
+    push.main([*args, "--items", str(tmp_path / "items.json"), "--lr", "0.1", "--out", str(tmp_path / "out")])
+    got = json.loads((tmp_path / "out" / "push_k16.json").read_text())
+    gram = np.load(tmp_path / "out" / "grams_k16.npz")
+    assert gram["ql"].shape == (2, 2) and gram["q_push"].shape == (1 + 8 + 7, 2) and list(gram["keys"]) == ["a", "b"]
+    assert got["replies"] == 16 * 64 + 64 * 256 and got["tokens"] == 30 and len(got["path_jack"]) == 8
+    assert np.array(got["path"]["margins"]).shape == (2, len(push.PATH_AT)) and len(got["path_few"]) == 7
+    for rule in ("frozen", "common", "row", "kernel"):
+        took = push.take_off(dict(gram), got["path"], 0.1, got["share"], 30.0, 0.8, 8, rule, 50)
+        assert len(took["items"]) == 2
