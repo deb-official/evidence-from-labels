@@ -250,3 +250,31 @@ N = 64 and N = 256 under SGD, and the judged forecast's area less each rival's w
 
 As a ceiling, one seed's flips are ranked by the other seeds' times. The case that tells 1 from 4 is the prompts that start backwards: the same
 areas are given over them alone. If 7 does as well as 1, the growth of the push adds nothing to who flips, and the paper will say so.
+
+## The bent line is in and agrees with the replays; the matrix rule read its start wrongly, corrected (written Wed 2026-12-16 01:26 EST; every pilot job pending)
+**The check fixed above is met.** Against the N = 1024 replay at update 64: correlation .995, same direction .98, crossed or not .99, largest distance between the
+shares crossed .045. (That run holds much of the pooled gradient, so this checks the line's computation, not the forecast.)
+
+**No forecast was recorded from it, because the matrix rule failed its own replicates:** median 25.9, its eight jackknife replicates 40 to 48. The rule
+with no growth did not (26.3; 26.1 to 27.8). The cause: take_off scales the push by the line's slope over its slope at the start, and the start was read off the line's first
+marks, 2 for the pooled line and 4 for the replicates. There the line moves at about a third of the speed its gradients give.
+
+**Rounding, not a bend.** The expectation was written down before the result: if rounding is the cause, the same line read in float32 starts at the gradients' speed. Change per
+update over the gradients' own, prompts that rise:
+
+| Update | .25 | .5 | 1 | 2 | 4 | 8 | 16 | 24 |
+|---|---|---|---|---|---|---|---|---|
+| float32 | 1.00 | .99 | .98 | .95 | .90 | .82 | .67 | .53 |
+| bfloat16, as the model runs | .03 | .14 | .20 | .36 | .49 | .59 | .60 | .51 |
+
+**The correction, by principle:** a change too small to move a rounded activation is hidden from every reading, but the gradients pass through the rounding. So what scales
+the push is the float32 line's slope, the gradients' own at the start; what is read (pass rates, margins, flips) stays in bfloat16, as in the runs.
+On made-up worlds with this fault the corrected rule lies within 6% of the truth, and does not depend on the marks; the old one misses by over 15% (tests/test_push.py).
+
+**Not yet the judged forecast.** The float32 line is being read to update 256 (and on each half of the updates). Provisional, with float32 slopes to 24 only: median 69, shares flipped
+by 4, 8, 16, 32, 64, 128 and 250 updates .06, .12, .28, .40, .49, .55, .59. The median is a poor summary here: about half the prompts ever flip, so it lies on the curve's flat part and
+moves from 69 to 88 with the marks, while the whole curve moves by at most .044 and the prompts' clock by less than 1%. Against its replicates: .025 and 2%.
+All medians of the matrix, row and one-factor rules written above this section (46.6, 51.9, 146.8 and their ranges) came from straight lines and are superseded.
+
+**One thing the forecast leaves out:** batch noise makes the weights move further at small N, so less is hidden by rounding there: at update 8 the N = 64 replay has moved by 9.0 on average,
+the N = 1024 one by 2.2. One forecast serves both N, as fixed, so at N = 64 the first flips may come earlier than forecast.
