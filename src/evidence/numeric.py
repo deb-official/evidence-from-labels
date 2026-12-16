@@ -141,7 +141,7 @@ def rates(a: argparse.Namespace) -> None:
         some = rows[i : i + a.part]
 
         def one(some=some, i=i) -> dict:
-            got = sampled(policy, some, a.n, a.max_new, a.seed * 1_000_003 + i)
+            got = sampled(policy, some, a.n, a.max_new, a.seed * 1_000_003 + i, at_once=a.rows)
             return {r["id"]: x for r, x in zip(some, got, strict=True)}
 
         got = parts.get(f"from {i}", one)
@@ -298,6 +298,7 @@ def main(argv: list[str] | None = None) -> None:
             )
             p.add_argument("--part", type=int, default=100)
             p.add_argument("--among", type=Path)
+            p.add_argument("--rows", type=int, default=512, help="replies written at once")
         if name == "train":
             p.add_argument("--k", type=int, default=8)
             p.add_argument("--prompts", type=int, default=32)
