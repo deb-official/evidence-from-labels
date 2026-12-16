@@ -64,3 +64,19 @@ def test_the_forecast_file_is_checked_and_plain_json(tmp_path):
         pilot.main([*args, "--n64", "a", "b", "c", "--n256", "a", "b", "c"])
     with pytest.raises(ValueError, match="slopes are missing"):
         pilot.freeze({"keys": []}, {"keys": []}, 0.8)
+
+
+def test_a_rival_that_names_other_prompts_is_told_from_the_judged_forecast(monkeypatch):
+    monkeypatch.setattr(tally, "PROMPT_DRAWS", 60)
+    f, rng = frozen(), np.random.default_rng(2)
+    mixed = dict(zip(f["items"], rng.permutation(np.array(list(f["items"].values()), dtype=object)), strict=True))
+    rivals = {"mixed": mixed, "same": dict(f["items"])}
+    got = pilot.against(f, rivals, {"N64": runs(f["items"], rng, spread=0.02)})["N64"]
+    assert got["mixed"]["disagree"] > 40 and got["mixed"]["judged_right"] > 0.9 and got["mixed"]["interval"][0] > 0.8
+    assert got["mixed"]["who_flips"]["over"]["mixed"]["interval"][0] > 0.2
+    assert got["same"]["disagree"] == 0 and got["same"]["judged_right"] is None
+    assert got["same"]["who_flips"]["over"]["same"]["difference"] == 0
+    turned = pilot.against(f, rivals, {"N64": runs(mixed, rng, spread=0.02)})["N64"]  # the rival is right
+    assert turned["mixed"]["judged_right"] < 0.1
+    with pytest.raises(ValueError, match="not the judged prompts"):
+        pilot.against(f, {"few": {"p30": 1.0}}, {"N64": runs(f["items"], rng)})

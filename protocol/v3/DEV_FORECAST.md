@@ -351,3 +351,5 @@ The two end at the same share but disagree on 37% of the prompts about who flips
 interval over prompts, and, on the prompts where they disagree, the share each calls rightly. It is our version of the idea, not that paper's method. The judged file, the criteria and the other rivals are unchanged.
 
 Also under way, and no forecast for the pilot: a reading on the starting model of whether the gradient weakens or turns along the line (the failure named above). It changes nothing in what the pilot must pass.
+
+**How the two rivals are read** (added Wed 2026-12-16 05:44 EST, no pilot output opened): evidence.pilot read takes each with --rival NAME FILE SHA256 and adds "rivals" to its output (pilot.against). What it judges, and how, is unchanged.

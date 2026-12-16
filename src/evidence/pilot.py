@@ -99,6 +99,41 @@ def judge(frozen: Mapping, cells: Mapping[str, Sequence[Mapping[int, Mapping[str
     return out
 
 
+def against(
+    frozen: Mapping, rivals: Mapping[str, Mapping[str, float | None]], cells: Mapping[str, Sequence[Mapping]]
+) -> dict:
+    """The rivals' flip times beside the judged ones, reported only. Per cell and rival: its curve and clock; who_flips
+    with both scored 1/time (its "over": the judged area less the rival's, with the interval); and, over the prompts
+    of which only one of the two says that they flip by HORIZON, the share the judged forecast calls rightly (the
+    rival has the rest) with its 95% interval over bootstrap draws of those prompts."""
+    soon = lambda t: {k: 0.0 if v is None or v > HORIZON else 1 / max(v, 0.1) for k, v in t.items()}  # noqa: E731
+    calls = lambda t, k: t[k] is not None and t[k] <= HORIZON  # noqa: E731
+    out: dict = {}
+    for name, runs in cells.items():
+        evals = sorted(set.intersection(*(set(r) for r in runs)))
+        seeds = [tally.first_paid({s: r[s] for s in evals}) for r in runs]
+        out[name] = {}
+        for rival, t in rivals.items():
+            if t.keys() != frozen["items"].keys():
+                raise ValueError(f"{rival}: not the judged prompts")
+            times = tally.prompt_times({**frozen, "items": t}, seeds, HORIZON, evals=evals) or {}
+            split = [
+                calls(frozen["items"], k) == (np.median([u.get(k, math.inf) for u in seeds]) <= HORIZON)
+                for k in sorted(t)
+                if calls(frozen["items"], k) != calls(t, k) and all(u.get(k, math.inf) > 0 for u in seeds)
+            ]
+            draws = np.random.default_rng(20261216).choice(split, (tally.PROMPT_DRAWS, len(split))) if split else None
+            out[name][rival] = {
+                "curve": times.get("curve"),
+                "clock": times.get("clock"),
+                "who_flips": tally.who_flips({"forecast": soon(frozen["items"]), rival: soon(t)}, seeds, HORIZON),
+                "disagree": len(split),
+                "judged_right": float(np.mean(split)) if split else None,
+                "interval": [float(q) for q in np.quantile(draws.mean(1), [0.025, 0.975])] if split else None,
+            }
+    return out
+
+
 def plain(x: object) -> object:
     """x with every number JSON can hold: one that is not finite (a prompt that never flips) becomes None."""
     if isinstance(x, Mapping):
@@ -126,6 +161,7 @@ def main(argv: list[str] | None = None) -> None:
     d.add_argument("--n64", nargs=3, required=True, help="the three seeds' run folders")
     d.add_argument("--n256", nargs=3, required=True)
     d.add_argument("--task", default="codiesp")
+    d.add_argument("--rival", nargs=3, action="append", default=[], metavar=("NAME", "FILE", "SHA256"))
     for p in (f, d):
         p.add_argument("--out", required=True)
     a = ap.parse_args(argv)
@@ -159,7 +195,14 @@ def main(argv: list[str] | None = None) -> None:
                 tally.paid_by_step(d, xs, frozen["level"], c["top_words"], cuts)
                 for d, c in zip(folders, configs, strict=True)
             ]
+        rivals = {}
+        for name, file, sha in a.rival:
+            if hashlib.sha256(Path(file).read_bytes()).hexdigest() != sha:
+                raise ValueError(f"{name}: not the forecast that was recorded")
+            rivals[name] = json.loads(Path(file).read_text())["items"]
         got = judge(frozen, cells)
+        if rivals:
+            got["rivals"] = against(frozen, rivals, cells)
         print("supported:", got["supported"], "| who flips:", got["who_flips_met"])
     Path(a.out).write_text(json.dumps(plain(got), indent=1, allow_nan=False) + "\n")
     print(a.out, hashlib.sha256(Path(a.out).read_bytes()).hexdigest())
