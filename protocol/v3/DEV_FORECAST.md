@@ -315,3 +315,20 @@ and the scores of "who flips". evidence.pilot read takes this file and no other.
 
 So a pass would speak against a forecast off by 2-fold, a push that never grows, and times unrelated to the prompts. It would not tell the matrix from one factor for all prompts, nor rule out
 an error of 1.5-fold; and "supported" without "who flips" could mean that only part of the prompts are forecast.
+
+## What the judged forecast rests on: the line's bending, not the prompts' effects on each other (written Wed 2026-12-16 04:47 EST; every pilot job pending)
+Found by switching parts off after the forecast was recorded. The judged file and what the pilot must pass do not change.
+
+| Forecast with | Largest curve distance from the judged one | Clock against it |
+|---|---|---|
+| every push held at its starting value, bending kept | .03 | 1.05 |
+| pushes that fall as prompts are solved but never grow | .15 | 1.89 |
+| pushes that grow but never fall | .10 | .72 |
+| pushes as judged, speeds not slowed by the bending | .21 | .56 |
+
+- In the judged forecast the batch's total push stays between .9 and 1.4 times its start: prompts coming near their flip make up for those already solved. What slows the rising prompts'
+  margins, to .45 of their first speed at update 20 and .07 at 100, is that the same gradient moves the model less and less along its line (.41 and .11).
+- **One more rival, reported only:** the first row, the measured speeds slowed by the bending alone. protocol/v3/dev_forecast_bend_only.json, sha256 `23c9d9f2736e5f5c7dc067194c2ca7f44604f5e793f22de2bb813b46e84a80b5`.
+  The pilot cannot tell it from the judged forecast, so a pass will not be called evidence for the matrix of the prompts' effects on each other.
+- **Where this would fail:** the slowing is read along one fixed direction. Training takes its gradient anew at each step; if that gradient turns, learning goes on where the line has
+  flattened, and more prompts flip after about update 30 than forecast. An observed curve above the forecast there would point to this.
