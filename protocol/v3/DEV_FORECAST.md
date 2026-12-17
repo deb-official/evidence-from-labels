@@ -530,3 +530,11 @@ The share past the flip in the run is .01 at update 8, .25 at 24, .50 at 32, .57
 At update 8, 61% of the prompts are below their start; 56% of these are past the flip at 250. The look at its rule's mark puts 80% of those above zero and 6% of the rest.
 **In the weights the two are far less alike:** the cosine of the run's change (merged weights) with the look's direction is .06 at update 4, at most .19 (update 32) and .12 at 250. So the run does not follow the direction closely; what agrees is what the change does to these prompts. At update 4 the margins' changes do not agree either (-.04 to 0).
 Not shown: that this holds in other runs, tasks or models, or why different changes of the weights act alike.
+
+## Verdict: the practical-use gate on development: NOT MET (Thu 2026-12-17 03:27 EST; one seed an arm; rule and reader, gate_read.py, fixed before any run was read)
+1,024 training prompts with a payable quote; 947 got no bonus in 8 replies (Z). Five AdamW runs of 256 replies an update, read at equal GPU time (scoring included); greedy reply paid:
+held-out prompts (427): keep all .611, drop all of Z .304, drop the half of Z the look ranks lowest .518, drop the half with the lowest pass rate from 48 more replies .536, drop a random half .628.
+Z, dropped prompts counted: .673, .276, .546, .553, .652. The look's arm is below the random half by .110 (.074 to .149) and .106 (.085 to .129). It does not pass.
+**Read after the verdict, exploratory:** it is not the cost. Per update the look's arm was the fastest (5.1 s; random 5.4 s); scoring (850 s) cost it about 125 updates. At equal updates (350) it is lower still: held out .478 against .628 for the random half and .611 for keeping all, and it falls from update 225 (.518) to 350.
+So, on this task, dropping always-failed prompts does not help however they are chosen (keeping all is as good as the best half), and dropping the ones the look ranks lowest hurts most. Trained on, the look still ranks Z (in the keep-all run) at .660 against .514 for 48 more replies, below its .95 on prompts never trained on.
+The gate's rule says: no more seeds. The use, as planned, leaves the plan.
