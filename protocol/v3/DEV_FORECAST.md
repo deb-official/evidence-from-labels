@@ -538,3 +538,9 @@ Z, dropped prompts counted: .673, .276, .546, .553, .652. The look's arm is belo
 **Read after the verdict, exploratory:** it is not the cost. Per update the look's arm was the fastest (5.1 s; random 5.4 s); scoring (850 s) cost it about 125 updates. At equal updates (350) it is lower still: held out .478 against .628 for the random half and .611 for keeping all, and it falls from update 225 (.518) to 350.
 So, on this task, dropping always-failed prompts does not help however they are chosen (keeping all is as good as the best half), and dropping the ones the look ranks lowest hurts most. Trained on, the look still ranks Z (in the keep-all run) at .660 against .514 for 48 more replies, below its .95 on prompts never trained on.
 The gate's rule says: no more seeds. The use, as planned, leaves the plan.
+
+## The math pilot: VOID, because training broke (Thu 2026-12-17 07:28 EST; Mistral-7B-v0.3 on MATH, whole-number answers; 350 probes that failed 64 of 64 with at least half the replies answered; one run each at N = 64 and N = 256, AdamW 5e-5, LoRA, 768 tokens; scored by math_read.py, fixed before any evaluation was opened)
+Solved by update 250: 1% of the 271 probes that also failed 64 fresh replies (2% of all 350), under the 10% that makes a setting count. No ranking is judged.
+Training did not learn. N = 64: training reward .058 in the first 25 updates, .000 in the last 25; replies cut at the limit .65 then .98. N = 256: reward .154 then .074; replies shrank from 444 tokens to 13. Both runs left the format the reward needs.
+The look, for the record (not judged): share right on the probes .0086, .0139, .0039 at marks 2, 4, 8 and about 0 beyond; a random direction .0057, .0075, .0050, .0039. The look leaves 30 to 54% of the pairs tied.
+Next, if math stays: a setting where GRPO is known to improve the model (another model, a lower rate, or a format reward), checked by a short training run BEFORE any probe is chosen.
