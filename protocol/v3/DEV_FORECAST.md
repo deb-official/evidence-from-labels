@@ -548,3 +548,11 @@ Next, if math stays: a setting where GRPO is known to improve the model (another
 Training families split at random into two halves; the look and two training runs (seeds 1, 2) from each. First measure, as fixed: rank correlation over the 359 failed probes of (look, half 1 less half 2) with (margin at update 250, half 1 less half 2, seeds averaged): .16, 95% interval over families .05 to .25, above 0.
 What weighs against it: the two seeds' own differences correlate only .17, so the halves change these prompts little beyond noise; at updates 128, 64, 32 the correlation is -.26, .02, -.14; and the look says a prompt's own half LOWERS its margin (-2.14 nats, own less other) where the runs raise it (+1.31 at 250). Prompts past the flip in one half's two runs only: 7 and 2.
 So the test cannot show that the look reads transfer between prompts. Splitting by diagnosis family changes too little here: a stronger contrast (other tasks or rewards in the two pools) would be needed.
+
+## Thu 2026-12-17 13:42 EST: a second practical use, fixed before its runs (development, exploratory)
+
+Why: in the gate runs, the 221 always-failed training prompts the look scores above zero were solved .91 at update 350 in drop_zero, where no always-failed prompt was trained on; look = 0: .09. Trained on or not, they ended near .97. So the look marks prompts that carry-over solves without training on them.
+
+Use: skip those prompts in training and spend their rollouts on the rest. Arms, same pool, settings and seeds as the gate (pool_1.arms.json, sha 0e8706363f1b5d79): keep_all (1,024 yes prompts); skip_free (drop the 221); skip_random (drop 221 always-failed prompts drawn at random). Seeds 1, 2, 3; keep_all seed 1 is the gate's run (same pool, keep list and seed).
+
+Read at update 350 and at equal training seconds, same scorer as the gate. Primary: held-out share solved (dev yes prompts with a payable quote), skip_free less skip_random, pooled over seeds, interval by resampling notes. Supported if above zero with the interval above zero. Secondary: skip_free less keep_all; the share of the 221 skipped prompts solved anyway (expected at least .85).
