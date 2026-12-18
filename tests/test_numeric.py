@@ -145,3 +145,9 @@ def test_code_is_run_against_its_tests():
     assert not numeric.paid("def add(a, b): return a + b", row) and not numeric.answered("no code", row)
     assert "assert add(1, 2) == 3" in numeric.ask(row) and "add(0, 0)" not in numeric.ask(row)
     assert numeric.scores([[good, "x"], [good]], [row, row]) == [[1, 0], [1]]
+
+
+def test_countdown_sizes(tmp_path):
+    out = tmp_path / "cd.jsonl"
+    numeric.main(["countdown", "--n", "50", "--sizes", "5,6", "--out", str(out)])
+    assert {len(r["numbers"]) for r in numeric.read(out)} <= {5, 6}

@@ -422,11 +422,11 @@ def look(a: argparse.Namespace) -> None:
 
 
 def countdown(a: argparse.Namespace) -> None:
-    """--n problems of 3 or 4 numbers from 1 to 99; the target is the value of a random expression over all of them,
+    """--n problems of --sizes numbers (3 or 4 by default) from 1 to 99; the target is the value of a random expression over all of them,
     a whole number from 10 to 999 that none of the numbers equals, with no fraction on the way."""
     rng, rows, seen = random.Random(f"countdown/{a.seed}"), [], set()
     while len(rows) < a.n:
-        numbers = [rng.randint(1, 99) for _ in range(rng.choice((3, 4)))]
+        numbers = [rng.randint(1, 99) for _ in range(rng.choice(a.sizes))]
         items = [Fraction(x) for x in numbers]
         while len(items) > 1:
             x, y = (items.pop(rng.randrange(len(items))) for _ in range(2))
@@ -456,6 +456,7 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("countdown")
     p.set_defaults(run=countdown)
     p.add_argument("--n", type=int, default=20000)
+    p.add_argument("--sizes", type=lambda s: [int(x) for x in s.split(",")], default=[3, 4])
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--out", type=Path, required=True)
     for name, run in (("rates", rates), ("split", split), ("train", train), ("look", look)):
