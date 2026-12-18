@@ -705,3 +705,7 @@ Same probes and outcome as the MBPP gate (16 of 150 solved). Rival: the starting
 Not marked, reported: the deviation images are not random either: the top component of the 24 holds .404 of their squared length (blocks .529), and their pairwise cosines average -.032; single deviations can align strongly with the pooled image or against it (|cos| up to .9).
 (1) stands as read before: block images top share .529, sigma2/sigma1 .450, between the marks.
 Read: two looks agree in probe space because each holds enough of the same signal, not because the Jacobian forces every gradient direction onto one pattern. Reviewer C's rank-one premise is not supported (between the marks), and its "forced" reading is refuted by (2).
+
+## Fri 2026-12-18 13:23 EST: reward-free sharpening rivals on MBPP, read: the look BEATS both (development, exploratory; rule fixed in the entry before their runs; reader mbpp_heat_read.py sha256 95f226f6167f)
+
+The starting model at a lower temperature, 64 replies a probe, no weight change: T = .5, ROC area .501 (share passing .009); T = .7, .572 (.014). The look less each: +.302 to +.509 and +.218 to +.462: BEATS both. The shuffled-reward look less each: +.196 to +.456 and +.089 to +.411. Read: the shuffled-reward step's .828 is not sharpening of the starting model's own replies by lower temperature; moving the weights along a gradient of the model's own replies, whichever passed, carries what lower-temperature sampling does not.
