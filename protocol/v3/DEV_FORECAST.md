@@ -678,3 +678,10 @@ At the start weights (LoRA A of seed 7), the probes' margin images (symmetric on
 
 Short runs (Qwen3-4B, 16 updates of 16 problems of 8 replies, lr 5e-5, seeds 11, 12, 13; 64 replies a probe from the final weights; configs checked): ROC areas .744, .743, .783 (mean .756); share of probe replies passing .081, .057, .080. The look: .914. PRIMARY, look less the mean of the three, paired bootstrap over probes (4,000 draws, 95%): +.043 to +.285, above zero: the look BEATS the equal-cost short run of the same model. (3) The starting model's greedy reply passes 1 probe, not among the 16 solved; without it: look .914, short runs .759.
 (2) The shuffled-reward look is not yet read: its measuring run ran out of memory on a 40 GB A100 (12705061) and was resent on an H200 (12706664, look 12706665); the primary does not depend on it. The reader was run with the look's own file in its place and those lines discarded.
+
+## Fri 2026-12-18 09:58 EST: the look against a finished Llama-3.1-8B-Instruct run on MBPP, read: the look BEATS it (development, exploratory; rule fixed in the entry of 07:00 and its clarification; reader mbpp_llama_read.py sha256 ffc6cdbd7dc7, written before the results)
+
+Llama run (config checked: 100 updates of 16 x 8, lr 5e-5, seed 1, 1,024 tokens; Explorer 12705239, 54.6 minutes on one GPU): greedy pass on the 150 probes .127 at update 0, .147, .180, .233, .213 at 25-100: training raised it, so not void. Its end share passing (64 replies a probe) mean .213.
+ROC areas for the Qwen outcome (16 of 150): the look .914; Llama's end share .839; Llama's greedy pass at 100 .800; the starting model's 64 replies .606.
+PRIMARY, look less Llama, paired bootstrap over probes (4,000 draws, 95%): +.003 to +.170, above zero: the look BEATS the finished Llama run (narrowly at the lower end).
+SECONDARY (cross-validated logistic, 5 folds x 20): start64 + Llama .777; adding the look .882, a gain of +.104 (on CodiEsp the look added .007/.004 beside Llama).
