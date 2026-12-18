@@ -693,3 +693,10 @@ Measuring run with each batch's rewards dealt at random to its replies (config c
 ## Fri 2026-12-18 11:06 EST: reward-free sharpening rivals on MBPP, fixed before their runs (development, exploratory; asked by the round-17 panel)
 
 Same probes and outcome as the MBPP gate (16 of 150 solved). Rival: the starting model sampled at a lower temperature, 64 replies a probe (numeric.py look --at 0 --heat T --n 64, which does not move the weights), at T = .5 and T = .7; score: share passing. Judged by ROC area beside the look (.914) and the shuffled-reward look (.828); the look less each, paired bootstrap over probes (4,000 draws, 95%): above zero, the look beats it. Cost: 64 replies a probe, no gradient. Reported whatever it shows.
+
+## Fri 2026-12-18 12:57 EST: the gradient-span test, read: the look's probe pattern comes from the signal, not from the Jacobian on the noise (development, exploratory; marks fixed before; blocks.py sha256 4b3defd5ca32 after the scaling fix; blocks.json sha256 4fc04a9e9f40c595; reader blocks_read.py sha256 494696eada9d)
+
+(2) The 24 noise-deviation images (block mean less the pooled mean, one look-mark each, centred) have mean cosine .000 with the pooled image (per run .137, -.249, .112; range -.905 to .877): at most .2, so by the mark the pattern comes from the mean gradient's signal; sampling noise does not move the probes the pooled way on average. Their ROC areas average .499 (random directions .497-.577; pooled .699). Their weight cosine with the pooled mean averages .012.
+Not marked, reported: the deviation images are not random either: the top component of the 24 holds .404 of their squared length (blocks .529), and their pairwise cosines average -.032; single deviations can align strongly with the pooled image or against it (|cos| up to .9).
+(1) stands as read before: block images top share .529, sigma2/sigma1 .450, between the marks.
+Read: two looks agree in probe space because each holds enough of the same signal, not because the Jacobian forces every gradient direction onto one pattern. Reviewer C's rank-one premise is not supported (between the marks), and its "forced" reading is refuted by (2).
