@@ -658,3 +658,11 @@ Data: kappa.json (responses to symmetric one-mark steps at checkpoints 0, 16, 32
 (c) Drift d_k = |a_k/|a_k| - a_0/|a_0|| at 16, 32, 64, 128: at most .45 at 16 and 32 expected; at least 1 at either refutes "the run follows the start's image" there. Curvature sum |e_k| / (B K) over 16 to 64: above .5 expected; at most .25 makes a finer-checkpoint rerun unnecessary.
 (d) Descriptive: the share of probes whose margin crosses zero (either way) after update 32, and the run's margins at 32 as a ranking of the outcome.
 Each read centred and uncentred; reported whatever it shows.
+
+## Fri 2026-12-18 07:06 EST: the probe-space bound's checks, read: the bound is vacuous and the phase claim against the start's image is refuted (development, exploratory; marks fixed in the entry before; reader bound_read.py sha256 43f6d9dd5169)
+
+(a) Centring changes kappa by at most .04 (centred, increment against look/pooled: .389/.425 at 0, .916/.938 at 16, .808/.852 at 32, .116/.013 at 64, .747/.694 at 128): the phase reading stands on centred values.
+(b) Over 16 to 64, K .885 (look) and .912 (pooled), near the .85 mark, but eps_obs 1.110 and 1.109 (centred 1.124, 1.122): at least 1, so the claim that the run's margin change in this phase lies near a multiple of the start's look image is REFUTED; cos(M, a0) is only .182 (centred .077). Over 0 to 250, K .667 and .650 (below .71, as expected), eps_obs 1.005 and 1.012; cos(M, a0) .312.
+(c) Drift of the look's image from its start value: .867 at 16, 1.396 at 32, 1.395 at 64, 1.488 at 128 (pooled .888, 1.412, 1.423, 1.458): at least 1 at 32, so "the run follows the start's image" is REFUTED from update 32. Curvature over 16 to 64: .966 (pooled .938), above .5, as expected.
+(d) 19.8% of probes cross zero after update 32 (past zero: 49.9% at 32, 61.3% at 250); the run's margins at 32 rank the outcome at .970.
+Read: each increment shares the image of the look's direction read at the current weights (kappa .85-.95 at 16 and 32), but that image turns away from the start's (cosine about .02 by 32), and the run's total margin change is nearly orthogonal to the start's image. The start look forecasts the outcome by ranking (with the start margins), not because the run's margin change follows its image. The section's Proposition 1 is correct but certifies nothing on this run.
