@@ -1,4 +1,7 @@
-"""Math word problems with a whole-number answer: a natural, exactly checked reward (plan v3 of the ICML study).
+"""Problems with an exactly checked, natural reward (plan v3 of the ICML study). A problem row names its kind:
+  number     a math word problem with a whole-number answer (the default)
+  countdown  make a target from given numbers with + - * / and parentheses, each number used once
+  code       write a Python function that passes the problem's unit tests (MBPP's layout: tests, setup)
 
 A problem's rewarded replies cannot be listed, so the forecast of which failed problems training will solve reads them
 by sampling: the weights move along the starting model's mean gradient (push.along) and the moved model answers.
@@ -10,17 +13,26 @@ by sampling: the weights move along the starting model's mean gradient (push.alo
   train    GRPO with reward 1 for the right answer, the greedy replies to the probes saved at each evaluation; with
            --lr 0 the model never moves and the mean gradient is saved instead (grpo.GradSums)
   look     replies to the probes from the model moved --at updates of --rate along a saved mean gradient
+  countdown  writes countdown problems, each made from a random expression over its numbers, so each has a solution
 """
 
 from __future__ import annotations
 
 import argparse
+import ast
+import contextlib
 import hashlib
 import json
+import os
 import random
 import re
+import subprocess
+import sys
+import tempfile
 import time
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
+from fractions import Fraction
 from pathlib import Path
 
 import torch
@@ -30,6 +42,15 @@ from evidence.lm import Policy
 from evidence.models import resolve
 
 ASK = "Solve the problem. Reason step by step, and end with the final answer as \\boxed{{number}}.\n\n{}"
+ASK_COUNTDOWN = (
+    "Using the numbers {numbers}, each exactly once, and only +, -, *, / and parentheses, write an expression that"
+    " equals {target}. Reason step by step, and end with the expression alone as \\boxed{{expression}}."
+)
+ASK_CODE = (
+    "{problem}\n\nYour code should pass this test:\n{test}\n\nWrite the complete Python code, and end with it in one"
+    " ```python block."
+)
+CODE_SECONDS = 10
 SNAPSHOT = "snapshot.pt"
 
 
@@ -62,6 +83,122 @@ def right(reply: str, answer: int) -> bool:
     return whole(boxed(reply)) == answer
 
 
+def kind(row: dict) -> str:
+    return row.get("kind", "number")
+
+
+def ask(row: dict) -> str:
+    if kind(row) == "countdown":
+        return ASK_COUNTDOWN.format(numbers=", ".join(map(str, row["numbers"])), target=row["target"])
+    if kind(row) == "code":
+        return ASK_CODE.format(problem=row["problem"], test=row["tests"][0])
+    return ASK.format(row["problem"])
+
+
+def made_by(expr: str | None, numbers: Sequence[int]) -> Fraction | None:
+    """The value of a countdown expression that uses each of the numbers exactly once, with + - * / and parentheses
+    only; None for anything else (another number, a number twice or left out, a sign in front, division by zero).
+    A trailing "= value" is dropped; LaTeX's times, cdot and div are read as * and /."""
+    if expr is None or len(expr) > 200:
+        return None
+    for a, b in (("\\times", "*"), ("\\cdot", "*"), ("\\div", "/"), ("×", "*"), ("÷", "/"), ("−", "-")):
+        expr = expr.replace(a, b)
+    expr = re.sub(r"\\left|\\right", "", expr).replace("{", "(").replace("}", ")").split("=")[0]
+    if not re.fullmatch(r"[0-9\s+\-*/().]+", expr):
+        return None
+    try:
+        tree = ast.parse(expr.strip(), mode="eval").body
+    except SyntaxError:
+        return None
+    used: list[int] = []
+    ops = {ast.Add: lambda x, y: x + y, ast.Sub: lambda x, y: x - y, ast.Mult: lambda x, y: x * y}
+
+    def value(n: ast.AST) -> Fraction:
+        if isinstance(n, ast.Constant) and type(n.value) is int:
+            used.append(n.value)
+            return Fraction(n.value)
+        if isinstance(n, ast.BinOp) and type(n.op) in ops:
+            return ops[type(n.op)](value(n.left), value(n.right))
+        if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Div):
+            x, y = value(n.left), value(n.right)
+            if y == 0:
+                raise ZeroDivisionError
+            return x / y
+        raise ValueError(ast.dump(n))
+
+    try:
+        v = value(tree)
+    except (ValueError, ZeroDivisionError):
+        return None
+    return v if sorted(used) == sorted(numbers) else None
+
+
+def code_of(reply: str) -> str | None:
+    """The last fenced code block of a reply (```python or a bare ```), or None."""
+    found = re.findall(r"```(?:python|py)?[ \t]*\n(.*?)```", reply, re.S)
+    return found[-1] if found else None
+
+
+def _limits() -> None:  # in the child: memory and CPU time bounded
+    import resource
+
+    for which, cap in ((resource.RLIMIT_AS, 4 << 30), (resource.RLIMIT_CPU, CODE_SECONDS)):
+        with contextlib.suppress(ValueError, OSError):  # macOS refuses RLIMIT_AS; Linux, where the runs are, takes both
+            resource.setrlimit(which, (cap, cap))
+
+
+def passes(code: str | None, tests: Sequence[str], setup: str = "") -> bool:
+    """Whether the code, run in a fresh isolated interpreter in an empty folder with bounded time and memory, passes
+    every test (assert statements). Not a security sandbox: for benchmark code on a machine of our own."""
+    if code is None:
+        return False
+    with tempfile.TemporaryDirectory() as d:
+        path = Path(d) / "run.py"
+        path.write_text(setup + "\n" + code + "\n\n" + "\n".join(tests) + "\n")
+        try:
+            done = subprocess.run(
+                [sys.executable, "-I", str(path)],
+                cwd=d,
+                check=False,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=CODE_SECONDS,
+                env={"PATH": os.environ.get("PATH", ""), "PYTHONHASHSEED": "0"},
+                preexec_fn=_limits,
+            )
+        except subprocess.TimeoutExpired:
+            return False
+    return done.returncode == 0
+
+
+def paid(reply: str, row: dict) -> bool:
+    if kind(row) == "countdown":
+        return made_by(boxed(reply), row["numbers"]) == row["target"]
+    if kind(row) == "code":
+        return passes(code_of(reply), row["tests"], row.get("setup", ""))
+    return right(reply, row["answer"])
+
+
+def answered(reply: str, row: dict) -> bool:
+    return (code_of(reply) if kind(row) == "code" else boxed(reply)) is not None
+
+
+def scores(texts: Sequence[Sequence[str]], rows: Sequence[dict]) -> list[list[int]]:
+    """paid() for each reply of each row; code is run in parallel."""
+    jobs = [(t, r) for ts, r in zip(texts, rows, strict=True) for t in ts]
+    if any(kind(r) == "code" for r in rows):
+        with ThreadPoolExecutor(max(1, min(16, (os.cpu_count() or 2)))) as pool:
+            flat = list(pool.map(lambda x: int(paid(*x)), jobs))
+    else:
+        flat = [int(paid(*x)) for x in jobs]
+    out, i = [], 0
+    for ts in texts:
+        out.append(flat[i : i + len(ts)])
+        i += len(ts)
+    return out
+
+
 def read(path: Path) -> list[dict]:
     """Problems as JSON lines: id, problem, answer (a whole number)."""
     rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
@@ -78,7 +215,7 @@ def save(path: Path, value: object) -> None:
 
 
 def render(policy: Policy, rows: Sequence[dict]) -> list[str]:
-    return [policy.render([{"role": "user", "content": ASK.format(r["problem"])}]) for r in rows]
+    return [policy.render([{"role": "user", "content": ask(r)}]) for r in rows]
 
 
 def sampled(policy: Policy, rows: Sequence[dict], n: int, max_new: int, seed: int, heat: float = 1.0, at_once=128):
@@ -92,12 +229,9 @@ def sampled(policy: Policy, rows: Sequence[dict], n: int, max_new: int, seed: in
         with torch.no_grad():
             y = policy.sample([prompts[i] for i in part], max_new, n, temperature=heat, generator=gen)
         sizes = y.reply_mask.sum(1).view(len(part), n).tolist()
-        for i, texts, size in zip(part, y.texts, sizes, strict=True):
-            out[i] = {
-                "right": [int(right(t, rows[i]["answer"])) for t in texts],
-                "answered": [int(boxed(t) is not None) for t in texts],
-                "tokens": size,
-            }
+        hits = scores(y.texts, [rows[i] for i in part])
+        for i, texts, size, h in zip(part, y.texts, sizes, hits, strict=True):
+            out[i] = {"right": h, "answered": [int(answered(t, rows[i])) for t in texts], "tokens": size}
     return out
 
 
@@ -202,9 +336,10 @@ def train(a: argparse.Namespace) -> None:
     for step in range(start, a.steps + 1):
         if step in a.eval_at and not (a.out / "evals" / f"{step:04d}.json").exists():
             replies = policy.greedy(render(policy, probes), a.max_new, a.eval_batch)
+            hits = scores([[t] for t in replies], probes)
             got = {
-                r["id"]: {"right": int(right(t, r["answer"])), "answered": int(boxed(t) is not None), "reply": t}
-                for r, t in zip(probes, replies, strict=True)
+                r["id"]: {"right": h[0], "answered": int(answered(t, r)), "reply": t}
+                for r, t, h in zip(probes, replies, hits, strict=True)
             }
             save(a.out / "evals" / f"{step:04d}.json", got)
             print(f"step {step} probes solved {sum(v['right'] for v in got.values()) / len(got):.3f}", flush=True)
@@ -218,7 +353,7 @@ def train(a: argparse.Namespace) -> None:
         taken, order = order[: a.prompts], order[a.prompts :]
         batch = [pool[i] for i in taken]
         replies = policy.sample(render(policy, batch), a.max_new, n=a.k, generator=gen, rows=a.sample_rows)
-        hits = [[float(right(t, r["answer"])) for t in ts] for r, ts in zip(batch, replies.texts, strict=True)]
+        hits = [[float(x) for x in h] for h in scores(replies.texts, batch)]
         t1 = time.time()
         clip = float("inf") if still else a.clip
         info = grpo.update(policy, optimizer, params, replies, torch.tensor(hits), max_norm=clip, budget=a.budget)
@@ -227,7 +362,8 @@ def train(a: argparse.Namespace) -> None:
         info |= {
             "step": step,
             "reward": sum(map(sum, hits)) / (a.prompts * a.k),
-            "answered": sum(boxed(t) is not None for ts in replies.texts for t in ts) / (a.prompts * a.k),
+            "answered": sum(answered(t, r) for r, ts in zip(batch, replies.texts, strict=True) for t in ts)
+            / (a.prompts * a.k),
             "tokens": float(replies.reply_mask.sum(1).float().mean()),
             "cut": float((~replies.ended).float().mean()),
             "sampling": round(t1 - t0, 2),
@@ -285,6 +421,31 @@ def look(a: argparse.Namespace) -> None:
     parts.get("ids", lambda: [r["id"] for r in probes])
 
 
+def countdown(a: argparse.Namespace) -> None:
+    """--n problems of 3 or 4 numbers from 1 to 99; the target is the value of a random expression over all of them,
+    a whole number from 10 to 999 that none of the numbers equals, with no fraction on the way."""
+    rng, rows, seen = random.Random(f"countdown/{a.seed}"), [], set()
+    while len(rows) < a.n:
+        numbers = [rng.randint(1, 99) for _ in range(rng.choice((3, 4)))]
+        items = [Fraction(x) for x in numbers]
+        while len(items) > 1:
+            x, y = (items.pop(rng.randrange(len(items))) for _ in range(2))
+            op = rng.choice("+-*/")
+            if (op == "-" and x < y) or (op == "/" and y and x < y):
+                x, y = y, x
+            if op == "/" and (y == 0 or x % y):
+                op = "+"
+            items.append({"+": x + y, "-": x - y, "*": x * y, "/": x / y if y else x + y}[op])
+        target = items[0]
+        key = (tuple(sorted(numbers)), target)
+        if target.denominator != 1 or not 10 <= target <= 999 or target in numbers or key in seen:
+            continue
+        seen.add(key)
+        name = hashlib.sha256(json.dumps([sorted(numbers), int(target)]).encode()).hexdigest()[:16]
+        rows.append({"id": f"cd-{name}", "kind": "countdown", "numbers": numbers, "target": int(target)})
+    a.out.write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(required=True)
@@ -292,6 +453,11 @@ def main(argv: list[str] | None = None) -> None:
     def numbers(s: str) -> list[int]:
         return sorted({int(x) for x in s.split(",")})
 
+    p = sub.add_parser("countdown")
+    p.set_defaults(run=countdown)
+    p.add_argument("--n", type=int, default=20000)
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--out", type=Path, required=True)
     for name, run in (("rates", rates), ("split", split), ("train", train), ("look", look)):
         p = sub.add_parser(name)
         p.set_defaults(run=run)

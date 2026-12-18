@@ -102,3 +102,46 @@ def test_the_probes_are_problems_never_got_right(tmp_path, monkeypatch):
         numeric.main([*made, "5"])
     with pytest.raises(ValueError, match="only 0"):  # the tiny model never gives a final answer
         numeric.main([*made, "1", "--answered", "0.5"])
+
+
+@pytest.mark.parametrize(
+    ("expr", "numbers", "value"),
+    [
+        ("(3 + 5) * 4", [3, 4, 5], 32),
+        ("4 \\times (3 + 5) = 32", [3, 4, 5], 32),
+        ("100 / 4 - 1", [1, 4, 100], 24),
+        ("7 / 2 * 2", [2, 2, 7], 7),
+        ("3 + 5", [3, 4, 5], None),  # a number left out
+        ("3 + 3 + 4", [3, 4, 5], None),  # a number twice, one not given
+        ("-3 + 5 * 4", [3, 4, 5], None),  # a sign in front
+        ("3 / (5 - 5) + 4", [3, 4, 5, 5], None),
+        ("3 ** 2", [2, 3], None),
+        ("__import__('os')", [1], None),
+        (None, [1], None),
+    ],
+)
+def test_made_by(expr, numbers, value):
+    got = numeric.made_by(expr, numbers)
+    assert got == value if value is not None else got is None
+
+
+def test_countdown_problems_are_solvable_and_paid(tmp_path):
+    out = tmp_path / "cd.jsonl"
+    numeric.main(["countdown", "--n", "200", "--seed", "3", "--out", str(out)])
+    rows = numeric.read(out)
+    assert len(rows) == 200 and all(3 <= len(r["numbers"]) <= 4 and 10 <= r["target"] <= 999 for r in rows)
+    assert all(r["target"] not in r["numbers"] for r in rows)
+    r = {"kind": "countdown", "numbers": [3, 4, 5], "target": 32}
+    assert numeric.paid("so \\boxed{(3+5)*4}", r) and not numeric.paid("so \\boxed{3+5+4}", r)
+    assert numeric.answered("\\boxed{1}", r) and "3, 4, 5" in numeric.ask(r) and "32" in numeric.ask(r)
+
+
+def test_code_is_run_against_its_tests():
+    row = {"kind": "code", "problem": "Add two numbers.", "tests": ["assert add(1, 2) == 3", "assert add(0, 0) == 0"]}
+    good = "Here:\n```python\ndef add(a, b):\n    return a + b\n```"
+    assert numeric.paid(good, row) and numeric.answered(good, row)
+    assert not numeric.paid(good.replace("a + b", "a - b"), row)
+    assert not numeric.paid("```python\nwhile True: pass\n```", row)  # stopped at the time limit
+    assert not numeric.paid("def add(a, b): return a + b", row) and not numeric.answered("no code", row)
+    assert "assert add(1, 2) == 3" in numeric.ask(row) and "add(0, 0)" not in numeric.ask(row)
+    assert numeric.scores([[good, "x"], [good]], [row, row]) == [[1, 0], [1]]
