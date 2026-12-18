@@ -422,8 +422,8 @@ def look(a: argparse.Namespace) -> None:
 
 
 def countdown(a: argparse.Namespace) -> None:
-    """--n problems of --sizes numbers (3 or 4 by default) from 1 to 99; the target is the value of a random expression over all of them,
-    a whole number from 10 to 999 that none of the numbers equals, with no fraction on the way."""
+    """--n problems of --sizes numbers (3 or 4 by default) from 1 to 99; the target is the value of a random expression
+    over all of them, a whole number from 10 to 999 that none of the numbers equals, with no fraction on the way."""
     rng, rows, seen = random.Random(f"countdown/{a.seed}"), [], set()
     while len(rows) < a.n:
         numbers = [rng.randint(1, 99) for _ in range(rng.choice(a.sizes))]
