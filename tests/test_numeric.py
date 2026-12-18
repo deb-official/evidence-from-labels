@@ -151,3 +151,21 @@ def test_countdown_sizes(tmp_path):
     out = tmp_path / "cd.jsonl"
     numeric.main(["countdown", "--n", "50", "--sizes", "5,6", "--out", str(out)])
     assert {len(r["numbers"]) for r in numeric.read(out)} <= {5, 6}
+
+
+def test_end_sample_and_shuffled_reward(tmp_path, monkeypatch):
+    rows = [{"id": str(i), "problem": f"What is {i} + 1?", "answer": i + 1} for i in range(8)]
+    data, plan = tmp_path / "p.jsonl", tmp_path / "split.json"
+    data.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    numeric.main(["split", "--problems", str(data), "--out", str(plan), "--probes", "3"])
+    monkeypatch.setattr(numeric, "right", lambda text, answer: len(text) % 2 == 0)
+    base = ["train", "--problems", str(data), "--split", str(plan), "--model", "Qwen3-4B", "--tiny", "--k", "4"]
+    base += ["--prompts", "2", "--max-new", "6", "--steps", "2", "--end-sample", "3"]
+    numeric.main([*base, "--out", str(tmp_path / "a"), "--shuffle-reward"])
+    got = json.loads((tmp_path / "a" / "end_sample.json").read_text())
+    assert sorted(got) == sorted(json.loads(plan.read_text())["probe"]) and all(
+        len(x["right"]) == 3 for x in got.values()
+    )
+    assert json.loads((tmp_path / "a" / "config.json").read_text())["shuffle_reward"] is True
+    steps = [json.loads(x) for x in (tmp_path / "a" / "steps.jsonl").read_text().splitlines()]
+    assert len(steps) == 2  # shuffling keeps the batch's reward total

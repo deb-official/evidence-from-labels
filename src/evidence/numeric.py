@@ -309,6 +309,7 @@ def train(a: argparse.Namespace) -> None:
     optimizer = torch.optim.AdamW(params, lr=a.lr, weight_decay=0.0)
     pool, probes = chosen(a, "train"), chosen(a, "probe")
     rng, gen = random.Random(f"train/{a.seed}"), torch.Generator(policy.device).manual_seed(a.seed)
+    shuffler = random.Random(f"shuffle/{a.seed}")
     order: list[int] = []
     start = 0
     free = ("out", "run", "snapshot_every")
@@ -354,6 +355,12 @@ def train(a: argparse.Namespace) -> None:
         batch = [pool[i] for i in taken]
         replies = policy.sample(render(policy, batch), a.max_new, n=a.k, generator=gen, rows=a.sample_rows)
         hits = [[float(x) for x in h] for h in scores(replies.texts, batch)]
+        if (
+            a.shuffle_reward
+        ):  # the same rewards, dealt to the batch's replies at random: a control without the reward's signal
+            flat = [x for h in hits for x in h]
+            shuffler.shuffle(flat)
+            hits = [flat[i * a.k : (i + 1) * a.k] for i in range(len(hits))]
         t1 = time.time()
         clip = float("inf") if still else a.clip
         info = grpo.update(policy, optimizer, params, replies, torch.tensor(hits), max_norm=clip, budget=a.budget)
@@ -385,6 +392,9 @@ def train(a: argparse.Namespace) -> None:
             (a.out / f"{SNAPSHOT}.part").replace(a.out / SNAPSHOT)
     if sums is not None:
         torch.save(sums.tensors(), a.out / "noise_sums.pt")
+    if a.end_sample and not (a.out / "end_sample.json").exists():  # n replies to each probe from the final weights
+        got = sampled(policy, probes, a.end_sample, a.max_new, a.seed * 1_000_003 + 17, at_once=a.sample_rows)
+        save(a.out / "end_sample.json", {r["id"]: x for r, x in zip(probes, got, strict=True)})
     (a.out / "done").write_text("")
     (a.out / SNAPSHOT).unlink(missing_ok=True)
 
@@ -494,6 +504,10 @@ def main(argv: list[str] | None = None) -> None:
             p.add_argument("--sample-rows", type=int, default=128)
             p.add_argument("--budget", type=int, default=32000)
             p.add_argument("--snapshot-every", type=int, default=10)
+            p.add_argument("--end-sample", type=int, default=0, help="replies to each probe after the last update")
+            p.add_argument(
+                "--shuffle-reward", action="store_true", help="deal the batch's rewards to its replies at random"
+            )
         if name == "look":
             p.add_argument("--measured", type=Path, required=True)
             p.add_argument("--rate", type=float, help="without it, one update moves as far as AdamW's first at --like")
