@@ -794,3 +794,21 @@ Decision for protocol v4 (development only; no held-out probe is read):
 - If at update 100 the 4,096-token evaluation answers at least .90 of the kept development probes and its c is at least the 1,024-token c, the outcome's greedy evaluation at H uses 4,096 tokens (training, the look and every rival unchanged at 1,024), and the 1,024-token outcome is reported beside it.
 - Otherwise the outcome stays at 1,024 tokens, and the paper reports the answered share at H beside every result and says that on LeetCode "fixed" partly means "fits in 1,024 tokens".
 - Either way, this run's c is reported as the check in the locked training regime (round 4 review B's point); H stays 100 unless its c is below F16 = 4, in which case no held-out run is made.
+
+## Sat 2026-12-19 08:43 EST: the length check read, by the rule fixed above
+
+Explorer 12722391, COMPLETED in 4 h 53 min (code math-185f9b4, output evid/nat/train_lcd_dev_d5_s1_long). On draft 5's 137 kept development probes, greedy, share answered / count right:
+
+| update | 1,024 tokens | 4,096 tokens |
+|---|---|---|
+| 0 | .956 / 1 | .978 / 0 |
+| 25 | .942 / 4 | .942 / 5 |
+| 50 | .891 / 9 | .912 / 11 |
+| 75 | .788 / 12 | .803 / 15 |
+| 100 | .620 / 16 | .664 / 16 |
+
+c (right at 100, not at 0) is 16 under each limit.
+
+Decision: at update 100 the 4,096-token evaluation answers .664 of the kept development probes, below .90. So the outcome stays at 1,024 tokens. The paper reports the answered share at H beside every result and says that on LeetCode "fixed" partly means "fits in 1,024 tokens". This run's c, 16, is the check in the locked training regime. It is at least F30 = 7, so H stays 100 (step 1; order H1, H3, H2).
+
+Also seen: four times the room barely raises the answered share at update 100 (.620 to .664). The lengthening is not only a cut at 1,024: most unanswered replies stay unanswered at 4,096. At update 0 one probe passes at 1,024 and not at 4,096. The longer evaluation runs in batches a quarter the size (eval_batch // 4), and greedy decoding is not bitwise stable across batch sizes; the probe was not read further. This run's c (16) differs from the first 100-update check's (12, code 5744c5a). The two seed-1 runs already diverged (recorded above), so c varies between runs of the same regime by at least this much.
