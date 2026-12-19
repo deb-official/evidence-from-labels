@@ -50,7 +50,8 @@ ASK_CODE = (
     "{problem}\n\nYour code should pass this test:\n{test}\n\nWrite the complete Python code, and end with it in one"
     " ```python block."
 )
-CODE_SECONDS = 10
+CODE_SECONDS = 10  # CPU seconds a test run may use (RLIMIT_CPU)
+WALL_SECONDS = 60  # only against a program that waits without computing
 SNAPSHOT = "snapshot.pt"
 
 
@@ -163,7 +164,7 @@ def passes(code: str | None, tests: Sequence[str], setup: str = "") -> bool:
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
-                timeout=CODE_SECONDS,
+                timeout=WALL_SECONDS,
                 env={"PATH": os.environ.get("PATH", ""), "PYTHONHASHSEED": "0"},
                 preexec_fn=_limits,
             )
@@ -218,8 +219,18 @@ def render(policy: Policy, rows: Sequence[dict]) -> list[str]:
     return [policy.render([{"role": "user", "content": ask(r)}]) for r in rows]
 
 
-def sampled(policy: Policy, rows: Sequence[dict], n: int, max_new: int, seed: int, heat: float = 1.0, at_once=128):
-    """Per problem, for each of n replies: 1 if right; 1 if it gave any final answer; its tokens."""
+def sampled(
+    policy: Policy,
+    rows: Sequence[dict],
+    n: int,
+    max_new: int,
+    seed: int,
+    heat: float = 1.0,
+    at_once=128,
+    texts: bool = False,
+):
+    """Per problem, for each of n replies: 1 if right; 1 if it gave any final answer; its tokens; with texts, the
+    replies themselves (so that they can be scored again)."""
     prompts = render(policy, rows)
     order = sorted(range(len(rows)), key=lambda i: (len(prompts[i]), i))
     gen, out = torch.Generator(policy.device).manual_seed(seed), [None] * len(rows)
@@ -230,8 +241,10 @@ def sampled(policy: Policy, rows: Sequence[dict], n: int, max_new: int, seed: in
             y = policy.sample([prompts[i] for i in part], max_new, n, temperature=heat, generator=gen)
         sizes = y.reply_mask.sum(1).view(len(part), n).tolist()
         hits = scores(y.texts, [rows[i] for i in part])
-        for i, texts, size, h in zip(part, y.texts, sizes, hits, strict=True):
-            out[i] = {"right": h, "answered": [int(answered(t, rows[i])) for t in texts], "tokens": size}
+        for i, said, size, h in zip(part, y.texts, sizes, hits, strict=True):
+            out[i] = {"right": h, "answered": [int(answered(t, rows[i])) for t in said], "tokens": size}
+            if texts:
+                out[i]["texts"] = said
     return out
 
 
@@ -344,6 +357,11 @@ def train(a: argparse.Namespace) -> None:
             }
             save(a.out / "evals" / f"{step:04d}.json", got)
             print(f"step {step} probes solved {sum(v['right'] for v in got.values()) / len(got):.3f}", flush=True)
+        if step in a.sample_at and not (a.out / "samples" / f"{step:04d}.json").exists():
+            (a.out / "samples").mkdir(exist_ok=True)  # replies to each probe after `step` updates, texts kept
+            seed = a.seed * 1_000_003 + 1_000 + step
+            got = sampled(policy, probes, a.sample_n, a.max_new, seed, at_once=a.sample_rows, texts=True)
+            save(a.out / "samples" / f"{step:04d}.json", {r["id"]: x for r, x in zip(probes, got, strict=True)})
         if step == a.steps:
             break
         t0 = time.time()
@@ -368,6 +386,7 @@ def train(a: argparse.Namespace) -> None:
             info["grad_sq"] = sums.add(params, present="gap" in info)
         info |= {
             "step": step,
+            "problems": [r["id"] for r in batch],
             "reward": sum(map(sum, hits)) / (a.prompts * a.k),
             "answered": sum(answered(t, r) for r, ts in zip(batch, replies.texts, strict=True) for t in ts)
             / (a.prompts * a.k),
@@ -505,6 +524,8 @@ def main(argv: list[str] | None = None) -> None:
             p.add_argument("--budget", type=int, default=32000)
             p.add_argument("--snapshot-every", type=int, default=10)
             p.add_argument("--end-sample", type=int, default=0, help="replies to each probe after the last update")
+            p.add_argument("--sample-at", type=numbers, default=[], help="updates after which the probes are sampled")
+            p.add_argument("--sample-n", type=int, default=16, help="replies to each probe at each --sample-at")
             p.add_argument(
                 "--shuffle-reward", action="store_true", help="deal the batch's rewards to its replies at random"
             )

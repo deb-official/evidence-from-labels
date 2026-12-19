@@ -169,3 +169,29 @@ def test_end_sample_and_shuffled_reward(tmp_path, monkeypatch):
     assert json.loads((tmp_path / "a" / "config.json").read_text())["shuffle_reward"] is True
     steps = [json.loads(x) for x in (tmp_path / "a" / "steps.jsonl").read_text().splitlines()]
     assert len(steps) == 2  # shuffling keeps the batch's reward total
+
+
+def test_probes_sampled_after_chosen_updates_and_batches_logged(tmp_path, monkeypatch):
+    rows = [{"id": str(i), "problem": f"What is {i} + 1?", "answer": i + 1} for i in range(8)]
+    data, plan = tmp_path / "p.jsonl", tmp_path / "split.json"
+    data.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    numeric.main(["split", "--problems", str(data), "--out", str(plan), "--probes", "3"])
+    monkeypatch.setattr(numeric, "right", lambda text, answer: len(text) % 2 == 0)
+    base = ["train", "--problems", str(data), "--split", str(plan), "--model", "Qwen3-4B", "--tiny", "--k", "4"]
+    base += ["--prompts", "2", "--max-new", "6", "--steps", "3", "--sample-at", "1,3", "--sample-n", "2"]
+    numeric.main([*base, "--out", str(tmp_path / "a")])
+    probe = json.loads(plan.read_text())["probe"]
+    for step in (1, 3):
+        got = json.loads((tmp_path / "a" / "samples" / f"{step:04d}.json").read_text())
+        assert sorted(got) == sorted(probe)
+        assert all(len(x["right"]) == len(x["texts"]) == 2 for x in got.values())
+    assert not (tmp_path / "a" / "samples" / "0002.json").exists()
+    steps = [json.loads(x) for x in (tmp_path / "a" / "steps.jsonl").read_text().splitlines()]
+    train = set(json.loads(plan.read_text())["train"])
+    assert len(steps) == 3 and all(len(s["problems"]) == 2 and set(s["problems"]) <= train for s in steps)
+
+
+def test_a_program_that_waits_without_computing_is_cut_by_wall_time(monkeypatch):
+    monkeypatch.setattr(numeric, "WALL_SECONDS", 2)
+    assert not numeric.passes("import time\ntime.sleep(30)", ["assert True"])
+    assert numeric.passes("def f():\n    return 1", ["assert f() == 1"])
