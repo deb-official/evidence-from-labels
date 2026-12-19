@@ -781,3 +781,16 @@ Explorer 12716272 (code math-0ca3ef6, seed 1, 200 updates, the 2,202-problem tra
 - Greedy passes on the kept 137, by update: 0: 1; 25: 9; 50: 9; 75: 13; 100: 11; 125: 8; 150: 12; 175: 14; 200: 0. Its update-100 count (passed at 100, not at 0) is 11, against 12 in the 100-update check.
 - **Lengthening before the horizon.** Share of the 150 development probes whose greedy reply gave an answer, by update: this check .960, .940, .873, .733, .380 (updates 0 to 100); the 100-update check (12714432, code math-5744c5a, same seed and settings) .960, .953, .947, .900, .660. Training replies cut off at the limit, mean over updates 90 to 100: .251 here, .040 in the 100-update check.
 - So the two checks diverged despite the same seed and settings (GPU nondeterminism, or the code change between 5744c5a and 0ca3ef6, which bounded passes by CPU time), and at H = 100 many greedy replies may be cut off rather than wrong. "Fixed at H" then partly measures length. Protocol v4 does not yet handle this; it goes to the next draft and review before the lock.
+
+## Sat 2026-12-19 02:45 EST: a length check on development probes, rule fixed before its run
+
+Why: in both LeetCode checks the greedy replies lengthen before update 100, often reasoning in comments inside the code block until the 1,024-token limit (development replies read: lcd-3339, lcd-1595, lcd-1938 at update 100). MBPP's greedy replies answer in .97 to 1.00 at every update. So "fixed at H" on LeetCode may partly measure whether the reply fits in 1,024 tokens.
+
+Run: code math-185f9b4 (adds `--eval-max-new`: the same greedy evaluation also at a longer limit, written to evals_long/; training and the ordinary evaluations unchanged, tested). Seed 1, 100 updates, draft 5's training set (1,758 problems) and its 150 development probes, evaluations at 0, 25, 50, 75 and 100, at 1,024 and 4,096 tokens; A100 80 GB.
+
+Read, on draft 5's 137 kept development probes, at each evaluation: the share answered and the count right under each limit; c (right at 100, not at 0) under each limit.
+
+Decision for protocol v4 (development only; no held-out probe is read):
+- If at update 100 the 4,096-token evaluation answers at least .90 of the kept development probes and its c is at least the 1,024-token c, the outcome's greedy evaluation at H uses 4,096 tokens (training, the look and every rival unchanged at 1,024), and the 1,024-token outcome is reported beside it.
+- Otherwise the outcome stays at 1,024 tokens, and the paper reports the answered share at H beside every result and says that on LeetCode "fixed" partly means "fits in 1,024 tokens".
+- Either way, this run's c is reported as the check in the locked training regime (round 4 review B's point); H stays 100 unless its c is below F16 = 4, in which case no held-out run is made.
