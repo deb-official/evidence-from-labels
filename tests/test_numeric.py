@@ -204,3 +204,38 @@ def test_a_program_that_waits_without_computing_is_cut_by_wall_time(monkeypatch)
     monkeypatch.setattr(numeric, "WALL_SECONDS", 2)
     assert not numeric.passes("import time\ntime.sleep(30)", ["assert True"])
     assert numeric.passes("def f():\n    return 1", ["assert f() == 1"])
+
+
+def test_an_end_sample_cut_off_goes_on_from_its_saved_chunks(tmp_path, monkeypatch):
+    rows = [{"id": str(i), "problem": f"What is {i} + 1?", "answer": i + 1} for i in range(8)]
+    data, plan = tmp_path / "p.jsonl", tmp_path / "split.json"
+    data.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    numeric.main(["split", "--problems", str(data), "--out", str(plan), "--probes", "3"])
+    monkeypatch.setattr(numeric, "right", lambda text, answer: len(text) % 2 == 0)
+    monkeypatch.setattr(numeric, "END_CHUNK", 2)  # 3 probes: chunks of 2 and 1
+    base = ["train", "--problems", str(data), "--split", str(plan), "--model", "Qwen3-4B", "--tiny", "--k", "4"]
+    base += ["--prompts", "2", "--max-new", "6", "--steps", "2", "--end-sample", "3", "--snapshot-every", "1"]
+    numeric.main([*base, "--out", str(tmp_path / "whole")])
+    sampled, calls = numeric.sampled, []
+
+    def stops(*x, **y):
+        calls.append(len(x[1]))
+        if len(calls) == 2:  # the second chunk of the end sample: a time limit
+            raise KeyboardInterrupt
+        return sampled(*x, **y)
+
+    cut = [*base, "--out", str(tmp_path / "cut")]
+    with monkeypatch.context() as m:
+        m.setattr(numeric, "sampled", stops)
+        with pytest.raises(KeyboardInterrupt):
+            numeric.main(cut)
+    assert calls == [2, 1]
+    assert (tmp_path / "cut" / "end_sample.parts.json").exists() and not (tmp_path / "cut" / "done").exists()
+    again = []
+    with monkeypatch.context() as m:
+        m.setattr(numeric, "sampled", lambda *x, **y: again.append(len(x[1])) or sampled(*x, **y))
+        numeric.main(cut)
+    assert again == [1]  # only the chunk that was cut off is sampled again
+    whole = json.loads((tmp_path / "whole" / "end_sample.json").read_text())
+    assert json.loads((tmp_path / "cut" / "end_sample.json").read_text()) == whole
+    assert not (tmp_path / "cut" / "end_sample.parts.json").exists() and (tmp_path / "cut" / "done").exists()

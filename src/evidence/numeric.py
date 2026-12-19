@@ -53,6 +53,7 @@ ASK_CODE = (
 CODE_SECONDS = 10  # CPU seconds a test run may use (RLIMIT_CPU)
 WALL_SECONDS = 60  # only against a program that waits without computing
 SNAPSHOT = "snapshot.pt"
+END_CHUNK = 64  # probes in each saved part of the end sample
 
 
 def boxed(text: str) -> str | None:
@@ -424,8 +425,20 @@ def train(a: argparse.Namespace) -> None:
     if sums is not None:
         torch.save(sums.tensors(), a.out / "noise_sums.pt")
     if a.end_sample and not (a.out / "end_sample.json").exists():  # n replies to each probe from the final weights
-        got = sampled(policy, probes, a.end_sample, a.max_new, a.seed * 1_000_003 + 17, at_once=a.sample_rows)
+        # saved END_CHUNK probes at a time, each chunk with its own seed, so that a job cut off (a time limit) goes
+        # on from the last saved chunk; the snapshot of the final weights is kept until the whole sample is saved
+        parts = push.Parts(a.out / "end_sample.parts.json", {"config": config, "chunk": END_CHUNK})
+        got = []
+        for c in range(0, len(probes), END_CHUNK):
+            seed = a.seed * 1_000_003 + 17 + c
+            got += parts.get(
+                f"probes {c}",
+                lambda c=c, seed=seed: sampled(
+                    policy, probes[c : c + END_CHUNK], a.end_sample, a.max_new, seed, at_once=a.sample_rows
+                ),
+            )
         save(a.out / "end_sample.json", {r["id"]: x for r, x in zip(probes, got, strict=True)})
+        (a.out / "end_sample.parts.json").unlink()
     (a.out / "done").write_text("")
     (a.out / SNAPSHOT).unlink(missing_ok=True)
 
