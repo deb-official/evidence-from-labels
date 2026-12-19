@@ -437,6 +437,7 @@ def look(a: argparse.Namespace) -> None:
             z = torch.randn(mean[i].shape, generator=g, dtype=torch.float32)
             mean[i] = z * (mean[i].double().norm().item() / z.double().norm().item())
     made = {"measured": hashlib.sha256((a.measured / "noise_sums.pt").read_bytes()).hexdigest(), "rate": rate}
+    made["like"] = a.like  # protocol v4 checks the look's --like here
     made |= {"split": hashlib.sha256(a.split.read_bytes()).hexdigest(), "random": a.random, "heat": a.heat}
     parts = push.Parts(a.out, {**made, "n": a.n, "seed": a.seed, "max_new": cfg["max_new"]})
     for at in a.at:

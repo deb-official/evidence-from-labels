@@ -80,7 +80,7 @@ def test_a_stopped_run_ends_as_a_whole_one_and_the_look_moves(tmp_path, monkeypa
     grads = [sums["sum"][i].double() / 4 for i in sums["keep"]]
     size = sum(float(x.square().sum()) for x in grads) ** 0.5
     assert made_with["rate"] * size == pytest.approx(5e-5 * sum(x.numel() for x in grads) ** 0.5)
-    assert made_with["random"] and made_with["heat"] == 1.5
+    assert made_with["random"] and made_with["heat"] == 1.5 and made_with["like"] == 5e-5
 
 
 def test_the_probes_are_problems_never_got_right(tmp_path, monkeypatch):
