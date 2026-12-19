@@ -1,0 +1,3 @@
+# Protocol v4: development scripts
+
+Scripts behind the development records in `protocol/v3/DEV_FORECAST.md` (MBPP and LeetCode, Dec 2026): data preparation (`mbpp_prep.py`, `lcd_prep.py`), splits and deduplication (`lcd_split.py`, `lcd_dedup.py`), the training check's count (`lcd_c.py`), readers of development runs (`*_read.py`), the permutation re-reading and power by resampling (`mbpp_perm_read.py`, `power_perm.py`), the gradient-span test (`blocks.py`), and the reference-shift rival (`refshift_v4.py`). The scripts protocol v4 locks are committed with the lock, under `protocol/v4/`; a hash given in DEV_FORECAST names the version that was run.
