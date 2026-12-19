@@ -745,3 +745,21 @@ Short runs read as the look is read (16 replies a probe after updates 2, 4, 8 an
 ## Fri 2026-12-18 21:28 EST: a caveat on every bootstrap reading above (development)
 
 A null calibration of protocol v4's reader (500 synthetic sets with look and rival drawn from one distribution, 20 solved of 390, many ties at zero) found the paired percentile bootstrap reads "beats" in .056 of sets against a nominal .025. The MBPP readings above (short run, matched short run, Llama, temperatures, reference shift) used the same unstratified percentile bootstrap on 16 solved of 150, so their "beats" may be anti-conservative. They will be re-read with a paired permutation test (scores swapped within probe, 4,000 permutations) once its calibration passes; until then, read them with this caveat. Results whose interval ends far from zero (temperatures, reference shift) are unlikely to change; Llama (+.003 lower end) and the matched short run (+.037) may.
+
+## Fri 2026-12-18 21:55 EST: the MBPP readings re-read with a calibrated test (development, not fixed before the runs)
+
+The caveat above, resolved. Protocol v4 draft 4's one-sided paired permutation test (probes swapped alone, 4,000 permutations, seed 1, "beats" if p < .025) passed its null calibration (family rule: "beats" .032, .020 and .024 at three seeds, .025 pooled over 1,500 sets; nominal .025). Re-read with it, on the same scores (script mbpp_perm_read.py in the paper repository's private folder, sha256 2ea2a4e7c15d…), 150 probes, 16 solved, the look's area .914:
+
+| rival | its area | look less it | p (look better) | reading |
+|---|---|---|---|---|
+| end-only short runs, mean of seed areas | .756 | +.157 | .035 | does not beat |
+| matched short runs, mean of seed areas | .777 | +.137 | .055 | does not beat |
+| Llama end share | .839 | +.075 | .077 | does not beat |
+| shuffled-reward look | .828 | +.086 | .137 | does not beat |
+| temperature .5 | .501 | +.413 | .003 | beats |
+| temperature .7 | .572 | +.342 | .006 | beats |
+| reference shift | .494 | +.420 | .0002 | beats |
+
+(Three-seed rivals: the look is paired with each seed and a swap exchanges its score with every seed's at once. Averaging the seeds' scores first gives stronger rivals, .809 and .835, and p .109 and .164.)
+
+So the earlier "beats" against the short runs and Llama came from an anti-conservative interval. With 16 solved, MBPP leaves them unresolved. The look's lead is positive against every rival, and it beats only the reward-free sampling rivals and the reference shift. Protocol v4's power figures were computed for the bootstrap and must be recomputed for this test before the lock.
