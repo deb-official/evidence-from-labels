@@ -341,6 +341,10 @@ def train(a: argparse.Namespace) -> None:
         gen.set_state(s["generator"])
         log = a.out / "steps.jsonl"
         log.write_text("".join(x + "\n" for x in log.read_text().splitlines()[:start]))
+        for folder in ("evals", "evals_long", "samples"):  # written after the snapshot: the cut-off trajectory's
+            for f in (a.out / folder).glob("*.json"):
+                if f.stem.isdigit() and int(f.stem) > start:
+                    f.unlink()
     else:
         save(a.out / "config.json", config)
         (a.out / "steps.jsonl").write_text("")
@@ -465,15 +469,29 @@ def look(a: argparse.Namespace) -> None:
     made["like"] = a.like  # protocol v4 checks the look's --like here
     made |= {"split": hashlib.sha256(a.split.read_bytes()).hexdigest(), "random": a.random, "heat": a.heat}
     parts = push.Parts(a.out, {**made, "n": a.n, "seed": a.seed, "max_new": cfg["max_new"]})
+    # each mark is sampled END_CHUNK probes at a time, each chunk with its own seed, saved in a file of its own, so
+    # that a job cut off (a time limit) goes on from its last saved chunk; the output file keeps one part a mark
+    chunk_file = a.out.with_name(a.out.name + ".chunks.json")
+    chunks = push.Parts(chunk_file, {**made, "n": a.n, "seed": a.seed, "max_new": cfg["max_new"], "chunk": END_CHUNK})
+
+    def mark(at: float) -> list:
+        got = []
+        for c in range(0, len(probes), END_CHUNK):
+            seed = (a.seed + int(at)) * 1_000_003 + c
+            got += chunks.get(
+                f"at {at:g} probes {c}",
+                lambda c=c, seed=seed: sampled(policy, probes[c : c + END_CHUNK], a.n, cfg["max_new"], seed, a.heat),
+            )
+        return got
+
     for at in a.at:
         with torch.no_grad():
             for i in sums["keep"]:
                 params[i].copy_(push.along([mean[i]], rate, at, params[i].device)[0].to(params[i].dtype))
-        got = parts.get(
-            f"at {at:g}", lambda at=at: sampled(policy, probes, a.n, cfg["max_new"], a.seed + int(at), a.heat)
-        )
+        got = parts.get(f"at {at:g}", lambda at=at: mark(at))
         print(f"at {at:g}: share right {sum(sum(x['right']) for x in got) / len(got) / a.n:.4f}", flush=True)
     parts.get("ids", lambda: [r["id"] for r in probes])
+    chunk_file.unlink(missing_ok=True)
 
 
 def countdown(a: argparse.Namespace) -> None:

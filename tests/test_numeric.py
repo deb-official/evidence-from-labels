@@ -239,3 +239,76 @@ def test_an_end_sample_cut_off_goes_on_from_its_saved_chunks(tmp_path, monkeypat
     whole = json.loads((tmp_path / "whole" / "end_sample.json").read_text())
     assert json.loads((tmp_path / "cut" / "end_sample.json").read_text()) == whole
     assert not (tmp_path / "cut" / "end_sample.parts.json").exists() and (tmp_path / "cut" / "done").exists()
+
+
+def test_a_resumed_run_drops_the_files_written_after_its_snapshot(tmp_path, monkeypatch):
+    rows = [{"id": str(i), "problem": f"What is {i} + 1?", "answer": i + 1} for i in range(8)]
+    data, plan = tmp_path / "p.jsonl", tmp_path / "split.json"
+    data.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    numeric.main(["split", "--problems", str(data), "--out", str(plan), "--probes", "3"])
+    monkeypatch.setattr(numeric, "right", lambda text, answer: len(text) % 2 == 0)
+    base = ["train", "--problems", str(data), "--split", str(plan), "--model", "Qwen3-4B", "--tiny", "--k", "4"]
+    base += ["--prompts", "2", "--max-new", "6", "--steps", "4", "--eval-at", "0,1,2,3,4", "--snapshot-every", "2"]
+    base += ["--sample-at", "1,3", "--sample-n", "2"]
+    numeric.main([*base, "--out", str(tmp_path / "whole")])
+    update, calls = numeric.grpo.update, []
+
+    def stops(*x, **y):
+        calls.append(1)
+        if len(calls) == 4:  # the fourth update: evals and samples after update 3 exist, the snapshot is at 2
+            raise KeyboardInterrupt
+        return update(*x, **y)
+
+    cut = [*base, "--out", str(tmp_path / "cut")]
+    with monkeypatch.context() as m:
+        m.setattr(numeric.grpo, "update", stops)
+        with pytest.raises(KeyboardInterrupt):
+            numeric.main(cut)
+    assert (tmp_path / "cut/evals/0003.json").exists() and (tmp_path / "cut/samples/0003.json").exists()
+    seen = []
+    real_unlink = type(tmp_path).unlink
+
+    def unlink(self, *x, **y):
+        seen.append(self.name)
+        return real_unlink(self, *x, **y)
+
+    with monkeypatch.context() as m:
+        m.setattr(type(tmp_path), "unlink", unlink)
+        numeric.main(cut)
+    assert {"0003.json"} <= set(seen)  # evals/0003.json and samples/0003.json, from the cut trajectory, made again
+    for name in ("evals/0003.json", "evals/0004.json", "samples/0003.json"):
+        assert (tmp_path / "cut" / name).read_text() == (tmp_path / "whole" / name).read_text()
+
+
+def test_a_look_cut_off_goes_on_from_its_saved_chunks(tmp_path, monkeypatch):
+    rows = [{"id": str(i), "problem": f"What is {i} + 1?", "answer": i + 1} for i in range(8)]
+    data, plan = tmp_path / "p.jsonl", tmp_path / "split.json"
+    data.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    numeric.main(["split", "--problems", str(data), "--out", str(plan), "--probes", "3"])
+    monkeypatch.setattr(numeric, "right", lambda text, answer: len(text) % 2 == 0)
+    monkeypatch.setattr(numeric, "END_CHUNK", 2)
+    base = ["train", "--problems", str(data), "--split", str(plan), "--model", "Qwen3-4B", "--tiny", "--k", "4"]
+    numeric.main([*base, "--prompts", "2", "--max-new", "6", "--steps", "2", "--lr", "0", "--out", str(tmp_path / "m")])
+    args = ["look", "--problems", str(data), "--split", str(plan), "--measured", str(tmp_path / "m")]
+    args += ["--rate", "1", "--at", "0,8", "--n", "3"]
+    numeric.main([*args, "--out", str(tmp_path / "whole.json")])
+    sampled, calls = numeric.sampled, []
+
+    def stops(*x, **y):
+        calls.append(len(x[1]))
+        if len(calls) == 3:  # mark 8's first chunk
+            raise KeyboardInterrupt
+        return sampled(*x, **y)
+
+    with monkeypatch.context() as m:
+        m.setattr(numeric, "sampled", stops)
+        with pytest.raises(KeyboardInterrupt):
+            numeric.main([*args, "--out", str(tmp_path / "cut.json")])
+    assert (tmp_path / "cut.json.chunks.json").exists()
+    again = []
+    with monkeypatch.context() as m:
+        m.setattr(numeric, "sampled", lambda *x, **y: again.append(len(x[1])) or sampled(*x, **y))
+        numeric.main([*args, "--out", str(tmp_path / "cut.json")])
+    assert again == [2, 1]  # mark 0 was saved whole; mark 8's two chunks are sampled
+    assert json.loads((tmp_path / "cut.json").read_text()) == json.loads((tmp_path / "whole.json").read_text())
+    assert not (tmp_path / "cut.json.chunks.json").exists()
