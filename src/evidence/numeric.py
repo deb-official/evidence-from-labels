@@ -357,6 +357,18 @@ def train(a: argparse.Namespace) -> None:
             }
             save(a.out / "evals" / f"{step:04d}.json", got)
             print(f"step {step} probes solved {sum(v['right'] for v in got.values()) / len(got):.3f}", flush=True)
+        long = a.out / "evals_long" / f"{step:04d}.json"
+        if a.eval_max_new and step in a.eval_at and not long.exists():  # the same greedy replies, a longer limit
+            long.parent.mkdir(exist_ok=True)
+            replies = policy.greedy(render(policy, probes), a.eval_max_new, max(1, a.eval_batch // 4))
+            hits = scores([[t] for t in replies], probes)
+            got = {
+                r["id"]: {"right": h[0], "answered": int(answered(t, r)), "reply": t}
+                for r, t, h in zip(probes, replies, hits, strict=True)
+            }
+            save(long, got)
+            share = sum(v["right"] for v in got.values()) / len(got)
+            print(f"step {step} probes solved at {a.eval_max_new} tokens {share:.3f}", flush=True)
         if step in a.sample_at and not (a.out / "samples" / f"{step:04d}.json").exists():
             (a.out / "samples").mkdir(exist_ok=True)  # replies to each probe after `step` updates, texts kept
             seed = a.seed * 1_000_003 + 1_000 + step
@@ -521,6 +533,7 @@ def main(argv: list[str] | None = None) -> None:
             p.add_argument("--clip", type=float, default=1.0)
             p.add_argument("--eval-at", type=numbers, default=[0])
             p.add_argument("--eval-batch", type=int, default=128)
+            p.add_argument("--eval-max-new", type=int, default=0, help="also evaluate greedily at this token limit")
             p.add_argument("--sample-rows", type=int, default=128)
             p.add_argument("--budget", type=int, default=32000)
             p.add_argument("--snapshot-every", type=int, default=10)

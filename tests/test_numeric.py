@@ -67,6 +67,15 @@ def test_a_stopped_run_ends_as_a_whole_one_and_the_look_moves(tmp_path, monkeypa
     ]
     assert logs[0] == logs[1] and len(logs[0]) == 4 and any(x["grad_norm"] > 0 for x in logs[0])
     assert (tmp_path / "whole/evals/0004.json").read_text() == (tmp_path / "cut/evals/0004.json").read_text()
+    # a longer greedy limit adds evals_long/ and changes neither the run nor its ordinary evaluations
+    numeric.main([*base, "--out", str(tmp_path / "long"), "--eval-max-new", "12"])
+    for step in (0, 2, 4):
+        name = f"evals/{step:04d}.json"
+        assert (tmp_path / "long" / name).read_text() == (tmp_path / "whole" / name).read_text()
+        longer = json.loads((tmp_path / "long" / f"evals_long/{step:04d}.json").read_text())
+        assert set(longer) == set(made["probe"])
+    steps = [json.loads(x)["reward"] for x in (tmp_path / "long/steps.jsonl").read_text().splitlines()]
+    assert steps == [x["reward"] for x in logs[0]]
     numeric.main([*base, "--out", str(tmp_path / "still"), "--lr", "0"])
     sums = torch.load(tmp_path / "still/noise_sums.pt")
     assert any(sums["sum"][i].any() for i in sums["keep"])
