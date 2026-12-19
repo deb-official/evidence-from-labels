@@ -767,3 +767,12 @@ So the earlier "beats" against the short runs and Llama came from an anti-conser
 ## Fri 2026-12-18 22:50 EST: two more MBPP rivals re-read with the calibrated test (development, not fixed before the runs)
 
 The same re-reading as the entry above (mbpp_perm_read.py, now sha256 38c4f2e45ef6…), for the two rivals it left out: the random direction (area .619; look less it +.295; p .0075) and 64 more starting replies (area .606; +.308; p .0072). The look beats both. So on MBPP at 16 solved, by this test, the look beats every rival that does not train (64 more starting replies, the random direction, temperatures .5 and .7, the reference shift) and no rival that does (the short runs, Llama), nor the shuffled-reward look.
+
+## Sat 2026-12-19 02:41 EST: the 200-update LeetCode check, read (development probes only)
+
+Explorer 12716272 (code math-0ca3ef6, seed 1, 200 updates, the 2,202-problem training set of draft 4) completed in 5 h 35 min. It is report-only under protocol v4 draft 5 onward (step 1: H = 100).
+
+- **c₂₀₀ = 0** on the 137 kept development probes (0 on draft 4's 133), because **training collapsed**. The gradient norm was .05 to .16 to update 170, 3.5 at update 180, and about 0 from 190; from update 190, 97 to 100% of training replies ran to the 1,024-token limit with no answer. At update 200 only 2 of 150 development probes got a greedy answer.
+- Greedy passes on the kept 137, by update: 0: 1; 25: 9; 50: 9; 75: 13; 100: 11; 125: 8; 150: 12; 175: 14; 200: 0. Its update-100 count (passed at 100, not at 0) is 11, against 12 in the 100-update check.
+- **Lengthening before the horizon.** Share of the 150 development probes whose greedy reply gave an answer, by update: this check .960, .940, .873, .733, .380 (updates 0 to 100); the 100-update check (12714432, code math-5744c5a, same seed and settings) .960, .953, .947, .900, .660. Training replies cut off at the limit, mean over updates 90 to 100: .251 here, .040 in the 100-update check.
+- So the two checks diverged despite the same seed and settings (GPU nondeterminism, or the code change between 5744c5a and 0ca3ef6, which bounded passes by CPU time), and at H = 100 many greedy replies may be cut off rather than wrong. "Fixed at H" then partly measures length. Protocol v4 does not yet handle this; it goes to the next draft and review before the lock.
