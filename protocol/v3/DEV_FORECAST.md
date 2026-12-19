@@ -768,3 +768,7 @@ The caveat above, resolved. Protocol v4 draft 4's one-sided paired permutation t
 (Three-seed rivals: the look is paired with each seed and a swap exchanges its score with every seed's at once. Averaging the seeds' scores first gives stronger rivals, .809 and .835, and p .109 and .164.)
 
 So the earlier "beats" against the short runs and Llama came from an anti-conservative interval. With 16 solved, MBPP leaves them unresolved. The look's lead is positive against every rival, and it beats only the reward-free sampling rivals and the reference shift. Protocol v4's power figures were computed for the bootstrap and must be recomputed for this test before the lock.
+
+## Fri 2026-12-18 22:50 EST: two more MBPP rivals re-read with the calibrated test (development, not fixed before the runs)
+
+The same re-reading as the entry above (mbpp_perm_read.py, now sha256 38c4f2e45ef6…), for the two rivals it left out: the random direction (area .619; look less it +.295; p .0075) and 64 more starting replies (area .606; +.308; p .0072). The look beats both. So on MBPP at 16 solved, by this test, the look beats every rival that does not train (64 more starting replies, the random direction, temperatures .5 and .7, the reference shift) and no rival that does (the short runs, Llama), nor the shuffled-reward look.
