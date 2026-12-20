@@ -1,0 +1,774 @@
+readings from given p values and interval ends (section 4): Beats and Loses from p, the rest from L and U
+  ok   p+ 0.001, p- 1.000, L +0.01, U +0.20 -> Beats
+  ok   p+ 1.000, p- 0.001, L -0.20, U -0.01 -> Loses
+  ok   p+ 0.500, p- 0.500, L -0.04, U +0.04 -> Matches
+  ok   p+ 0.200, p- 0.900, L -0.04, U +0.20 -> Not worse by more than .05
+  ok   p+ 0.500, p- 0.500, L -0.20, U +0.20 -> Not shown to differ
+  ok   p+ 0.500, p- 1.000, L +0.00, U +0.15 -> Not worse by more than .05
+  ok   p+ 1.000, p- 0.500, L -0.15, U +0.00 -> Not shown to differ
+  ok   p+ 1.000, p- 1.000, L +0.00, U +0.00 -> Matches
+  ok   p+ 1.000, p- 0.004, L -0.06, U -0.01 -> Loses
+  ok   p+ 0.030, p- 0.980, L +0.01, U +0.20 -> Not worse by more than .05
+  ok   p+ 0.980, p- 0.030, L -0.04, U -0.01 -> Matches
+  ok   p+ 0.020, p- 0.990, L -0.01, U +0.20 -> Beats
+  ok   p+ 0.990, p- 0.020, L -0.20, U +0.01 -> Loses
+  ok   p+ 0.025, p- 0.980, L +0.01, U +0.20 -> Not worse by more than .05
+readings at Holm's levels (a test after H1)
+  ok   p+ .02 Beats at .025, but at Holm's .0125 it reads from the interval: Not worse by more than .05
+  ok   p- .02 at a level not reached (0): never Loses; L -.2, U -.01 read Not shown to differ
+  ok   both levels 0: the interval alone decides (-.04 to .04: Matches)
+Holm's step-down for the tests after H1 (the module docstring's table)
+  ok   [('H3', 0.02), ('H2', 0.02)]: {'H3': 0.0125, 'H2': 0.0} (neither rejected, though each is below .025)
+  ok   [('H3', 0.001), ('H2', 0.02)]: {'H3': 0.0125, 'H2': 0.025} (both rejected)
+  ok   [('H3', 0.03), ('H2', 0.01)]: {'H2': 0.0125, 'H3': 0.025} (H2 rejected at .0125, H3 not at .025)
+  ok   [('H3', 0.01), ('H2', 0.01)]: {'H3': 0.0125, 'H2': 0.025} (a tie goes by the order: H3 first)
+  ok   [('H2', 0.02)]: {'H2': 0.025} (one test (step 3's H1, H2): .025)
+  ok   [('H3', 1.0), ('H2', 0.001)]: {'H2': 0.0125, 'H3': 0.025} (a test that did not run counts as p = 1)
+  ok   []: {} (no test: nothing)
+  ok   on a grid of p values: some test is rejected exactly when the smaller p is below .0125
+  ok   so under the global null with two independent uniform p values the family-wise error is 1 - (1 - .0125)^2 = .02484375 <= .025
+section 5 (lcd_c.py) at draft 5's counts, n_h = 779 and n_v = 137
+  ok   F30 = ceil(38.75 x 137/779) = ceil(5308.75/779 = 6.81) = 7; F16 = ceil(62 x 137/(3 x 779)) = ceil(8494/2337 = 3.63) = 4
+  ok   E[m] at c = 12 = 12 x 779 x 48 / (137 x 62) = 448704/8494 = 52.826
+  ok   draft 8 (FACTS8.md section 3): E[m] at the length check's c = 16 = 16 x 779 x 48 / (137 x 62) = 598272/8494 = 70.434, printed 70.4 beside 52.8
+  ok   c = 16 >= F16 = 4 (and >= F30 = 7): step 1, H stays 100
+  ok   draft 4's counts (359, 133): F30 = 15, F16 = 8; nothing removed (400, 150): 15 and 8
+  ok   c = 12, c200 = None: step 1, H = 100, order ['H1', 'H3', 'H2']
+  ok   c = 12, c200 = 3: step 1, H = 100, order ['H1', 'H3', 'H2']
+  ok   c = 6, c200 = None: step 2, H = None, order None
+  ok   c = 6, c200 = 7: step 2, H = 200, order ['H1', 'H3', 'H2']
+  ok   c = 6, c200 = 5: step 3, H = 100, order ['H1', 'H2']
+  ok   c = 5, c200 = 6: step 3, H = 200, order ['H1', 'H2']
+  ok   c = 4, c200 = 4: step 3, H = 100, order ['H1', 'H2']
+  ok   c = 3, c200 = 3: step 4, H = None, order None
+  ok   now: c = 12 >= F30 = 7, step 1, E[m] 52.825995 (c200, if given, changes nothing)
+  ok   the checks' job records: missing minutes, a 200 record without the 200-update check, refused
+fixed values: PENDING ones are injected in tests; FACTS section 1's, FACTS8.md section 2's and FACTS10.md's are filled
+  ok   every fixed value filled: nothing pending
+  ok   any one value PENDING (GPU_CONSTRAINT, CODE_DIR, each SCRIPTS entry, and draft 10's CODE_SHA, HASHES listings and RESCORE_SHA included): exactly that one is named
+  ok   draft 10 (round 7 C's S7): REH_SCRIPTS PENDING is not among the pending values (the rehearsal's, filled before its first submission)
+  ok   SCRIPTS names the 13 held-out scripts, the rescoring script and (draft 10) the hashes script, as jobs/<key>.sbatch; each is PENDING until the lock fills it (section 7.4)
+  ok   draft 10 (FACTS10.md section 4): LIMITS, one a part, equal make_synthetic's independent copy: measuring runs 02:00:00, reference shift 01:00:00, outcome 05:00:00, other GPU parts 08:00:00, CPU jobs 1-00:00:00; REH_TIME 00:10:00; the nodes d1028 and d1029; partitions gpu and short; 3 attempts, 6 jobs a part
+  ok   draft 10 (FACTS10.md section 3): HASHES' environment, Qwen and Llama values are the measured ones (and make_synthetic's copy); its code value is CODE_SHA; its order environment, qwen, llama, code, qwen_listing, llama_listing
+  ok   draft 9 (FACTS9.md section 2): the interpreter, its SHA-256 and the environment's; the study's first job 12569521 and the export window from 2026-12-10T00:00:00, with NodeList and (draft 10) Timelimit in the command
+  ok   user_path writes the user's name as USER and normalizes; draft 10 (round 7 C's nit): with a user, only that name (or USER) is replaced; scratch_user reads the name
+  ok   FACTS section 1: MEASURED_FILE noise_sums.pt; made_with's nine keys; refshift_v4.py's four; REF_PREFIX 6eb9ed3a21ff0aef
+  ok   FACTS8.md section 2: GPU a100 (TresPerNode gres/gpu:a100:1) by constraint a100@80g; the held arrays 12631583 and 12631591
+  (report) lcd_read.py's own values still PENDING: none; --locked checks them
+made_with: exactly numeric.py's keys
+  ok   the nine keys with section 3's values: accepted
+  ok   numeric.py before 30d4394 (no like): refused, 'lacks like'
+  ok   an extra key (draft 5's guessed direction): refused, 'has direction'
+  ok   seed 22 where 21 is required: refused, 'differs from section 3 in seed'
+jobs_prelock.json: roles with states and output paths; check200 in a final state (round 5 A's S5); bare job numbers (draft 8)
+  ok   the three roles, all COMPLETED: accepted
+  ok   check200 FAILED (a final state): accepted here; the addendum may not read it
+  ok   no base-rate role: refused (no job has the role base-rate)
+  ok   the base-rate role on another job: refused (the base-rate role is job 12799990 (base-rate, COMPLETED), not the base-rate job 12711767)
+  ok   the base-rate job FAILED: refused ((base-rate, FAILED))
+  ok   check100 RUNNING: refused (the 100-update check job 12714432 is RUNNING on development probes, not COMPLETED)
+  ok   check100 with no output path: refused (the check100 job has no output path)
+  ok   check200 with no state: refused (the check200 job has no state)
+  ok   check200 RUNNING at the lock (draft 6 accepted it): refused (the 200-update check job 12716272 is RUNNING at the lock, not a final state)
+  ok   check200 PENDING at the lock: refused (the 200-update check job 12716272 is PENDING at the lock, not a final state)
+  ok   an array task's id, 12581580_0 (FACTS8.md 1.2; draft 7 never matched it): refused (job id '12581580_0' is not a bare job number: an array and its tasks are listed by their job number (12581580 for 12581580_0), which the reader matches to every row of the array in the export)
+  ok   draft 9 (round 6 C's M3): the study's first job required; the list lacks 12569521: refused
+  ok   the same list with 12569521 (zero, 12-10 12:37:57): accepted
+jobs_prelock.json built from the export with the reader's own rule, study_job() (draft 8; FACTS8.md 1.1)
+  ok   every study job of the export, once by its job number, in job-number order; 12620900 (another project's folder) left out
+  ok   the array 12581580 (named evidence, in scope by its WorkDir): its first Submit, both states, probes none; zero (12569521) listed by its WorkDir
+  ok   the held array PENDING (exempt from the final-state rule), probes none; the roles with their states, output paths and probes; 12722391 development (the spec's)
+  ok   the built list passes prelock() and held_jobs() against its own export
+  ok   draft 9 (round 6 C's M3): with first_job 12569521 the builder passes (zero is in the export); without zero's row it refuses, naming the window
+  ok   export_covers: the export holds every job of the list (accepted); one without 12569521 is refused, with section 7.6's command
+  ok   a list of the evidence-... names alone (the first draft's): held_jobs refuses 12569521 (zero), the first study job in id order that it lacks
+  ok   a study job submitted after the lock (12730000 evid-bench): refused
+  ok   a study job still RUNNING at the lock (12722500 evid-greedy; FACTS8.md 1.3): refused
+  ok   a role on a job not in the export: refused
+  ok   probes for another project's job: refused
+  ok   probes that disagree with a role: refused
+  ok   --prelock writes the list, its export_sha256 the export's SHA-256, exit 0
+  ok   its summary: 7 study jobs; probes base-rate 1, development 3, none 3, held-out 0; 2 in scope by WorkDir alone
+  ok   run again onto the written file: refused, exit 2, nothing written
+  ok   a spec key the builder does not know: refused, exit 2, nothing written
+the scheduler export: the real sacct sample (FACTS section 1), anonymized
+  ok   4 jobs; the .batch and .extern rows are steps, not jobs
+  ok   12711767: COMPLETED, submitted 2026-12-18T15:17:21-05:00, 149 + 28/60 minutes, its AllocTRES, one run
+  ok   12714432: 134 + 10/60 minutes; 12716272 RUNNING, 134 + 19/60; 12719041 PENDING, 0, nothing allocated
+  ok   US Eastern: a July time reads -04:00
+  ok   elapsed: 02:29:28 = 149.4667; 1-02:03:04 = 1563.0667; 05:30 = 5.5; 00:00:00 = 0
+  ok   a header with another field: refused
+  ok   a step row without its job's row: refused, naming 12711767
+  ok   draft 10: a row with eleven fields (no Timelimit): refused, 'not 12 fields'
+  ok   draft 9 (round 6 C's S1): draft 8's ten-field export, without NodeList, is refused at its header
+  ok   draft 10 (FACTS10.md section 4): draft 9's eleven-field export, without Timelimit, is refused at its header
+  ok   draft 9: each run carries its start and node: 12711767 started 15:21:58 on the stand-in node; 12719041 (PENDING, Start Unknown, NodeList None assigned) has neither
+  ok   draft 10: each run carries its End and Timelimit: 12711767 ended 17:51:26, Timelimit 08:00:00 = 480.0 minutes; 12716272 (RUNNING, End Unknown) has no End
+  ok   Timelimit UNLIMITED: none (not a time); 1-00:00:00: 1,440.0 minutes
+  ok   a Submit of Unknown: refused
+  ok   'CANCELLED by 123' reads CANCELLED
+  ok   held_jobs: the sample before a lock at 12-19 12:00, all four in jobs_prelock.json: accepted, no held-out job, no other project's job
+  ok   12719041 missing from jobs_prelock.json: refused
+  ok   a lock at 12-18 22:00: 12719041 (22:58:25) is after it and unrecorded: refused
+array ids, sacct -D's repeated rows, and the study's scope (FACTS7.md section 2; review B)
+  ok   a pending array (12631591_[0-49]) and an array task with its step row (12631590_3.batch) parse; base_id gives 12631591 and 12631590
+  ok   the arrays before the lock, listed in jobs_prelock.json by job number: accepted
+  ok   jobs_prelock.json without 12631591: refused, naming the array
+the held arrays never run (draft 8; FACTS8.md 1.3)
+  ok   a row of the held array 12631591 that ran (12631591_0 COMPLETED, 10 minutes): refused
+  ok   the held array 12631583 CANCELLED after 0 minutes (allowed): accepted
+  ok   a job id that is no scheduler id: refused
+  ok   sacct -D: a requeued job's two rows are two runs; its state COMPLETED (the last), minutes 20.0, its first Submit 09:00
+  ok   two names under one job id: refused
+  ok   each run of the requeued job is an attempt: 2 entries; run_jobs takes the completed one of 2 (the NODE_FAIL run ends at 09:03, before the COMPLETED one starts at 09:05)
+  ok   held_jobs takes the constraint from the recorded sbatch line (draft 8): a100@80g, with GPU a100; draft 10: each entry carries its Timelimit (02:00:00 = 120.0) and End
+  ok   study_job: misc in the study's folder yes; mistill-eval in /scratch/USER/mistill/eval no; an empty WorkDir yes; /scratch/USER/evidence2 no; /scratch/USER/mistill/../evid/x yes; evidence-x anywhere yes
+  ok   an unrecorded job after the lock named misc, in the study's folder (review B's renamed rerun): refused
+  ok   another project's jobs: the one after the lock listed, the one before it not
+  ok   a role whose state differs: COMPLETED in jobs_prelock.json, RUNNING in the export: refused
+  ok   a role absent from the export: refused
+  ok   recorded 30 minutes after its Submit: refused (round 5 A's S7)
+  ok   the same as a hand entry: accepted, its GPU type and constraint '' (not taken from it)
+  ok   the wrong name: refused
+output paths resolved against the config's folder (draft 8; FACTS8.md 1.5)
+  ok   the recorded absolute path and the config's relative one (and sub/./...) name one file: accepted
+  ok   another file: refused, the paths printed as given
+  ok   without the config's folder (draft 7's comparison of strings), the same file fails, as the rehearsal's reading did
+  ok   a rescoring job writing to an absolute path inside outcome_41 (resolved): refused; to /scratch/USER/evid/held/rescored: accepted
+the submission record, GPU types and constraints
+  ok   a record line: accepted
+  ok   draft 9 (round 6 C's M1): a record without script_sha256 is refused in a reading and accepted in a rehearsal (draft 8's lcd_submit.py did not record it); a script_sha256 that is not a SHA-256 is refused
+  ok   a record without features (draft 7's lcd_submit.py): refused in a reading, accepted in a rehearsal
+  ok   seed 24 for the look: refused
+  ok   the rehearsal's seed 901: accepted with rehearsal=True only; 1000 refused there
+  ok   a rescoring record (seed null, part run, tres and features ''): accepted, in a reading and (draft 9, which rehearses rescoring; FACTS9.md section 4) in a rehearsal; with a seed, refused
+  ok   draft 10 (FACTS10.md section 3): a hashes record (seed null, part run): accepted in a reading and a rehearsal; with a seed or part step, refused
+  ok   a hand entry with a reason: accepted; with an empty reason: refused
+  ok   a job id that is not a number: refused
+  ok   a job id twice: refused, 'job id 12720001 repeats'
+  ok   gpu_type: gres/gpu:a100:1 -> a100; draft 9 (round 6 C's N2): gres/gpu:h200:2 -> '' (not exactly one GPU); gres/gpu:1 and '' -> ''
+  ok   constraint_of (FACTS8.md section 2): --constraint=X, --constraint X, -C X and -CX give X; none, or two, give ''
+draft 9: each held-out job bound to its locked script and code folder (round 6 C's M1); Features against the constraint (K's M2); no requeue of a pre-lock job after the lock (K's M3); draft 10: one user (C's nit)
+  ok   the locked script's SHA-256 and the locked code folder (the user's name read as USER): accepted; the entry carries node d1028, the WorkDir and Features a100@80g
+  ok   a script whose SHA-256 is not the locked jobs/look_measure.sbatch's: refused
+  ok   run in another code folder than the locked one: refused
+  ok   draft 10 (round 7 C's nit): an output path and a WorkDir under one user (someone.x): accepted; an output path under other.y with that WorkDir: refused, naming both
+  ok   while SCRIPTS and CODE_DIR are PENDING (a rehearsal): the form only; a SHA-256 and a code folder pass; no script_sha256, or a WorkDir outside /scratch/<user>/evid/code/, refused
+  ok   Features a100@40g with the sbatch line's a100@80g: the record contradicts itself, refused (with or without bind)
+  ok   a job of jobs_prelock.json run again after the lock (sacct -D's second row, 12-20 07:00): refused, a requeue after the lock
+  ok   a job submitted before the lock (11:00) that started after it (12:30): refused likewise; its first run alone, before the lock, accepted
+parts continued across their time limits (FACTS9.md section 3; draft 10: per-part limits, FACTS10.md section 4; one job a part at a time and every job's path, round 7 C's MF3 and K's must-fix)
+  ok   limit_of: look_measure [120.0] (02:00:00), with the rehearsal [120.0, 10.0]; rescore_run with the rehearsal [1440.0] (REH_TIME is a GPU part's only); outcome_run [300.0]; refshift_step [60.0]; llama_run [480.0]
+  ok   continued(): TIMEOUT 479.0 under Timelimit 480 yes (the limit less a minute); 478.5 no; FAILED 480 no; TIMEOUT 480 under a lowered Timelimit of 100 no; TIMEOUT 600 under 600 (a limit no part has) no; no Timelimit no
+  ok   draft 10 (FACTS10.md section 5): the rehearsal's TIMEOUT of 10.0 minutes under Timelimit 10 is a continuation with limit_of('whole_run', True) = [480.0, 10.0], not with [480.0]
+  ok   two TIMEOUTs of 480 minutes end to end (19:00-03:00, 03:00-11:00), then the completed job at 11:00: continuations, accepted; the completed job is the part's
+  ok   three TIMEOUTs of 100 minutes under a lowered Timelimit of 100, then the completed job: 4 jobs that are not continuations, refused
+  ok   two of them and the completed job: 3 attempts, accepted
+  ok   draft 11 (round 8 K's must-fix): a COMPLETED job whose Timelimit was raised to 600 above the part's 480: refused
+  ok   draft 11: a job with no Timelimit in the export: refused
+  ok   NODE_FAIL, PREEMPTED and FAILED count as attempts: with the completed job, 4, refused
+  ok   six TIMEOUTs of 480 minutes end to end from 12-19 08:30 and the completed job: 7 jobs, more than the 6 a part may use, refused
+  ok   a TIMEOUT after the completed job: refused, as any job after it
+  ok   draft 10 (round 7 C's MF3): a FAILED job 08:30-09:30 and the completed one from 09:00 ran at once: refused
+  ok   a FAILED job ending at 09:00 exactly and the completed one from 09:00 (touching): accepted
+  ok   a job started at 08:00 with no End (still running) and the completed one: refused
+  ok   draft 10 (round 7 K's must-fix): a continuation given another path, its completed job the right one: refused
+  ok   a failed attempt given another path: refused likewise
+the full content hashes (draft 10; FACTS10.md section 3): hashes.txt and the two jobs
+  ok   hashes.txt: six lines '<name> <SHA-256>' in HASHES' order: read
+  ok   two lines swapped, or a seventh line: refused, 'its lines are not environment, qwen, llama, code, qwen_listing, llama_listing, in that order'
+  ok   an upper-case digest: refused, 'line 1: not a name and a SHA-256'
+  ok   hashes_check: before 07:00-07:06, a run 09:00-11:00, after from 11:30, both files the locked values and in their jobs' lists: no void
+  ok   the after job submitted at 10:30, before the run ended at 11:00: void
+  ok   a run job with no End: the after job cannot follow it: void, '(one has no End)'
+  ok   draft 11 (round 9 K): the after job under a raised Timelimit of 2,000 minutes (the part's 1,440): void
+  ok   no before job: void, 'its jobs are not one COMPLETED job, the last of at most 3 (none recorded)'
+the rescoring report counted only under its conditions (draft 10; round 7 C's S3, K's should-fix)
+  ok   one COMPLETED rescoring job from 12:00, after the run's end at 11:00, its file in its folder and list, made by RESCORE_SHA's lcd_rescore.py: counted ([])
+  ok   started at 10:00, before the run ended: 'job 12720040 started before run job 2 ended'
+  ok   made by another lcd_rescore.py (f...f, RESCORE_SHA e...e): not counted, naming both
+  ok   draft 11 (round 9 K): the rescoring job with no Timelimit in the export: not counted
+  ok   a COMPLETED rescoring job followed by a FAILED one: 'its jobs are not one COMPLETED job, the last'
+the submission record's committed history only appends (review B's should-fix; section 7.4)
+  ok   two commits, the second appending, the last the file read: None
+  ok   in no commit
+  ok   the second of two commits rewrites the first line
+  ok   the second of three commits deletes it
+  ok   the file read is not the last committed version
+lists of written files (round 5 A's S2)
+  ok   written_path: whole_71 run job 12720034 -> whole_71/written_by_12720034.sha256; random_31.json step job 12720019 -> random_31.json.written_by_12720019.sha256
+  ok   written_list reads sha256sum's text and binary markers
+  ok   find's ./ prefix (draft 8's folder line) is normalized away: ./evals/0000.json -> evals/0000.json
+  ok   a line not in sha256sum's layout: refused
+  ok   a path twice: refused
+record_history() and committed() against a real temporary git repository (round 6 K's should-fix)
+  ok   two commits, the second appending: record_history gives both versions, oldest first; append_only None; committed() gives the second
+  ok   a third commit rewriting the first line: 'commit 3 of 3 changes or removes what an earlier commit holds'; the history up to the second commit is still clean
+  ok   a fourth commit deleting it: its version is None, 'commit 4 of 4 deletes it'; committed() at it refuses, the file not in that commit
+  ok   a commit that does not exist: record_history and committed refuse
+draft 12 (the final check): the manifest's commit on the command line (M1); a completed run left out of the manifest (M2); a completed part never submitted again (M3)
+  ok   M1: git on, the config's manifest_commit "command line" and the commit as the second argument: the manifest matches its committed copy and the set is read (the path no earlier case ran)
+  ok   M1: no commit, a commit that does not hold the manifest, or a short id: refused
+  ok   M1: a commit id written into the config itself: refused (the config is in the manifest)
+case left_out (0.0 s): void, exit 1
+  ok   M2: Llama 44's jobs COMPLETED but its files left out of the manifest: an integrity void naming it (not 'failed or unfinished'), exit 1
+case absent_still_failed (0.8 s): read, exit 0
+  ok   M2: a run whose job FAILED and whose files are absent stays a failed run, read, not a void
+  ok   M3: completed_lists finds a run's written_by list in its folder and a step's beside its file; none before
+  ok   M3 (round 10 K): other spellings of the same output (a trailing slash, '//', '/./') find the same lists
+  ok   M3 (round 10 K): the path is taken literally (glob characters in it match only themselves)
+  ok   S4: the watcher prints each job's state, a run's update count and its config check; it cancels only the running job whose config differs (outcome 42, lr) and opens no evaluation, sample or scores file
+  ok   S4 (rounds 10 to 13 K): --log copies no word from the log: each recognized error line becomes fixed text, a File line only as a path that exists under the code folder or the environment and its line number, an exception only by a built-in or torch out-of-memory type; every other line is dropped (round 10's to 13's leaking lines: printed values, an OOM suffix, File paths and function names carrying words, an invented exception type)
+lcd_submit.py: the record written at submit time, read back by the reader (FACTS section 1; round 5; FACTS8.md 1.3, 1.6 and section 2; draft 9: FACTS9.md sections 2-3; draft 10: round 7 C's MF3, MF5, S2, S7)
+  ok   TresPerNode and Features from scontrol: present, empty, (null), absent
+  ok   the written_by line by part: the step form for step, the folder form for run and measure
+  ok   draft 9: script_name gives jobs/look_measure.sbatch, jobs/rescore_run.sbatch, and with --rehearse jobs/reh_more64_step.sbatch; draft 10: jobs/hashes_run.sbatch
+  ok   draft 9: option_values reads --x=V, --x V, -s V and -sV: the times 1, 2, 3, 4; the partitions gpu, short
+job 12720001 recorded in /var/folders/5t/1g3cqfcx5rx1sf2m92vk34q40000gn/T/lcd_submit_z8b2du88/submissions.jsonl: look seed 21 part measure -> /scratch/USER/evid/held/measure_21; TresPerNode gres/gpu:a100:1, Features a100@80g; script jobs/look_measure.sbatch sha256 d6da991bb9e71914e1bc0ea001be17ab5609610b28e90ae0d5d1cb511abe8039. Commit the record now.
+  ok   exit 0; one record line, exactly as worked out: tres, features, the sbatch line with --no-requeue, --export=LCD_SEED=21,LCD_OUT=OUT,PYTHON=<locked>, -p gpu --time=02:00:00 (draft 10: a measuring run's limit) --constraint=a100@80g and jobs/look_measure.sbatch, and (draft 9) the script's SHA-256
+  ok   it listed the whole queue (squeue %i|%j|%T|%Z), ran that sbatch in the code folder (draft 9: the job's WorkDir), then scontrol show job on the returned id
+  ok   the reader accepts the line, bound to that script's SHA-256 and the code folder: GPU type a100, constraint and Features a100@80g, node d1028, Timelimit 120.0
+  ok   seed 24 for the look: refused, exit 2, nothing submitted or written (is not one of look's seeds)
+  ok   part step for the outcome run: refused, exit 2, nothing submitted or written (is not one of outcome's parts)
+  ok   a job name in SBATCH_ARGS: refused, exit 2, nothing submitted or written (are set here or not at all)
+  ok   an array: refused, exit 2, nothing submitted or written (are set here or not at all)
+  ok   --requeue: refused, exit 2, nothing submitted or written (are set here or not at all)
+  ok   --export (draft 8: lcd_submit.py sets it): refused, exit 2, nothing submitted or written (are set here or not at all)
+  ok   --wrap (draft 8: a script, never a wrapped command): refused, exit 2, nothing submitted or written (are set here or not at all)
+  ok   -D (draft 9: the job runs in the code folder): refused, exit 2, nothing submitted or written (the working folder)
+  ok   --chdir (draft 9): refused, exit 2, nothing submitted or written (the working folder)
+  ok   --time-min (draft 9: the scheduler may not shorten the limit): refused, exit 2, nothing submitted or written (--time-min are set here or not at all)
+  ok   a relative output path (draft 8): refused, exit 2, nothing submitted or written (is not absolute)
+  ok   an output path with a comma (it goes into --export): refused, exit 2, nothing submitted or written (holds a comma or whitespace)
+  ok   no partition (draft 9): refused, exit 2, nothing submitted or written (the partition is fixed (section 6): SBATCH_ARGS give it once, as gpu; they give none)
+  ok   the short partition for a GPU part: refused, exit 2, nothing submitted or written (as gpu; they give short)
+  ok   two partitions: refused, exit 2, nothing submitted or written (as gpu; they give gpu, gpu)
+  ok   no time limit (draft 9; round 6 C's S7): refused, exit 2, nothing submitted or written (the time limit is fixed for each part (section 6; draft 10): SBATCH_ARGS give it once, exactly as --time=02:00:00 for look_measure; they give none)
+  ok   the -t form: refused, exit 2, nothing submitted or written (exactly as --time=02:00:00 for look_measure; they give 02:00:00)
+  ok   12 hours (FACTS9.md section 3: gpu refuses it): refused, exit 2, nothing submitted or written (exactly as --time=02:00:00 for look_measure; they give 12:00:00)
+  ok   8 hours for a measuring run (draft 10, FACTS10.md section 4: its limit is 2 hours): refused, exit 2, nothing submitted or written (exactly as --time=02:00:00 for look_measure; they give 08:00:00)
+  ok   the rehearsal's 10 minutes outside --rehearse (draft 10): refused, exit 2, nothing submitted or written (exactly as --time=02:00:00 for look_measure; they give 00:10:00)
+  ok   no constraint (FACTS8.md section 2): refused, exit 2, nothing submitted or written (exactly as --constraint=a100@80g; they give none)
+  ok   the 40 GB constraint: refused, exit 2, nothing submitted or written (they give --constraint=a100@40g)
+  ok   the -C form: refused, exit 2, nothing submitted or written (they give -C)
+  ok   two constraints: refused, exit 2, nothing submitted or written (they give --constraint=a100@80g --constraint=a100@80g)
+  ok   the script not last: refused, exit 2, nothing submitted or written (the batch script must be the last of SBATCH_ARGS and be exactly jobs/look_measure.sbatch)
+  ok   another part's script (draft 9, round 6 C's M1): refused, exit 2, nothing submitted or written (be exactly jobs/look_measure.sbatch (draft 9: each part runs its one locked script, from the code folder); got 'jobs/look_step.sbatch')
+  ok   the right script by an absolute path: refused, exit 2, nothing submitted or written (be exactly jobs/look_measure.sbatch)
+  ok   two GPUs (draft 10, round 7 C's MF5: only the whitelisted arguments): refused, exit 2, nothing submitted or written (SBATCH_ARGS are exactly -p gpu --time=02:00:00 --constraint=a100@80g jobs/look_measure.sbatch (draft 10, round 7 C's MF5: the job's resources come from the locked script's #SBATCH lines alone); they also give --gres=gpu:a100:2)
+  ok   one CPU (a slowed job; draft 10): refused, exit 2, nothing submitted or written (they also give -c 1)
+  ok   a GPU clock (draft 10): refused, exit 2, nothing submitted or written (they also give --gpu-freq=low)
+  ok   the right arguments in another order (draft 10): refused, exit 2, nothing submitted or written (they give these in another spelling or order)
+  ok   rescoring with -C: refused, exit 2, nothing submitted or written (rescore is a CPU job and carries no constraint; got -C)
+  ok   rescoring on the gpu partition: refused, exit 2, nothing submitted or written (as short; they give gpu)
+  ok   rescoring with gpu's limit: refused, exit 2, nothing submitted or written (exactly as --time=1-00:00:00 for rescore_run; they give 08:00:00)
+  ok   the hashes job with a constraint (draft 10): refused, exit 2, nothing submitted or written (hashes is a CPU job and carries no constraint; got --constraint=a100@80g)
+  ok   the hashes job with a seed (draft 10): refused, exit 2, nothing submitted or written (hashes takes SEED "-" and PART run)
+the scripts (draft 9: each case its own code folder)
+  ok   no jobs/look_measure.sbatch in the code folder: refused, exit 2, nothing submitted or written (the batch script jobs/look_measure.sbatch does not exist in)
+  ok   #SBATCH --array (round 5 A's N3): refused, exit 2, nothing submitted or written (sets --array=0-3 in an #SBATCH line)
+  ok   #SBATCH --constraint: refused, exit 2, nothing submitted or written (sets --constraint=a100@80g in an #SBATCH line)
+  ok   #SBATCH -p and --time (draft 9): refused, exit 2, nothing submitted or written (sets -p, --time=08:00:00 in an #SBATCH line)
+  ok   #SBATCH --chdir (draft 9): refused, exit 2, nothing submitted or written (sets --chdir=/tmp in an #SBATCH line)
+  ok   a script that does not end with the written_by line (FACTS8.md 1.6): refused, exit 2, nothing submitted or written (does not end with section 6's written_by line for a folder (run or measuring run) output)
+  ok   the step's line on a measuring run: refused, exit 2, nothing submitted or written (does not end with section 6's written_by line for a folder (run or measuring run) output)
+  ok   the folder's line on a step: refused, exit 2, nothing submitted or written (does not end with section 6's written_by line for a one-file (step) output)
+the environment and the locked values (draft 9; FACTS9.md section 2; round 6 C's M1, S5 and N2)
+  ok   PYTHON unset: refused, exit 2, nothing submitted or written (PYTHON is None, not the locked interpreter /projects/MLIRLab/mistill/envs/mistill/bin/python)
+  ok   PYTHON another interpreter: refused, exit 2, nothing submitted or written (PYTHON is '/usr/bin/python3', not the locked interpreter)
+  ok   SBATCH_TIMELIMIT set: refused, exit 2, nothing submitted or written (SBATCH_TIMELIMIT set: sbatch would take it over the script's #SBATCH lines)
+  ok   PYTHONHOME set: refused, exit 2, nothing submitted or written (PYTHONHOME set: the job would pass it to the locked interpreter)
+  ok   run from another folder than the locked code folder: refused, exit 2, nothing submitted or written (this is run from /var/folders/5t/1g3cqfcx5rx1sf2m92vk34q40000gn/T/lcd_submit_z8b2du88, not the locked code folder /scratch/USER/evid/code/math-92c4a57)
+  ok   a script whose SHA-256 is not the locked one: refused, exit 2, nothing submitted or written (jobs/look_measure.sbatch's SHA-256 is d6da991bb9e71914e1bc0ea001be17ab5609610b28e90ae0d5d1cb511abe8039, not the locked 0000000000000000000000000000000000000000000000000000000000000000 (section 7.4))
+job 12720001 recorded in /var/folders/5t/1g3cqfcx5rx1sf2m92vk34q40000gn/T/lcd_submit_z8b2du88/locked_ok.jsonl: look seed 21 part measure -> /scratch/USER/evid/held/measure_21; TresPerNode gres/gpu:a100:1, Features a100@80g; script jobs/look_measure.sbatch sha256 d6da991bb9e71914e1bc0ea001be17ab5609610b28e90ae0d5d1cb511abe8039. Commit the record now.
+  ok   the locked SHA-256 and code folder both matching, PYTHONPATH set: submitted and recorded, exit 0
+the queue (FACTS8.md 1.3): no study job but this mode's and the held arrays
+  ok   a study job running in the study's folder (evid-greedy): refused after one squeue call, exit 2, no sbatch, nothing written (12722500 evid-greedy RUNNING)
+  ok   an evidence- job outside the folder: refused after one squeue call, exit 2, no sbatch, nothing written (12722600 evidence-x PENDING /home/USER)
+  ok   a job with no WorkDir: refused after one squeue call, exit 2, no sbatch, nothing written (12722700 bash RUNNING (no WorkDir))
+  ok   a pending rehearsal job (another mode's name): refused after one squeue call, exit 2, no sbatch, nothing written (12722800 evidence-reh-sub PENDING)
+  ok   squeue failing: refused after one squeue call, exit 2, no sbatch, nothing written (squeue failed or printed a line)
+  ok   a line squeue printed that is not four fields: refused after one squeue call, exit 2, no sbatch, nothing written (squeue failed or printed a line)
+job 12720001 recorded in /var/folders/5t/1g3cqfcx5rx1sf2m92vk34q40000gn/T/lcd_submit_z8b2du88/queue_ok.jsonl: look seed 21 part measure -> /scratch/USER/evid/held/measure_21; TresPerNode gres/gpu:a100:1, Features a100@80g; script jobs/look_measure.sbatch sha256 d6da991bb9e71914e1bc0ea001be17ab5609610b28e90ae0d5d1cb511abe8039. Commit the record now.
+  ok   a queue of the held arrays, another project's job, a reading job named reh-reader in /home/USER and a held-out job pending: submitted and recorded, exit 0
+one job a part at a time (draft 10; round 7 C's MF3)
+job 12720001 recorded in /var/folders/5t/1g3cqfcx5rx1sf2m92vk34q40000gn/T/lcd_submit_z8b2du88/same_part.jsonl: look seed 21 part measure -> /scratch/USER/evid/held/measure_21; TresPerNode gres/gpu:a100:1, Features a100@80g; script jobs/look_measure.sbatch sha256 d6da991bb9e71914e1bc0ea001be17ab5609610b28e90ae0d5d1cb511abe8039. Commit the record now.
+  ok   the record's look 21 measure job 12720001 still RUNNING in the queue: the next measure job refused after one squeue call, exit 2; the record keeps its one line
+job 12720003 recorded in /var/folders/5t/1g3cqfcx5rx1sf2m92vk34q40000gn/T/lcd_submit_z8b2du88/same_part.jsonl: look seed 21 part step -> /scratch/USER/evid/held/look_21.json; TresPerNode gres/gpu:a100:1, Features a100@80g; script jobs/look_step.sbatch sha256 da51f0689dee0b6a23dbd68856fc62cf2bd6698aba620cdcf4cf5747bd9075a5. Commit the record now.
+  ok   another part of the same run (look 21 step) with that queue: submitted and recorded, exit 0
+  ok   draft 12 (the final check's M3): look 21 step's output already holds its list of written files (the part has completed): refused, exit 2, nothing submitted, the record keeps its two lines
+job 12720060 recorded in /var/folders/5t/1g3cqfcx5rx1sf2m92vk34q40000gn/T/lcd_submit_z8b2du88/hashes_queue.jsonl: hashes seed - part run -> /scratch/USER/evid/held/hashes_before; TresPerNode (none), Features (none); script jobs/hashes_run.sbatch sha256 d6da991bb9e71914e1bc0ea001be17ab5609610b28e90ae0d5d1cb511abe8039. Commit the record now.
+  ok   a hashes job (12720060) still queued: the next hashes job (hashes_after) refused, exit 2 (the hashes jobs share seed - and part run)
+  ok   a record that is not one JSON object a line: refused after one squeue call, exit 2, nothing submitted
+  ok   sbatch fails: exit 1, nothing written
+  ok   sbatch cannot be run (OSError, round 5 A's M2): exit 1, nothing written, no crash
+  ok   scontrol fails after sbatch: exit 1, the job still recorded (id before ';'), with tres and features '' and the script's SHA-256
+  ok   scontrol times out (round 5 A's M2): exit 1, the job recorded with tres and features ''
+job 12720007 recorded in /var/folders/5t/1g3cqfcx5rx1sf2m92vk34q40000gn/T/lcd_submit_z8b2du88/sbatch_timeout_found.jsonl: look seed 22 part step -> /scratch/USER/evid/held/look_22.json; TresPerNode gres/gpu:a100:1, Features a100@80g; script jobs/look_step.sbatch sha256 da51f0689dee0b6a23dbd68856fc62cf2bd6698aba620cdcf4cf5747bd9075a5. Commit the record now.
+  ok   sbatch times out; squeue then shows one new job of the name, 12720007: it is recorded, exit 0, with scontrol's TresPerNode
+  ok   sbatch times out and squeue shows no new job: nothing recorded, exit 3 (the --hand line printed)
+  ok   sbatch times out and squeue fails: nothing recorded, exit 3
+  ok   the record cannot be written (its folder does not exist): exit 3, the job submitted, the --hand line printed
+job 12720040 recorded in /var/folders/5t/1g3cqfcx5rx1sf2m92vk34q40000gn/T/lcd_submit_z8b2du88/rescore.jsonl: rescore seed - part run -> /scratch/USER/evid/held/rescored; TresPerNode (none), Features (none); script jobs/rescore_run.sbatch sha256 d6da991bb9e71914e1bc0ea001be17ab5609610b28e90ae0d5d1cb511abe8039. Commit the record now.
+  ok   a rescoring job (CPU, -p short --time=1-00:00:00, no constraint; draft 9): recorded with seed null, tres and features '' from scontrol's (null), LCD_SEED '-', its script's SHA-256; the reader accepts it
+job 12720000 recorded in /var/folders/5t/1g3cqfcx5rx1sf2m92vk34q40000gn/T/lcd_submit_z8b2du88/hashes.jsonl: hashes seed - part run -> /scratch/USER/evid/held/hashes_before; TresPerNode (none), Features (none); script jobs/hashes_run.sbatch sha256 d6da991bb9e71914e1bc0ea001be17ab5609610b28e90ae0d5d1cb511abe8039. Commit the record now.
+  ok   draft 10: the hashes job (CPU, -p short --time=1-00:00:00, jobs/hashes_run.sbatch): recorded with method hashes, seed null, LCD_SEED '-', its script's SHA-256; the reader accepts it
+hand entry for job 12720008 written to /var/folders/5t/1g3cqfcx5rx1sf2m92vk34q40000gn/T/lcd_submit_z8b2du88/hand.jsonl: look seed 23 part measure -> /scratch/USER/evid/held/measure_23. It counts as an attempt; its GPU type is not taken from it, so its seed leaves the costs. Commit the record now.
+  ok   --hand: exit 0, no call, one line with tres and features '', the reason, the time written and the script's SHA-256; the reader accepts it
+  ok   --hand with a job id that is not a number: refused, exit 2
+--rehearse (round 5 A's M3; draft 9: jobs/reh_<method>_<part>.sbatch; draft 10: REH_SCRIPTS and REH_CODE_DIR, the continuation rehearsal at REH_TIME, round 7 C's MF4 and S7)
+job 12723900 recorded in /var/folders/5t/1g3cqfcx5rx1sf2m92vk34q40000gn/T/lcd_submit_z8b2du88/submissions_reh10.jsonl: more64 seed 958 part step -> /scratch/USER/evid/reh/sub/more64_958.json; TresPerNode gres/gpu:a100:1, Features a100@80g; script jobs/reh_more64_step.sbatch sha256 da51f0689dee0b6a23dbd68856fc62cf2bd6698aba620cdcf4cf5747bd9075a5. Commit the record now.
+  ok   more64 seed 958 with jobs/reh_more64_step.sbatch: submitted as evidence-reh-sub with its seed and output exported, the script's SHA-256 recorded and compared with the rehearsal's (REH_SCRIPTS), not SCRIPTS; the record passes submissions(rehearsal=True) and not the held-out reading
+  ok   --rehearse, REH_SCRIPTS still PENDING (draft 10, round 7 C's S7): refused, exit 2, nothing submitted or written
+  ok   --rehearse, a rehearsal script whose SHA-256 is not REH_SCRIPTS': refused, exit 2, nothing submitted or written
+  ok   --rehearse, run from another folder than REH_CODE_DIR: refused, exit 2, nothing submitted or written
+job 12723901 recorded in /var/folders/5t/1g3cqfcx5rx1sf2m92vk34q40000gn/T/lcd_submit_z8b2du88/submissions_reh10.jsonl: whole seed 969 part run -> /scratch/USER/evid/reh/sub/whole_969; TresPerNode gres/gpu:a100:1, Features a100@80g; script jobs/reh_whole_run.sbatch sha256 d6da991bb9e71914e1bc0ea001be17ab5609610b28e90ae0d5d1cb511abe8039. Commit the record now.
+job 12723902 recorded in /var/folders/5t/1g3cqfcx5rx1sf2m92vk34q40000gn/T/lcd_submit_z8b2du88/submissions_reh10.jsonl: whole seed 969 part run -> /scratch/USER/evid/reh/sub/whole_969; TresPerNode gres/gpu:a100:1, Features a100@80g; script jobs/reh_whole_run.sbatch sha256 d6da991bb9e71914e1bc0ea001be17ab5609610b28e90ae0d5d1cb511abe8039. Commit the record now.
+  ok   draft 10's continuation rehearsal: whole seed 969 at --time=00:10:00 (REH_TIME) recorded, 12723901; while 12723901 is queued the next job is refused; once it has left, the continuation is recorded, 12723902
+job 12723903 recorded in /var/folders/5t/1g3cqfcx5rx1sf2m92vk34q40000gn/T/lcd_submit_z8b2du88/submissions_reh10.jsonl: rescore seed - part run -> /scratch/USER/evid/reh/sub/rescored10; TresPerNode (none), Features (none); script jobs/reh_rescore_run.sbatch sha256 d6da991bb9e71914e1bc0ea001be17ab5609610b28e90ae0d5d1cb511abe8039. Commit the record now.
+job 12723904 recorded in /var/folders/5t/1g3cqfcx5rx1sf2m92vk34q40000gn/T/lcd_submit_z8b2du88/submissions_reh10.jsonl: hashes seed - part run -> /scratch/USER/evid/reh/sub/hashes_after; TresPerNode (none), Features (none); script jobs/reh_hashes_run.sbatch sha256 d6da991bb9e71914e1bc0ea001be17ab5609610b28e90ae0d5d1cb511abe8039. Commit the record now.
+  ok   rescoring (jobs/reh_rescore_run.sbatch) and the hashes job (jobs/reh_hashes_run.sbatch) recorded after it; five records, all read by submissions(rehearsal=True)
+  ok   --rehearse, rescoring at 00:10:00 (REH_TIME is a GPU part's only): refused, exit 2
+  ok   --rehearse: the whole run's own limit, --time=08:00:00, is accepted too (check_args)
+  ok   --rehearse with section 3's seed 21: refused, exit 2, nothing submitted
+  ok   --rehearse with a held-out script's name: refused, exit 2 (a rehearsal runs jobs/reh_*.sbatch)
+the held-out job scripts, jobs/<method>_<part>.sbatch (FACTS8.md 1.6; section 7.4; draft 9: the interpreter, environment, code-folder and split checks, round 6 C's S5; draft 10: CODE_SHA, the listings, the caches and the hashes job, round 7 C's MF1, S3, S5 and K's must-fix)
+  ok   13 method parts in section 3, one script each
+  ok   jobs/outcome_run.sbatch: passes check_script for a run, and holds section 3's settings
+  ok   jobs/outcome_run.sbatch (drafts 9 and 10): the interpreter's and the environment's SHA-256, CODE_SHA by the hashes job's find pipeline, the listing of the model folder it loads, the caches under $D/cache, PYTHONPATH the code folder's src, the kept split's SHA-256 (KEPT_SHA), Python run with -s
+  ok   jobs/whole_run.sbatch: passes check_script for a run, and holds section 3's settings
+  ok   jobs/whole_run.sbatch (drafts 9 and 10): the interpreter's and the environment's SHA-256, CODE_SHA by the hashes job's find pipeline, the listing of the model folder it loads, the caches under $D/cache, PYTHONPATH the code folder's src, the kept split's SHA-256 (KEPT_SHA), Python run with -s
+  ok   jobs/llama_run.sbatch: passes check_script for a run, and holds section 3's settings
+  ok   jobs/llama_run.sbatch (drafts 9 and 10): the interpreter's and the environment's SHA-256, CODE_SHA by the hashes job's find pipeline, the listing of the model folder it loads, the caches under $D/cache, PYTHONPATH the code folder's src, the kept split's SHA-256 (KEPT_SHA), Python run with -s
+  ok   jobs/short_run.sbatch: passes check_script for a run, and holds section 3's settings
+  ok   jobs/short_run.sbatch (drafts 9 and 10): the interpreter's and the environment's SHA-256, CODE_SHA by the hashes job's find pipeline, the listing of the model folder it loads, the caches under $D/cache, PYTHONPATH the code folder's src, the kept split's SHA-256 (KEPT_SHA), Python run with -s
+  ok   jobs/look_measure.sbatch: passes check_script for a measure, and holds section 3's settings
+  ok   jobs/look_measure.sbatch (drafts 9 and 10): the interpreter's and the environment's SHA-256, CODE_SHA by the hashes job's find pipeline, the listing of the model folder it loads, the caches under $D/cache, PYTHONPATH the code folder's src, the kept split's SHA-256 (KEPT_SHA), Python run with -s
+  ok   jobs/look_step.sbatch: passes check_script for a step, and holds section 3's settings
+  ok   jobs/look_step.sbatch (drafts 9 and 10): the interpreter's and the environment's SHA-256, CODE_SHA by the hashes job's find pipeline, the listing of the model folder it loads, the caches under $D/cache, PYTHONPATH the code folder's src, the kept split's SHA-256 (KEPT_SHA), Python run with -s
+  ok   jobs/shuffled_measure.sbatch: passes check_script for a measure, and holds section 3's settings
+  ok   jobs/shuffled_measure.sbatch (drafts 9 and 10): the interpreter's and the environment's SHA-256, CODE_SHA by the hashes job's find pipeline, the listing of the model folder it loads, the caches under $D/cache, PYTHONPATH the code folder's src, the kept split's SHA-256 (KEPT_SHA), Python run with -s
+  ok   jobs/shuffled_step.sbatch: passes check_script for a step, and holds section 3's settings
+  ok   jobs/shuffled_step.sbatch (drafts 9 and 10): the interpreter's and the environment's SHA-256, CODE_SHA by the hashes job's find pipeline, the listing of the model folder it loads, the caches under $D/cache, PYTHONPATH the code folder's src, the kept split's SHA-256 (KEPT_SHA), Python run with -s
+  ok   jobs/random_step.sbatch: passes check_script for a step, and holds section 3's settings
+  ok   jobs/random_step.sbatch (drafts 9 and 10): the interpreter's and the environment's SHA-256, CODE_SHA by the hashes job's find pipeline, the listing of the model folder it loads, the caches under $D/cache, PYTHONPATH the code folder's src, the kept split's SHA-256 (KEPT_SHA), Python run with -s
+  ok   jobs/more64_step.sbatch: passes check_script for a step, and holds section 3's settings
+  ok   jobs/more64_step.sbatch (drafts 9 and 10): the interpreter's and the environment's SHA-256, CODE_SHA by the hashes job's find pipeline, the listing of the model folder it loads, the caches under $D/cache, PYTHONPATH the code folder's src, the kept split's SHA-256 (KEPT_SHA), Python run with -s
+  ok   jobs/heat05_step.sbatch: passes check_script for a step, and holds section 3's settings
+  ok   jobs/heat05_step.sbatch (drafts 9 and 10): the interpreter's and the environment's SHA-256, CODE_SHA by the hashes job's find pipeline, the listing of the model folder it loads, the caches under $D/cache, PYTHONPATH the code folder's src, the kept split's SHA-256 (KEPT_SHA), Python run with -s
+  ok   jobs/heat07_step.sbatch: passes check_script for a step, and holds section 3's settings
+  ok   jobs/heat07_step.sbatch (drafts 9 and 10): the interpreter's and the environment's SHA-256, CODE_SHA by the hashes job's find pipeline, the listing of the model folder it loads, the caches under $D/cache, PYTHONPATH the code folder's src, the kept split's SHA-256 (KEPT_SHA), Python run with -s
+  ok   jobs/refshift_step.sbatch: passes check_script for a step, and holds section 3's settings
+  ok   jobs/refshift_step.sbatch (drafts 9 and 10): the interpreter's and the environment's SHA-256, CODE_SHA by the hashes job's find pipeline, the listing of the model folder it loads, the caches under $D/cache, PYTHONPATH the code folder's src, the kept split's SHA-256 (KEPT_SHA), Python run with -s
+  ok   jobs/rescore_run.sbatch (draft 9; draft 10: round 7 C's S3 and K's should-fix): passes check_script for a run; a CPU job (-c 16 --mem=32G, no GPU), the interpreter, environment and CODE_SHA checked, lcd_rescore.py's SHA-256 (RESCORE_SHA), python -P and --done-only, LCD_OUT $H/rescored, the 18 runs whose texts it rescores (3 outcome + 6 measuring + 3 short + 3 Llama + 3 whole)
+  ok   jobs/hashes_run.sbatch (draft 10; FACTS10.md section 3): passes check_script for a run; a CPU job (-c 4 --mem=8G, no GPU, no Python), LCD_SEED -, LCD_OUT hashes_before or hashes_after; the environment hashed without -L as measured, each model folder with -L, the code by the GPU scripts' CODE_SHA pipeline; the six lines written in HASHES' order
+  ok   every held-out script, jobs/rescore_run.sbatch and jobs/hashes_run.sbatch: no PENDING left (KEPT_SHA, REFSHIFT_SHA, RESCORE_SHA, CODE_SHA, QWEN_LIST, LLAMA_LIST filled), and each one's SHA-256 is lcd_read.SCRIPTS'
+  ok   jobs/reh_more64_step.sbatch (a rehearsal script): passes check_script for a step, rehearsal seeds and outputs only
+  ok   jobs/reh_whole_run.sbatch (a rehearsal script): passes check_script for a run, rehearsal seeds and outputs only, the held-out script's checks (drafts 9 and 10)
+  ok   jobs/reh_rescore_run.sbatch (a rehearsal script): passes check_script for a run, rehearsal seeds and outputs only, the held-out script's checks (drafts 9 and 10)
+  ok   jobs/reh_hashes_run.sbatch (a rehearsal script): passes check_script for a run, rehearsal seeds and outputs only
+  ok   draft 11 (round 9 K): in every one of the 19 scripts in jobs/, the first command is 'set -euo pipefail; export PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C', before every check
+  ok   draft 11 (round 8 K's must-fix): the job's environment is exactly LCD_SEED, LCD_OUT and the locked PYTHON, with no ALL (so a BASH_ENV, LD_PRELOAD or PATH of the submitting shell is not passed: Slurm passes only the listed names, checked on Explorer)
+  ok   draft 11: BASH_ENV, ENV, LD_PRELOAD or LD_AUDIT set in the submitting shell: refused, naming it; unset (or empty): accepted
+the commands against the rehearsal's (round 6 C's N3)
+  ok   jobs/outcome_run.sbatch: its one command is reh_scripts/reh_runs.sbatch's command 2, option for option, but --end-sample, --eval-at, --measured, --out, --seed, --split, --steps
+  ok   jobs/whole_run.sbatch: its one command is reh_scripts/reh_runs.sbatch's command 2, option for option, but --eval-at, --measured, --out, --seed, --split, --steps
+  ok   jobs/llama_run.sbatch: its one command is reh_scripts/reh_runs.sbatch's command 3, option for option, but --eval-at, --measured, --out, --seed, --split, --steps
+  ok   jobs/short_run.sbatch: its one command is reh_scripts/reh_runs.sbatch's command 1, option for option, but --measured, --out, --seed, --snapshot-every, --split
+  ok   jobs/look_measure.sbatch: its one command is reh_scripts/reh_look.sbatch's command 1, option for option, but --measured, --out, --seed, --split
+  ok   jobs/shuffled_measure.sbatch: its one command is reh_scripts/reh_shuf.sbatch's command 1, option for option, but --measured, --out, --seed, --split
+  ok   jobs/look_step.sbatch: its one command is reh_scripts/reh_looks.sbatch's command 1, option for option, but --measured, --out, --seed, --split
+  ok   jobs/shuffled_step.sbatch: its one command is reh_scripts/reh_looks.sbatch's command 2, option for option, but --measured, --out, --seed, --split
+  ok   jobs/random_step.sbatch: its one command is reh_scripts/reh_looks.sbatch's command 3, option for option, but --measured, --out, --seed, --split
+  ok   jobs/more64_step.sbatch: its one command is reh_scripts/reh_looks.sbatch's command 4, option for option, but --measured, --out, --seed, --split
+  ok   jobs/heat05_step.sbatch: its one command is reh_scripts/reh_looks.sbatch's command 5, option for option, but --measured, --out, --seed, --split
+  ok   jobs/heat07_step.sbatch: its one command is reh_scripts/reh_looks.sbatch's command 6, option for option, but --measured, --out, --seed, --split
+  ok   jobs/refshift_step.sbatch: its one command is reh_scripts/reh_looks.sbatch's command 7, option for option, but --measured, --out, --seed, --split
+  ok   jobs/reh_whole_run.sbatch: its one command is jobs/whole_run.sbatch's command 1, option for option, but --measured, --out, --seed, --snapshot-every, --split, --steps
+  ok   jobs/reh_more64_step.sbatch: its one command is reh_scripts/reh_looks.sbatch's command 4, option for option, but --measured, --out, --seed, --split
+  ok   the folder line, run by bash: written_by_4242.sha256 lists config.json and evals/0000.json with their SHA-256, and not the earlier list written_by_111.sha256 (nor itself)
+  ok   the step line, run by bash from another folder: random_31.json.written_by_4243.sha256 lists random_31.json with its SHA-256
+lcd_rescore.py (FACTS9.md section 4; draft 10: made_with, --done-only): rescoring with a stand-in scorer, kept and replaced outputs, refusals
+  ok   8 replies, 6 agree: run_x evals 3 (p1 agrees; p2 X rescored 0 against 1; p3 C rescored 1 against 0), run_x samples 4 of 4, run_y evals_long 1 of 1; 8 scorer calls; exit 0
+  ok   draft 10 (round 7 K's should-fix): the agreement and every per-file copy carry made_with {problems, lcd_rescore, numeric 'replaced in a test'}; not_done [] without --done-only
+  ok   end_sample.json listed as not rescored (no texts); the per-file copy holds in-run and rescored scores; the reader prints the agreement by run
+  ok   the same command again: every output kept (its source's SHA-256 and made_with unchanged), 0 scorer calls
+  ok   run_y's reply changed to D: only that file scored again (1 call); 5 of 8 agree, run_y 0 of 1
+  ok   OUT inside a run folder: refused, exit 2, nothing written
+  ok   OUT holding the run folders: refused, exit 2, nothing written
+  ok   a probe the problems file lacks: refused, exit 2, nothing written
+  ok   two run folders with one name: refused, exit 2, nothing written
+  ok   a run folder that does not exist: refused, exit 2, nothing written
+  ok   too few arguments: refused, exit 2, nothing written
+draft 10: an output put there before the job is replaced; --done-only (round 7 C's S3, K's should-fix)
+  ok   a pre-seeded copy of run_x/evals/0000.json (its source's SHA-256, other made_with, claiming 3 of 3) is scored again and replaced: 8 calls, 1 + 4 + 0 = 5 of 8 (a kept copy would give 3 + 4 + 0 = 7)
+  ok   --done-only with done in run_x only: run_y listed in not_done and not read; 7 replies, 5 agree, 7 calls
+  ok   --done-only with no run holding done: refused, exit 2, nothing written
+lcd_dedup.py reads numeric.py's rates layout (DEV_RESULTS.md section 5), written by make_synthetic.py
+  ok   250 problems in 3 parts: from 0, from 100, from 200
+base rates: 250 problems in 3 parts (made_with checked)
+  ok   counts read back: lcd-3 (0, 8); lcd-10 (1, 3); lcd-101 (2, 8), in the second part; lcd-250 (1, 3)
+  ok   draft 4's assumed look layout: stops
+  ok   made_with names another lcd.jsonl: stops
+  ok   an id in two parts: stops
+membership checked: 30 = 15 sometimes right + 1 never right with under half answered + 0 unused never right + 4 development + 10 held-out; training = 16; disjoint
+  ok   membership at small counts: 30 = 15 + 1 + 0 + 4 + 10, training 16
+  ok   a sometimes-right problem among the held-out probes: stops
+family-cluster bootstrap against a brute-force count
+  ok   (regression) a family's two probes always carry the same weight
+  ok   the 2 families holding a solved probe are drawn 2 times in all
+  ok   the 3 other families are drawn 3 times in all
+  ok   every draw's area equals the area over the drawn multiset
+  ok   single-probe families: solved drawn 2, unsolved 4, in every draw
+family permutation test against direct recomputation of the areas
+  ok   (regression) a family's two probes are always swapped together; every entry is 0 or 1
+  ok   each family is swapped in 35% to 65% of 300 permutations (probability 1/2)
+  ok   another seed draws other permutations (equal by chance 2^-1500): the seed matters
+  ok   the reader's permutations use seed 1 and 4,000 draws
+  ok   scores: the observed statistic is the look's mean area less the rival's (the algebra)
+  ok   scores: every permutation's statistic equals the areas recomputed after its swaps (the algebra)
+  ok   scores: p = (1 + permutations at least as extreme, counted directly) / 301, each side
+  ok   scores: antisymmetry, p+(look, rival) = p-(rival, look) and p-(look, rival) = p+(rival, look)
+  ok   mid-ranks, the rival reversed and rescaled: the observed statistic is the look's mean area less the rival's (the algebra)
+  ok   mid-ranks, the rival reversed and rescaled: every permutation's statistic equals the areas recomputed after its swaps (the algebra)
+  ok   mid-ranks, the rival reversed and rescaled: p = (1 + permutations at least as extreme, counted directly) / 301, each side
+  ok   mid-ranks, the rival reversed and rescaled: antisymmetry, p+(look, rival) = p-(rival, look) and p-(look, rival) = p+(rival, look)
+  ok   mid-ranks of 0, 0, .5, 1, 1, 1: 1.5, 1.5, 3, 5, 5, 5, over 6
+  ok   mid-ranks are unchanged by the scale null's maps 1 - (1 - x)^4 and x^4
+hand case: 6 analysed probes p1-p6, p1 and p2 solved, p3 and p4 one family; 386 kept probes excluded
+(update-0 pass in two seeds); 4 removed by deduplication. Look levels (passing replies of 64):
+  seed 21: 48 16 | 16 0 0 32   pairs p1: 1+1+1+1 = 4;   p2: .5+1+1+0 = 2.5;  area 6.5/8 = .8125, ties 1/8
+  seed 22: 32 32 | 32 16 0 0   pairs p1: .5+1+1+1 = 3.5; p2: 3.5;            area 7/8 = .875,   ties 2/8
+  seed 23: 16 0  | 0 0 16 0    pairs p1: 1+1+.5+1 = 3.5; p2: .5+.5+0+.5 = 1.5; area 5/8 = .625, ties 4/8
+  mean (.8125 + .875 + .625)/3 = 2.3125/3 = .770833; every other method is flat: area .5, ties 1
+case hand6 (0.3 s): read, exit 0
+  ok   seed 21: area .8125, ties .125
+  ok   seed 22: area .875, ties .25
+  ok   seed 23: area .625, ties .5
+  ok   mean 2.3125/3
+  ok   matched short run flat: .5 with ties 1 in every seed
+  ok   n_h 392, e 386, n 6, m 2
+  ok   5 family clusters, 2 holding a solved probe
+  ok   read, exit 0
+case beats (1.2 s): read, exit 0
+  ok   H1 reads Beats
+  ok   H1 is confirmatory (it is first)
+  ok   difference +0.500, interval +0.500 to +0.500
+  ok   permutation test: p+ 1/4001, p- 1
+case loses (1.1 s): read, exit 0
+  ok   H1 reads Loses
+  ok   H1 is confirmatory (it is first)
+  ok   difference -0.500, interval -0.500 to -0.500
+  ok   permutation test: p+ 1, p- 1/4001
+  ok   the gate fails: H3 and H2 are exploratory
+case loses_small (1.1 s): read, exit 0
+  ok   H1 reads Loses
+  ok   H1 is confirmatory (it is first)
+  ok   permutation test: p+ 1, p- below .025 (about .004)
+  ok   the gate fails: H3 and H2 are exploratory
+case matches (1.1 s): read, exit 0
+  ok   H1 reads Matches
+  ok   H1 is confirmatory (it is first)
+  ok   difference +0.000, interval +0.000 to +0.000
+  ok   permutation test: p+ 1, p- 1
+  ok   the gate fails: H3 and H2 are exploratory
+case notworse (1.1 s): read, exit 0
+  ok   H1 reads Not worse by more than .05
+  ok   H1 is confirmatory (it is first)
+  ok   difference +0.050, interval +0.000 to +0.150
+  ok   permutation test: p+ between .4 and .6, p- 1
+  ok   the gate fails: H3 and H2 are exploratory
+case notshown (1.1 s): read, exit 0
+  ok   H1 reads Not shown to differ
+  ok   H1 is confirmatory (it is first)
+  ok   difference -0.050, interval -0.150 to +0.000
+  ok   permutation test: p+ 1, p- between .4 and .6
+  ok   the gate fails: H3 and H2 are exploratory
+  ok   difference -8/370; -.05 < L and U < 0
+  ok   printed as "Loses (worse, by less than .05)", with the interval's coverage flag
+  ok   the reading rests on the interval, so its null coverage (.930 here) is printed beside it, at the planned design with its Monte Carlo error (round 5 A's S6)
+  ok   the interval line names the planned design, not this m and n
+  ok   stopping at H1: H3 still computed and Beats, marked [exploratory]
+  ok   Not shown to differ claims no bound: no coverage flag
+  ok   bar (a) fails (look .5 < .70) and the override is printed without H1's sentence
+  ok   measured cost ratio Llama/look = 300/170
+  ok   H2 loses with Llama the costlier: "Cheaper but worse."
+  ok   the whole run not beaten, so the abstract's sentence carries both measured costs, on the named GPU (draft 8: its type and constraint)
+  ok   H1, H3, H2 all Beats and confirmatory; bars hold; no override
+  ok   Holm: H3 at .0125 both ways; H2 at .025 (look better) and not reached (rival better)
+  ok   H1's sentence names the training set
+  ok   known defect 1 (both round 7 reviews; K's must-fix): H1's Abstract sentence itself says what fixed means, a greedy reply passing within 1,024 tokens
+  ok   the reported whole-run rival (flat) is beaten
+  ok   whole_greedy (flat at 1) is beaten: p+ = 1/4001 by the docstring's bound
+  ok   the look/whole cost ratio is 170/270; look/outcome 170/120
+  ok   the costs line (draft 10; round 7 C's S1): each part's completed job and its continuations summed, on the named GPU (type, constraint and Features) and its nodes, then the sentence on what is summed, with no failed attempt
+  ok   draft 9 (round 6 K's M1): the addendum line prints E[m] at the length check's c = 16 beside the decision's: 16 x 392 x 48 / (150 x 62) = 301,056/9,300 = 32.37, printed 32.4
+  ok   draft 9 (round 6 K's nit): each test's line carries the outcome's answered share at H by seed
+  ok   the answered share at H, by outcome seed, over the 392 kept probes (draft 8; FACTS8.md section 3): every greedy reply answered, 1.000 each
+  ok   section 9 printed: its header, the probe-level variants, the development-linked variants
+  ok   the output carries no hash of lcd_read.py or lcd_c.py (section 7.7)
+  ok   jobs line (draft 10): 42 recorded jobs (39 run jobs, rescoring, two hashes jobs), 48 in the export; no hand entry; one other project's job, 12720900 mistill-eval, listed; the held arrays, the rescoring job and the hashes jobs accepted
+  ok   draft 10 (FACTS10.md section 3): the code line names CODE_SHA, the hashes jobs before (12720000) and after (12720041) the runs, and the locked values
+  ok   the 100-update check's minutes beside the export's (round 5 A's N2)
+  ok   the rescoring line says it is reported only, and (draft 10) that every run was done when it ran; it is counted (its job after every run, its file in its list, made by RESCORE_SHA's lcd_rescore.py)
+case holm_h2 (1.1 s): read, exit 0
+  ok   H2 Beats at Holm's .0125 (first in the step-down), confirmatory; not reached the other way
+  ok   H3 (the shuffled look equal to the look): p+ = p- = 1, L = U = 0, Matches at .025 / .0125, confirmatory
+  ok   wordings: H3 'A sharpening forecast'; H2 Better than a finished Llama run, cost ratio 1.76 on the named GPU
+case h2_notworse (1.1 s): read, exit 0
+  ok   H3 Beats at .0125; H2 faces .025 with p+ between .4 and .6: not Beats; L = 0, U = .15
+  ok   H2 reads Not worse by more than .05, confirmatory
+  ok   the one-sided wording, with the cost ratio
+  ok   the note that Llama's end share is tested on raw scores, found conservative
+case order_h1h2 (1.1 s): read, exit 0
+  ok   c 12, c200 10 at n_h 392, n_v 150: step 3, H = 100, order H1, H2
+  ok   H2 alone after H1: Holm's family of one, level .025; confirmatory after H1 beats; H3 Beats but exploratory
+case horizon200 (1.0 s): read, exit 0
+  ok   c200 16 >= F30 15: H = 200, order H1, H3, H2; the 200-update check bound to its job, its minutes beside the export's (236.0)
+case m_equals_n (0.3 s): void, exit 1
+  ok   m = n: void, exit 1; bars print void; no difficulty-score sentence
+case m_zero (0.2 s): void, exit 1
+  ok   m = 0: void, exit 1
+case barb_fail (1.1 s): read, exit 0
+  ok   T = .5 matches the look: not beaten; the others beaten
+  ok   override names T = .5, notes its raw-score test, and overrides H1's Beats sentence
+  ok   H1's Abstract sentence is itself marked overridden
+case bar_a_null (1.1 s): read, exit 0
+  ok   bar (a) not applied when unconfirmed
+case late (1.1 s): read, exit 0
+  ok   a held-out job (12720001) before the timestamp: every test exploratory, even H1's Beats (the hashes job before it, 14:00, reads no probe and is not listed)
+  ok   the override sentence is marked exploratory
+  ok   one banner, before the outcome, the answered share, areas, intervals, tests, bars, costs and section 9
+case no_timestamp (1.1 s): read, exit 0
+  ok   no timestamp record: every result exploratory, under the banner
+case ts_other_addendum (1.1 s): read, exit 0
+  ok   the public timestamp does not post this addendum: every result exploratory
+case ts_other_bundle (1.1 s): read, exit 0
+  ok   the public timestamp does not post this lock bundle: every result exploratory
+case other_gpu (1.1 s): read, exit 0
+  ok   no job on the fixed GPU type: no cost ratio and no cost claim in H2's wording
+case refshift_like (1.0 s): read, exit 0
+  ok   a reference shift ranking like the look on a 10x scale: mid-ranks equal, p+ = p- = 1, Matches, not beaten
+case invalid (0.5 s): read, exit 0
+  ok   failed: Llama 44 (absent) and 45 (not JSON), reference shift 22 (NaN) and 23 (1e999), T = .5 seed 64 (heat .7), shuffled 22 (unpaired) and 23 (like), whole 72 and 73
+  ok   the reasons: absent from the manifest; not a finite number; a training update outside the split's training list; model (exact ids); like
+  ok   no crash: read, exit 0
+  ok   H1 Beats; H3 and H2 do not beat; both confirmatory (H1 beat), each counted as p = 1 in Holm's family
+  ok   bar (b): the reference shift and T = .5 not beaten; the reported whole run does not beat
+case invalid_look (0.3 s): read, exit 0
+  ok   a reply scored 2 in look 21: the look fails, so every test does not beat
+  ok   the bars print "look failed: no reading", with no override and no difficulty score
+case outcome_absent (0.2 s): void, exit 1
+  ok   an outcome seed failed: void, exit 1
+case outcome_bad (0.3 s): void, exit 1
+  ok   an outcome seed failed: void, exit 1
+case swap (0.4 s): read, exit 0
+  ok   look_21.json and shuffled_21.json swapped: both fail on made_with measured (noise_sums.pt)
+  ok   so the look is incomplete: every test does not beat, and H3 cannot be flipped
+case refshift_tie (1.0 s): read, exit 0
+  ok   reference shift 22 made from the shuffled look's run: it alone fails
+  ok   H1 Beats; bar (b) misses the reference shift, and the override names it
+case made_with_binding (0.8 s): read, exit 0
+  ok   exactly 64 more 61, T = .7 68 and reference shift 23 fail
+  ok   the reasons: lacks like; split not the kept split's; reference not lcd_ref.json's
+  ok   H1 Beats; the override names the three, and notes the two raw-score rivals
+case swap_end_sample (0.8 s): read, exit 0
+  ok   end_sample.json exchanged between whole 71 and Llama 44 after their lists (round 5 A's S2): exactly those two fail, each on its job's list of written files
+  ok   H1 Beats (its rival intact); H2 does not beat (Llama incomplete); read, exit 0
+case jobs (0.7 s): read, exit 0
+  ok   two completed jobs, four attempts, a job after the completed one and a completed job that wrote another path each fail their run (each reason found before the overlap check, draft 10)
+  ok   only those four runs fail
+  ok   H1's rival incomplete: H1 does not beat; bar (b) keeps only T = .5 and the reference shift
+case dup_job (0.0 s): void, exit 1
+  ok   the submission record lists job 12720002 twice: void
+case costs (1.0 s): read, exit 0
+  ok   draft 10 (round 7 C's S1): a failed attempt is outside the figures, whatever its GPU type: look 170.0 over all 3 seeds (the counted jobs are on syngpu), so no 'over all' figure beside it
+  ok   Llama (300 + 300 + 300)/3 = 300.0 over 3 seeds, no continuation; ratio 300/170 = 1.7647, printed 1.76
+  ok   the failed attempts listed apart, in PARTS order: Llama 45's 12720040 (40.0 minutes), then look 22's 12720041 (5.0); failed_minutes by method
+case hand_entry (1.0 s): read, exit 0
+  ok   look 23's measuring job 12720008 recorded by a hand entry six hours later (round 5 A's M2): read, exit 0, no run fails; the hand entry listed
+  ok   its GPU type is not taken from it: look 170 over 2 seeds on syngpu, 170 over all 3 completed seeds, any GPU type
+draft 8's reading cases: the answered share at H, and the constraint (FACTS8.md sections 2 and 3)
+case answered (1.1 s): read, exit 0
+  ok   outcome seed 42's first 98 negatives unanswered at H: 294/392 = .750; seeds 41 and 43 1.000
+  ok   a report, not a test: the outcome is unchanged, so H1 still Beats; read, exit 0
+case no_constraint (1.0 s): read, exit 0
+  ok   look 22's measuring job 12720006 submitted without --constraint: not on the named GPU, so look 170 over 2 seeds, 170 over all 3 completed seeds beside it; no run fails
+draft 9's reading cases: the job's script and folder, Features, requeues, the export window, the rebuilt jobs_prelock.json, the node and parts continued across jobs (round 6; FACTS9.md sections 2-3)
+case script_other (0.0 s): void, exit 1
+  ok   integrity void (held-out job 12720001 ran a script whose SHA-256 (47853e96766639d144f794bd6babf2703da461efd3cc762e024f7f6e447f041a) is not the locked jobs/outcome_run.sbatch's (d69309315967d4bba4a585f8e4180da789bf1a3cdf136e8110df13da8fe8433e) (section 7.4))
+case workdir_other (0.0 s): void, exit 1
+  ok   integrity void (held-out job 12720006 ran in /scratch/USER/evid/code/math-other, not in the locked code folder /scratch/USER/evid/code/math-30d4394 (section 7.4))
+case features_contradict (0.0 s): void, exit 1
+  ok   integrity void (held-out job 12720006's record contradicts itself: Features syngpu@40g (scontrol's echo of the constraint asked for) but its sbatch line's constraint is syngpu@80g (section 6))
+case requeue_check (0.0 s): void, exit 1
+  ok   integrity void (job 12714432 (evidence-lcd-train) of jobs_prelock.json has a run submitted or started at or after the lock (COMPLETED, submitted 2026-12-20T07:00:00-05:00, started 2026-12-20T07:00:00-05:00): a requeue after the lock, not in the submission record (section 6))
+case prelock_narrow (0.0 s): void, exit 1
+  ok   integrity void (jobs_prelock: the study's first job 12631583 is not listed, so the export it was built from does not reach back to the study's start (section 7.6's window begins 2026-12-10T00:00:00))
+case prelock_edited (0.0 s): void, exit 1
+  ok   integrity void (jobs_prelock.json is not --prelock's output for the locked spec and export (section 7.6): it differs from the list --prelock builds from prelock_spec.json and sacct_lock.txt)
+case export_narrow (0.0 s): refused, exit 2
+  ok   the reading's export lacks the array 12631583 of jobs_prelock.json (round 6 C's M3): refused, exit 2, naming section 7.6's command
+case node_other (1.0 s): read, exit 0
+  ok   look 22's measuring job ran on synnode9, not one of the named nodes (round 6 C's S1): read, exit 0, no run fails; look 170 over 2 seeds, 170 over all 3 completed seeds beside it
+case timeouts (1.0 s): read, exit 0
+  ok   Llama 44 continued across two TIMEOUTs at its 8-hour limit (draft 10: Llama's LIMITS entry): no run fails; its cost is its completed job and the continuations, (1260 + 300 + 300)/3 = 620.0, of which 960/3 = 320.0 in continuations; no failed attempt; ratio 620/170 = 3.65
+case chains (0.8 s): read, exit 0
+  ok   three TIMEOUTs under a lowered Timelimit of 01:40:00 (100 minutes, not Llama's 480) are attempts (4 > ATTEMPTS = 3); seven jobs in all fail the chain (7 > CHAIN = 6): Llama 45 and 46 fail, nothing else
+  ok   H2's rival incomplete: H2 does not beat; read, exit 0
+draft 10's reading cases: one job a part at a time, every job's path, the full content hashes, the rescoring report's conditions (round 7; FACTS10.md sections 3 and 4)
+case overlap (0.9 s): read, exit 0
+  ok   short 52's FAILED job 12720040 (08:30, 60 minutes) still running when its completed job 12720017 starts at 09:00 (round 7 C's MF3): short 52 alone fails
+  ok   a failed run's jobs are outside the figures (failed_jobs 12720017, 12720040); H1's rival incomplete: H1 does not beat; read, exit 0
+case timeout_wrong_out (0.9 s): read, exit 0
+  ok   Llama 45's continuation 12720040 (TIMEOUT at 480 minutes) given llama_45.other, its completed job the right path (round 7 K's must-fix): Llama 45 alone fails; H2 does not beat
+case hashes_differ (0.0 s): void, exit 1
+  ok   integrity void (the full content hashes after the runs (hashes_after/hashes.txt; section 7.4): hashes_after/hashes.txt differs from the locked values: qwen 0000000000000000000000000000000000000000000000000000000000000000, locked 0a5277aad77013f53b03690f57b287e2a699ea1b663d14d30753e461befc0cc6)
+case hashes_late (0.0 s): void, exit 1
+  ok   integrity void (the full content hashes before the runs (hashes_before/hashes.txt; section 7.4): job 12720000 did not end before the first other held-out job was submitted (2026-12-20T09:00:00-05:00))
+case rescore_other_code (1.1 s): read, exit 0
+  ok   an agreement file made by another lcd_rescore.py (round 7 C's S3): read, H1 still Beats; the rescoring line says NOT COUNTED and names both SHA-256
+case mismatch (0.0 s): void, exit 1
+  ok   integrity void (does not match its SHA-256)
+case prelock_touch (0.0 s): void, exit 1
+  ok   integrity void (before the lock, read held-out probes)
+case held_before_lock (0.0 s): void, exit 1
+  ok   integrity void (held-out job 12720001 was submitted before the lock)
+case addendum_wrong (0.0 s): void, exit 1
+  ok   integrity void (not section 5's rule)
+case addendum_other_lcd_c (0.0 s): void, exit 1
+  ok   integrity void (written by another lcd_c.py)
+case check_job (0.0 s): void, exit 1
+  ok   integrity void (check100 job 12799999 is not jobs_prelock's 12714432)
+case check_config (0.0 s): void, exit 1
+  ok   integrity void (configuration differs from section 5's check in seed)
+case ref_changed (0.0 s): void, exit 1
+  ok   integrity void ((lcd_ref) is absent from the manifest or not the file fixed at the lock)
+case check200_running (0.0 s): void, exit 1
+  ok   integrity void (jobs_prelock: the 200-update check job 12716272 is RUNNING at the lock, not a final state)
+case check200_failed (0.0 s): void, exit 1
+  ok   integrity void (the check200 job 12716272 is read, but its state in jobs_prelock.json is FAILED, not COMPLETED)
+case no_base_rate (0.0 s): void, exit 1
+  ok   integrity void (jobs_prelock: no job has the role base-rate)
+case base_rate_other (0.0 s): void, exit 1
+  ok   integrity void (the base-rate role is job 12799990 (base-rate, COMPLETED), not the base-rate job 12711767)
+case check_out (0.0 s): void, exit 1
+  ok   integrity void (the config's check100 folder check100 is not jobs_prelock's check100 output path check100_elsewhere)
+case bundle_mismatch (0.0 s): void, exit 1
+  ok   integrity void (lock bundle: its dedup_lcd.json is not the file fixed at the lock)
+case unrecorded_job (0.0 s): void, exit 1
+  ok   integrity void (job 12729999 (evidence-lcd-held) in the scheduler export is not in the submission record)
+case unexported_job (0.0 s): void, exit 1
+  ok   integrity void (held-out job 12720002 is in the submission record and not in the scheduler export)
+case prelock_unlisted (0.0 s): void, exit 1
+  ok   integrity void (study job 12718000 (evidence-lcd-train), submitted before the lock, is not in jobs_prelock.json)
+case rescore_into_run (0.0 s): void, exit 1
+  ok   integrity void (rescoring job 12720040 writes into outcome_41, which holds or is a configured run path (outcome_41))
+case recorded_late (0.0 s): void, exit 1
+  ok   integrity void (held-out job 12720003 was recorded 30.0 minutes after its Submit in the scheduler export)
+case renamed_job (0.0 s): void, exit 1
+  ok   integrity void (job 12729998 (misc) in the scheduler export is not in the submission record, and it is a study job submitted after the lock)
+case evidence_name_elsewhere (0.0 s): void, exit 1
+  ok   integrity void (job 12729997 (evidence-w2s) in the scheduler export is not in the submission record)
+case held_unlisted (0.0 s): void, exit 1
+  ok   integrity void (study job 12631591_[0-49] (evidence-chq), submitted before the lock, is not in jobs_prelock.json)
+case held_released (0.0 s): void, exit 1
+  ok   integrity void (the held array 12631591 (evidence-chq) has a row that ran: 12631591_0 COMPLETED, 10.0 minutes)
+  ok   draft 10: the hashes job before the runs (12720000, 10:00) is named as well
+case check200_done (1.1 s): read, exit 0
+  ok   the same set with check200 COMPLETED: read; step 1, c200 = 3 reported only
+case config_horizon (0.0 s): refused, exit 2
+  ok   refused, exit 2, nothing read (horizon)
+case config_seeds (0.0 s): refused, exit 2
+  ok   refused, exit 2, nothing read (seeds)
+case config_order (0.0 s): refused, exit 2
+  ok   refused, exit 2, nothing read (the config's order)
+case config_bar_a (0.0 s): refused, exit 2
+  ok   refused, exit 2, nothing read (the config's bar_a)
+case real_commit (0.0 s): refused, exit 2
+  ok   refused, exit 2, nothing read (synthetic sets only)
+  ok   draft 10: a config without "hashes", or with its before path only: refused (check_config)
+case unlocked (0.0 s): refused, exit 2
+  ok   injected PENDING values: refused, naming them (GPU_CONSTRAINT, and draft 10's CODE_SHA and RESCORE_SHA among them)
+  ok   the invocation log holds a start and an end line with the reader's, config's and manifest's hashes
+the format rehearsal (FACTS section 1; FACTS7.md section 3; FACTS8.md; draft 10: FACTS10.md section 5): one seed per method at 9xx, short training runs, the submission path, a continuation, rescoring and the hashes
+  ok   clean: exit 0; all ten methods pass under their own seeds and lengths; no fail
+  ok   look: exactly the two settings checks its seed causes
+  ok   random, 64 more, T = .5, T = .7: made_with seed only; reference shift: none; short: config seed
+  ok   whole (draft 10: 4 updates, seed 969): 7 settings checks: eval_at not judged; config seed, steps, eval_at; evals 0004 absent (0000 stands in); evals 0100 absent; 4 updates, not 100
+  ok   pairings checked (shuffled, random, reference shift: yes)
+  ok   the job path: 12 jobs in the export (the study's first job, the base-rate job, both checks, the three hand jobs, the whole run's two jobs, the rescoring job, the hashes job and another project's job), 4 recorded, 1 other project's job; the continuation 12719050 then 12719051, the list covering 4 files; the rescoring agreement and the six hashes
+  ok   draft 10 (round 7 C's MF4): the continuation line: 12719050 TIMEOUT 10.0 minutes under the 10-minute limit, 12719051 COMPLETED 6.0, one folder, its list covering both jobs' files
+  ok   the submission path on the completed job 12719051: syngpu from a real TresPerNode by the constraint of its sbatch line, Features and node from the export, its WorkDir the bound REH_CODE_DIR and its script REH_SCRIPTS' (draft 10, round 7 C's S7)
+  ok   rescoring rehearsed: job 12719052 on syncpu1, outside every run's path; agreement 528 of 528 = 512 (short) + 8 (whole) + 8 (Llama), by run in sorted order; draft 10: its made_with and not_done printed
+  ok   draft 10 (FACTS10.md sections 3 and 5): the hashes job 12719053 on syncpu1; environment, Qwen and Llama as measured; the code and listings reported
+  ok   tampered: exit 1, exactly 4 fails (the look's failure leaves the pairings unchecked; the jobs fail leaves the submission path, rescoring and the hashes unchecked)
+  ok   the four: lacks like; reference not lcd_ref.json's; Llama's model id; 12719044 not in the draft jobs_prelock.json
+  ok   a held-out probe in the rehearsal's split: refused, exit 2
+  ok   the reader's own constants on the synthetic rehearsal: exit 1, exactly two fails, the REF_PREFIX and (draft 10: REH_CODE_DIR is bound) the jobs fail on the first recorded job's WorkDir
+  ok   the reader's constants with that code folder: exactly two fails, the REF_PREFIX and the GPU type of the completed job 12719051 (GPU is a100; the GPU check precedes the constraint and node checks)
+incomplete rehearsals (review B's must-fix 1; FACTS7.md section 3)
+  ok   drop_llama: refused, exit 2 (the rehearsal config lacks methods: llama)
+  ok   no_sacct: refused, exit 2 ("sacct", "submissions", "rescore" and "hashes")
+  ok   no_submissions: refused, exit 2 ("sacct", "submissions", "rescore" and "hashes")
+  ok   an empty submission record: exit 1, exactly four fails, in order: the rescoring job absent, the hashes job absent, the continuation not rehearsed (draft 10), the submission path not rehearsed (their jobs precede the lock and are in jobs_prelock.json, so the export reconciles)
+draft 9's rehearsal cases: rescoring (FACTS9.md section 4)
+  ok   no rescoring job (no record, no export row, no agreement file): exit 1, exactly one fail
+  ok   the rescoring job's output is the whole run's folder: exit 1, exactly one fail (writes into reh/whole_969)
+  ok   the whole run's end_sample.json changed after its list: exit 1, exactly one fail, the list of the completed job 12719051
+draft 8's rehearsal cases (FACTS8.md 1.4 and section 2; section 3)
+  ok   no_constraint: exit 1, exactly one fail: whole Qwen run, 64 replies at H seed 969, its jobs: its job 12719051's sbatch line does not carry --constraint=syngpu@80g (GPU syngpu by constraint syngpu@80g, section 3)
+  ok   sub_not_prelisted: exit 1, exactly one fail: jobs: jobs_prelock.json must also list the rehearsal's recorded jobs, which run before the real lock; missing: 12719050
+  ok   no_answered: exit 1, exactly one fail: Llama end share seed 944: Llama end share (rehearsal): an evaluation file's answered is not 0/1 for every probe (section 2 reports the outcome's answered share at H from it)
+draft 10's rehearsal cases: the continuation, the hashes job, the rehearsal's own scripts (FACTS10.md section 5; round 7 C's MF4 and S7)
+  ok   no_continuation: exit 1, exactly one fail: whole Qwen run, 64 replies at H seed 969, its jobs: no job of it is a continuation (TIMEOUT at REH_TIME, 10 minutes, Elapsed at least a minute less): the continuation is not rehearsed
+  ok   no_continuation: the whole run is not counted among the rehearsed runs, and no continuation is recorded in the result
+  ok   no_hashes: exit 1, exactly one fail: full content hashes: the hashes job (jobs/reh_hashes_run.sbatch through lcd_submit.py --rehearse) did not end COMPLETED: none recorded
+  ok   no_hashes: no hashes in the result; the rest passes (runs ['whole'], rescoring read)
+  ok   hashes_wrong: exit 1, exactly one fail: full content hashes: reh/sub/hashes_after/hashes.txt: environment 0000000000000000000000000000000000000000000000000000000000000000, measured 1fc35d398656fe7184f83a8482a58ac1eb98d8b91a358d2a62111b5ddc7ddc12
+  ok   reh_script_other: exit 1, exactly one fail: jobs: held-out job 12719051 ran a script whose SHA-256 (d5da45cfc130adc20be75e1c18545944056cd3c16fdf701611c7e97297eac881) is not the locked jobs/whole_run.sbatch's (bbdefb42ac535f2e09d7b11770a4f700bcaef1ad7497f731d31dd7a6b05386bd) (section 7.4)
+--compare (section 7.7): a reader whose bytes differ and whose behaviour does not compares equal
+  ok   the copy's SHA-256 differs, and its output on the 'beats' set is byte-identical
+  ok   (unit check of save_dir and compare_dir, one process) every output equals its saved copy
+  ok   (unit check) one byte added to absent_still_failed.txt: exactly that output is reported
+
+null calibration (the size gate): 2000 sets, data seed 20261219, n = 390, m = 20, 30 two-probe families, 55% of rates 0
+  10 sets in 1 s
+  100 sets in 9 s
+  1000 sets in 92 s
+  permutation test, family rule (the reader's): Beats 64/2000 = 0.0320, Loses 41/2000 = 0.0205; target .025 each, binomial 95% band at 2000 sets 0.0182 to 0.0318; lock bound 0.039
+    pooled per tail (the test is antisymmetric): (64 + 41)/4000 = 0.0262, 95% interval of the estimate 0.0213 to 0.0312
+    (report) draft 5 printed shares 0.032 and 0.021 (three decimals, so counts 63 to 65 and 41 to 43 of 2,000): 64 and 41 agree
+    (report) draft 6's counts, 64 and 41 of 2,000: reproduced
+  permutation test, probe rule (a report): Beats 65/2000 = 0.0325, Loses 41/2000 = 0.0205; target .025 each, binomial 95% band at 2000 sets 0.0182 to 0.0318; lock bound 0.039
+    pooled per tail (the test is antisymmetric): (65 + 41)/4000 = 0.0265, 95% interval of the estimate 0.0215 to 0.0315
+    (report) draft 5 printed shares 0.033 and 0.021 (three decimals, so counts 65 to 67 and 41 to 43 of 2,000): 65 and 41 agree
+    (report) draft 6's counts, 65 and 41 of 2,000: reproduced
+  bootstrap interval, family rule (a report): L > 0 in 95/2000 = 0.0475, U < 0 in 76/2000 = 0.0380; covers 0 in 0.9145 (nominal .95)
+  bootstrap interval, probe rule (a report): L > 0 in 98/2000 = 0.0490, U < 0 in 80/2000 = 0.0400; covers 0 in 0.9110 (nominal .95)
+  (report) the interval's coverage at m = 20, family rule (draft 5's COVERAGE, .914): 0.9145; COVERAGE is taken from the planned-design run below
+
+scale null: 2000 sets, seed 20261220; the rival ranks as a draw of the look's distribution, on another scale
+  100 sets in 0 s
+  1000 sets in 3 s
+  the look's mean area over the sets (the signal's level): 0.789
+  Llama's level, the rival reports 1 - (1 - x)^4, raw: Beats 1/2000 = 0.0005, Loses 0/2000 = 0.0000
+  Llama's level, the rival reports 1 - (1 - x)^4, ranked: Beats 5/2000 = 0.0025, Loses 16/2000 = 0.0080
+  -> llama, whole, whole_greedy: raw
+  T = .5's level, the rival reports x^4, raw: Beats 0/2000 = 0.0000, Loses 0/2000 = 0.0000
+  T = .5's level, the rival reports x^4, ranked: Beats 6/2000 = 0.0030, Loses 14/2000 = 0.0070
+  -> more64, heat05, heat07, random, short_end: raw
+  selected RANKED = ('refshift',)
+
+planned-design coverage (a report; fills COVERAGE): 1000 sets, data seed 20261221, n = 760, m = 53, 58 two-probe families, family rule
+  10 sets in 1 s
+  100 sets in 9 s
+  L > 0 in 36/1000 = 0.0360, U < 0 in 40/1000 = 0.0400; covers 0 in 0.9240 (nominal .95), Monte Carlo error +-0.0164
+  COVERAGE for lcd_read.py (three places, at the lock): 0.924; it describes the planned design (n = 760, m = 53), not the design the runs realize
+
+the lock's checks (--locked)
+  ok   lcd_read.py's own fixed values: none reads PENDING
+  ok   COVERAGE (0.924) equals the planned-design run's coverage, 0.924
+  ok   LOCKED['lcd_ref'] begins with REF_PREFIX 6eb9ed3a21ff0aef (FACTS section 1)
+
+592 of 592 checks pass; 339 s in all

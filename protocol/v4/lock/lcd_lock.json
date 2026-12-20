@@ -1,0 +1,29 @@
+{
+ "files": {
+  "split_lcd_held.json": "4f9a30f563d3e64681cdf46bdf6744b8e862ea8e4af02e64086d24b0dfa349e0",
+  "dedup_lcd.json": "32a24e42105c9a83777a4b0d9eb9fdc0c4964cb41ba6fac9cd22a1b016aae495",
+  "jobs_prelock.json": "5fa9dac87ce49ac42239f9aae8621d6b00e0f8fb211b8424f9f084b99c9d472b",
+  "lcd_ref.json": "6eb9ed3a21ff0aef42ed46185fa8f8005cf030da022da873f0fc0dcca221f2b8",
+  "lcd_c.py": "1310c7eb4f9033b8ea97c681739a98679c8e04d11d9b70cdc96e4eb4efbfd31a",
+  "lcd_read.py": "cd7fbfa4c80e46bbae10e15d2d53024ba6ad712403db0a210ba606c6529b88f6",
+  "lcd_submit.py": "e06108693e9bd02575967cdacf5e1b0a2f2989851e72b6876503a48abc784ec6",
+  "lcd_watch.py": "51951122785a1b63fadae28cd6b31e0e3209eddd0f33d4d73f94bb442e41529f",
+  "lcd_rescore.py": "6ffbcdd406185dc437cdc736c6a9e4cdd5298c120780596162e7e7bf62d48e98",
+  "PROTOCOL.md": "7f7ec297cdc564faa1ec15bedb156020438efe6ea5a56eb19da1d9759eb489c6",
+  "jobs/hashes_run.sbatch": "893ab86d854291bd45efcdaa4fa442d8f3180d9ac9dae17b8d88d26ce58002ca",
+  "jobs/heat05_step.sbatch": "04c228ef97421eb0022d6147d9268d11d46e41aeb3588e266a0a2826f1b148e9",
+  "jobs/heat07_step.sbatch": "e0b9ba5180f0ec0b5c3e3f2f837bd6d95f2129ff7b352a42e864ad1cf14cba8a",
+  "jobs/llama_run.sbatch": "d0a248c006b10311ebf60720ebeb502635c89f2915acb91fef62f519a2fae9b9",
+  "jobs/look_measure.sbatch": "50ff685490ad5455b8a5a9a63dd5ecd00da880be5d33bf26b6baf9d9069d1c68",
+  "jobs/look_step.sbatch": "7fdeb0904fcfd52ac2660731aa68f92e5b5248bf9ed9b58f3a29c4537c0ea796",
+  "jobs/more64_step.sbatch": "43e737afd992225c9664e0c55f31b52a4549819681d024123284626f6937a847",
+  "jobs/outcome_run.sbatch": "e6d6313414b11687f5c95f04f64b0c3443b1293fbb9cfd620a417ea10bba30f0",
+  "jobs/random_step.sbatch": "9d2f4772782767bc80ee85b8d38712e757a84dc98b4456bea7ec8d3641409202",
+  "jobs/refshift_step.sbatch": "ce238702c5ecb51540ce4bf8e8ad8dfda9d0541ed5518fc5bd298d365b9e202f",
+  "jobs/rescore_run.sbatch": "049cbe02878b9868ef0ecfc432b83f338b2d7cda3687d3e64a56111b4019f42f",
+  "jobs/short_run.sbatch": "bcd2f7255864f30c2d25ab49894f83217d2da575791cda9ca0de1adfc81c5df7",
+  "jobs/shuffled_measure.sbatch": "67ebabf9bd4d94e4a41bf6ac67ba1cc3d0701c7c80e7b28c74278cd481664406",
+  "jobs/shuffled_step.sbatch": "209521e3b82d1e3c90ab4665fc507a937065e69ccc7a9b7890722cb71f140869",
+  "jobs/whole_run.sbatch": "197d3ce4210f503459290ab3fe40e207dd09d339bb266b9e1a37eef9f0a0837b"
+ }
+}

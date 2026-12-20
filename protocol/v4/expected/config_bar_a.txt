@@ -1,0 +1,1 @@
+REFUSED: the config's bar_a (0.5) disagrees with the addendum or the reader (0.7). Nothing was read.

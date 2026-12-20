@@ -1,0 +1,18 @@
+=== protocol v4 reader (its SHA-256 and lcd_c.py's are in lcd_read.log, not in this output: section 7.7) ===
+config lcd_config.json sha256 029c821d3e274647b1445b77ecc52c1ea929d0dba814563ed2ebd0371006f872; manifest lcd_manifest.json sha256 621f4f4452e90e42f22634a9856809459695c22b1a22d676a5ad0b3b281bef97, not compared with a commit (a test call)
+addendum: section 5 step 1; c = 20, c200 = None; n_h = 392, n_v = 150; F30 = 15, F16 = 8; E[m] = 40.464516, and 32.4 at the length check's c = 16, the locked training regime's (section 2: the two seed-1 checks differ in training set and code; run-to-run spread unknown); H = 100; order H1, H3, H2 (rebuilt by lcd_c.py from the checks' files: identical)
+development checks (configurations validated; job ids, states and folders those of jobs_prelock.json): 100-update check job 12714432, 118.0 minutes (scheduler export 118.0)
+jobs (section 6): 42 recorded jobs reconciled by job id with the scheduler export (48 jobs); hand entries (each an attempt; its GPU type not taken from it): none; other projects' jobs submitted after the lock (not named evidence-..., run outside the study's folder; listed, not read): 1: 12720900 mistill-eval
+code and environment (section 7.4; draft 10): every job script, continuations included, checks CODE_SHA 1d76e59b09c85567b8005c553e01a12305c9b89494ac6346e3be43bf96e6eff8 (the SHA-256 of `cd CODE_DIR && find src -type f -name '*.py' -print0 | sort -z | xargs -0 sha256sum | sha256sum`; the scripts are SCRIPTS', so each carries that check), the interpreter, the distribution list and the listings of the model folders it loads; the full content hashes before the runs (job 12720000) and after them (job 12720041) are checked against environment dc706c94cf896c18fd19bc1675bdf09d8d044a5d95e4c31db36a3d3aadb944c1, qwen 0a5277aad77013f53b03690f57b287e2a699ea1b663d14d30753e461befc0cc6, llama d1c4cf1b642b4afbc4f6c43edc0939f3ee1a9c345fc044ee7ba268ff24d2f7ec, code 1d76e59b09c85567b8005c553e01a12305c9b89494ac6346e3be43bf96e6eff8, qwen_listing 9523c81dc2630a949b8410898e5b39aa78a5061ac10bb0309dcb59934895b7cd, llama_listing 6e0929599190c4b97a50730a2a36fd058d953346cae46689792ee65e25f2293d
+aggregate training effects (mean greedy pass over the n_h kept probes, update 0 -> H = 100): Qwen outcome run (3 seeds) 0.633 -> 0.991; Llama end share (3 seeds) 0.000 -> 0.051; whole Qwen run, 64 replies at H (3 seeds) 0.000 -> 0.051
+answered share at H = 100 of the outcome's greedy replies over the n_h = 392 kept probes, by seed (a report, not a test; section 2: the outcome is read at 1,024 tokens, so on LeetCode "fixed" partly means "fits in 1,024 tokens"): seed 41 1.000; seed 42 1.000; seed 43 1.000
+held-out probes 396; kept by deduplication n_h = 392
+analysis population: kept probes less those whose update-0 greedy reply passes in two or more outcome seeds
+excluded e = 372; n = 20; solved m = 20; family clusters 20 (20 holding a solved probe)
+VOID (outcome): m = 0 or m = n: areas are undefined; every test counts as does not beat
+every test counts as "does not beat"; nothing below is a result
+H1 (look less matched short run): void, does not beat
+H3 (look less shuffled-reward look): void, does not beat
+H2 (look less Llama end share): void, does not beat
+bar (a): void
+bar (b): void

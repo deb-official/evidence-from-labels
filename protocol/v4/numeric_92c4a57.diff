@@ -1,0 +1,44 @@
+commit 92c4a57e01c9556110403595ea56b2f6d970b31d
+Author: Debjyoti Saha Roy <284398618+deb-official@users.noreply.github.com>
+Date:   Sat Dec 19 10:45:48 2026 -0500
+
+    numeric train: the end sample is saved 64 probes at a time, each chunk with its own seed, so a job cut off by a time limit goes on from its last saved chunk
+    
+    Explorer's gpu partition stops jobs at 8 hours; a Llama end sample of 64 replies on 779 probes is about 6 hours on its own.
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/src/evidence/numeric.py b/src/evidence/numeric.py
+index 3f113bf..ba548df 100644
+--- a/src/evidence/numeric.py
++++ b/src/evidence/numeric.py
+@@ -53,6 +53,7 @@ ASK_CODE = (
+ CODE_SECONDS = 10  # CPU seconds a test run may use (RLIMIT_CPU)
+ WALL_SECONDS = 60  # only against a program that waits without computing
+ SNAPSHOT = "snapshot.pt"
++END_CHUNK = 64  # probes in each saved part of the end sample
+ 
+ 
+ def boxed(text: str) -> str | None:
+@@ -424,8 +425,20 @@ def train(a: argparse.Namespace) -> None:
+     if sums is not None:
+         torch.save(sums.tensors(), a.out / "noise_sums.pt")
+     if a.end_sample and not (a.out / "end_sample.json").exists():  # n replies to each probe from the final weights
+-        got = sampled(policy, probes, a.end_sample, a.max_new, a.seed * 1_000_003 + 17, at_once=a.sample_rows)
++        # saved END_CHUNK probes at a time, each chunk with its own seed, so that a job cut off (a time limit) goes
++        # on from the last saved chunk; the snapshot of the final weights is kept until the whole sample is saved
++        parts = push.Parts(a.out / "end_sample.parts.json", {"config": config, "chunk": END_CHUNK})
++        got = []
++        for c in range(0, len(probes), END_CHUNK):
++            seed = a.seed * 1_000_003 + 17 + c
++            got += parts.get(
++                f"probes {c}",
++                lambda c=c, seed=seed: sampled(
++                    policy, probes[c : c + END_CHUNK], a.end_sample, a.max_new, seed, at_once=a.sample_rows
++                ),
++            )
+         save(a.out / "end_sample.json", {r["id"]: x for r, x in zip(probes, got, strict=True)})
++        (a.out / "end_sample.parts.json").unlink()
+     (a.out / "done").write_text("")
+     (a.out / SNAPSHOT).unlink(missing_ok=True)
+ 

@@ -1,0 +1,17 @@
+srun: job 12739779 queued and waiting for resources
+srun: job 12739779 has been allocated resources
+=== protocol v4 reader (its SHA-256 and lcd_c.py's are in lcd_read.log, not in this output: section 7.7) ===
+config lcd_config.json sha256 65d1d6fe9998596f2a743e5e0a0c1984945e065f0fccf3ac53f080b6f5749f71; manifest lcd_manifest.json sha256 11351c1e9eb2d54b4aaf909f4b2e3754e57622efcc7736ee19111bc76b81d5ab, identical to its copy at commit 75875aee0469c8d30e786623015904d40520e5ed
+addendum: section 5 step 1; c = 12, c200 = 0; n_h = 779, n_v = 137; F30 = 7, F16 = 4; E[m] = 52.825995, and 70.4 at the length check's c = 16, the locked training regime's (section 2: the two seed-1 checks differ in training set and code; run-to-run spread unknown); H = 100; order H1, H3, H2 (rebuilt by lcd_c.py from the checks' files: identical)
+srun: error: c0609: task 0: Exited with exit code 1
+development checks (configurations validated; job ids, states and folders those of jobs_prelock.json): 100-update check job 12714432, 135.0 minutes (scheduler export 134.2); 200-update check job 12716272, 336.0 minutes (scheduler export 335.1); the 200-update check's count at update 100, reported only: 11; under step 1 c200 is reported only
+jobs (section 6): 0 recorded jobs reconciled by job id with the scheduler export (447 jobs); hand entries (each an attempt; its GPU type not taken from it): none; other projects' jobs submitted after the lock (not named evidence-..., run outside the study's folder; listed, not read): 0
+code and environment (section 7.4; draft 10): every job script, continuations included, checks CODE_SHA bee502ff8c1b5b7d3b404a22a515b87649ee4ac5c3ad9e9d74e62963af6b5fd9 (the SHA-256 of `cd CODE_DIR && find src -type f -name '*.py' -print0 | sort -z | xargs -0 sha256sum | sha256sum`; the scripts are SCRIPTS', so each carries that check), the interpreter, the distribution list and the listings of the model folders it loads; the full content hashes before the runs (job none) and after them (job none) are checked against environment 1fc35d398656fe7184f83a8482a58ac1eb98d8b91a358d2a62111b5ddc7ddc12, qwen 3ac04e184ae7b4d74d6c98718ca61d93563394474761c27f1de1760df085ac54, llama c4666171a7f1b09624ae0a748a03a119424f3ee6a20d3239c338c6d54c4d1f6f, code bee502ff8c1b5b7d3b404a22a515b87649ee4ac5c3ad9e9d74e62963af6b5fd9, qwen_listing c1a7892ca9ca1c9fc38378f8551370736a26ae9a9309c1dd619b75838ddf3609, llama_listing d9c4ef4864247fa3b2d1facfa12e04ae99be21b2d78cf24b01c9cc26edb5ded3
+VOID (integrity, section 6): the full content hashes before the runs (hashes_before/hashes.txt; section 7.4): its jobs are not one COMPLETED job, the last of at most 3 (none recorded); the full content hashes after the runs (hashes_after/hashes.txt; section 7.4): its jobs are not one COMPLETED job, the last of at most 3 (none recorded)
+every test counts as "does not beat"; nothing below is a result
+H1 (look less matched short run): void, does not beat
+H3 (look less shuffled-reward look): void, does not beat
+H2 (look less Llama end share): void, does not beat
+bar (a): void
+bar (b): void
+(outside the compared output) lcd_read.py sha256 cd7fbfa4c80e46bbae10e15d2d53024ba6ad712403db0a210ba606c6529b88f6; lcd_c.py sha256 1310c7eb4f9033b8ea97c681739a98679c8e04d11d9b70cdc96e4eb4efbfd31a; both are also in lcd_read.log

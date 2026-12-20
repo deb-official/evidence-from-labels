@@ -1,0 +1,1 @@
+REFUSED: the config's order (['H1', 'H2']) disagrees with the addendum or the reader (['H1', 'H3', 'H2']). Nothing was read.

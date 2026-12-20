@@ -1,0 +1,33 @@
+=== protocol v4 reader: FORMAT REHEARSAL (section 7.1) on kept development probes; no held-out probe and no score is read; nothing below is a result ===
+split split_reh.json sha256 f5561cb97b2e6623aba8d531fce2bbdcea75095039ee3077ef622bb2334010b4: 8 probes, all kept development probes; training list 1758
+lcd_ref.json lcd_ref.json sha256 fd4808cc7b093030d5977919c5cb0c5fedc6de415c3ed621df09856f2e386ee4: the file fixed at the lock; begins with fd4808cc7b093030: yes
+look seed 901: every format and made_with check passes under the rehearsal's own seed and length
+   settings checks failing only because of the rehearsal's seed and length: config.json seed (901, section 3: 21); made_with seed (901, section 3: 21)
+shuffled-reward look seed 901: every format and made_with check passes under the rehearsal's own seed and length
+   settings checks failing only because of the rehearsal's seed and length: config.json seed (901, section 3: 21); made_with seed (901, section 3: 21)
+random direction seed 931: every format and made_with check passes under the rehearsal's own seed and length
+   settings checks failing only because of the rehearsal's seed and length: made_with seed (931, section 3: 31)
+64 more starting replies seed 961: every format and made_with check passes under the rehearsal's own seed and length
+   settings checks failing only because of the rehearsal's seed and length: made_with seed (961, section 3: 61)
+T = .5 seed 964: every format and made_with check passes under the rehearsal's own seed and length
+   settings checks failing only because of the rehearsal's seed and length: made_with seed (964, section 3: 64)
+T = .7 seed 967: every format and made_with check passes under the rehearsal's own seed and length
+   settings checks failing only because of the rehearsal's seed and length: made_with seed (967, section 3: 67)
+reference shift seed 901: every format and made_with check passes under the rehearsal's own seed and length
+matched short run seed 951: every format and made_with check passes under the rehearsal's own seed and length
+   settings checks failing only because of the rehearsal's seed and length: config.json seed (951, section 3: 51)
+whole Qwen run, 64 replies at H seed 969: every format and made_with check passes under the rehearsal's own seed and length
+   settings checks failing only because of the rehearsal's seed and length: eval_at not judged at 4 updates (evaluations every 25 from 0; the held-out runs' own configs show it at H); config.json seed (969, section 3: 71); config.json steps (4, section 3: 100); config.json eval_at ([0], section 3: [0, 25, 50, 75, 100]); evals/0004.json absent (evaluations every 25 updates); evals/0000.json stands in; evals/0100.json absent (section 3's H = 100); steps.jsonl: 4 updates, not 100
+Llama end share seed 944: every format and made_with check passes under the rehearsal's own seed and length
+   settings checks failing only because of the rehearsal's seed and length: eval_at not judged at 2 updates (evaluations every 25 from 0; the held-out runs' own configs show it at H); config.json seed (944, section 3: 44); config.json steps (2, section 3: 100); config.json eval_at ([0], section 3: [0, 25, 50, 75, 100]); evals/0002.json absent (evaluations every 25 updates); evals/0000.json stands in; evals/0100.json absent (section 3's H = 100); steps.jsonl: 2 updates, not 100
+pairing, shuffled-reward look: its seed and per-update problem ids are the look's: yes
+pairing, random direction: its made_with measured is the look's: yes
+pairing, reference shift: its made_with measured is the look's: yes
+jobs_prelock.json jobs_prelock.json (the draft to be locked): 11 jobs before the lock; its roles' states are their states in the export
+scheduler export sacct_reh.txt: 12 jobs, every row parsed; submission record submissions_reh.jsonl: 4 jobs, each in the export named evidence-reh-sub and recorded within 10 minutes of its Submit; every other study job in the export precedes the first recorded one and is in jobs_prelock.json
+other projects' jobs from the first recorded job on (listed, not read): 1: 12719060 mistill-train
+continuation (draft 10): whole Qwen run, 64 replies at H seed 969's jobs 12719050 TIMEOUT 10.0 minutes (limit 10), 12719051 COMPLETED 6.0 minutes (limit 10): 1 continuation(s), then the completed job, in one folder; its list reh/whole_969/written_by_12719051.sha256 covers the 4 files there, the continuations' included
+submission path, whole Qwen run, 64 replies at H seed 969: run job 12719051 syngpu by constraint syngpu@80g, Features syngpu@80g, node synnode1, WorkDir /scratch/USER/evid/code/math-30d4394, script sha256 bbdefb42ac535f2e09d7b11770a4f700bcaef1ad7497f731d31dd7a6b05386bd (COMPLETED, 6.0 minutes); one completed job a part, written to the configured path; every file read is in its list of written files; the GPU type from a real TresPerNode, the constraint from the recorded sbatch line, Features and the node from the scheduler
+rescoring: job 12719052 (COMPLETED, 3.0 minutes, node syncpu1) wrote <tmp>/reh/sub/rescored, outside every rehearsed run's path; reh/sub/rescored/rescore_agreement.json: the rescored scores agree with the in-run scores on 528 of 528 replies; by run: llama_944 8 of 8, short_951 512 of 512, whole_969 8 of 8; made with lcd_rescore.py 97d23136702fa1569399f117f31447f800e9301b4fd767433239a28d0e2b4e69; not done: none (a report)
+full content hashes: job 12719053 (COMPLETED, 6.0 minutes, node syncpu1); environment, Qwen3-4B and Llama-3.1-8B-Instruct as measured (FACTS10.md section 3); code 1d76e59b09c85567b8005c553e01a12305c9b89494ac6346e3be43bf96e6eff8, Qwen listing 9523c81dc2630a949b8410898e5b39aa78a5061ac10bb0309dcb59934895b7cd, Llama listing 6e0929599190c4b97a50730a2a36fd058d953346cae46689792ee65e25f2293d (the rehearsal's code folder; reported)
+REHEARSAL: every check passes under the rehearsal's own seeds and lengths; the settings checks listed fail only because of them

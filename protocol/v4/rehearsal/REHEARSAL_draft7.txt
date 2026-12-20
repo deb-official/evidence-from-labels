@@ -1,0 +1,32 @@
+srun: job 12724259 queued and waiting for resources
+srun: job 12724259 has been allocated resources
+=== protocol v4 reader: FORMAT REHEARSAL (section 7.1) on kept development probes; no held-out probe and no score is read; nothing below is a result ===
+split split_lcd_reh.json sha256 edc843ed024c82e6305167067d388010c1c0e4a05e8c162a8a02ba78502c998c: 8 probes, all kept development probes; training list 1758
+lcd_ref.json lcd_ref.json sha256 6eb9ed3a21ff0aef42ed46185fa8f8005cf030da022da873f0fc0dcca221f2b8: LOCKED['lcd_ref'] still PENDING; begins with 6eb9ed3a21ff0aef: yes
+look seed 921: every format and made_with check passes under the rehearsal's own seed and length
+   settings checks failing only because of the rehearsal's seed and length: config.json seed (921, section 3: 21); made_with seed (921, section 3: 21)
+shuffled-reward look seed 921: every format and made_with check passes under the rehearsal's own seed and length
+   settings checks failing only because of the rehearsal's seed and length: config.json seed (921, section 3: 21); made_with seed (921, section 3: 21)
+random direction seed 931: every format and made_with check passes under the rehearsal's own seed and length
+   settings checks failing only because of the rehearsal's seed and length: made_with seed (931, section 3: 31)
+64 more starting replies seed 959: every format and made_with check passes under the rehearsal's own seed and length
+   settings checks failing only because of the rehearsal's seed and length: made_with seed (959, section 3: 61)
+T = .5 seed 964: every format and made_with check passes under the rehearsal's own seed and length
+   settings checks failing only because of the rehearsal's seed and length: made_with seed (964, section 3: 64)
+T = .7 seed 967: every format and made_with check passes under the rehearsal's own seed and length
+   settings checks failing only because of the rehearsal's seed and length: made_with seed (967, section 3: 67)
+reference shift seed 921: every format and made_with check passes under the rehearsal's own seed and length
+matched short run seed 951: every format and made_with check passes under the rehearsal's own seed and length
+   settings checks failing only because of the rehearsal's seed and length: config.json seed (951, section 3: 51)
+whole Qwen run, 64 replies at H seed 971: every format and made_with check passes under the rehearsal's own seed and length
+   settings checks failing only because of the rehearsal's seed and length: eval_at not judged at 2 updates (evaluations every 25 from 0; the held-out runs' own configs show it at H); config.json seed (971, section 3: 71); config.json steps (2, section 3: 100); config.json eval_at ([0, 2], section 3: [0, 25, 50, 75, 100]); evals/0100.json absent (section 3's H = 100); steps.jsonl: 2 updates, not 100
+Llama end share seed 944: every format and made_with check passes under the rehearsal's own seed and length
+   settings checks failing only because of the rehearsal's seed and length: eval_at not judged at 2 updates (evaluations every 25 from 0; the held-out runs' own configs show it at H); config.json seed (944, section 3: 44); config.json steps (2, section 3: 100); config.json eval_at ([0, 2], section 3: [0, 25, 50, 75, 100]); evals/0100.json absent (section 3's H = 100); steps.jsonl: 2 updates, not 100
+pairing, shuffled-reward look: its seed and per-update problem ids are the look's: yes
+pairing, random direction: its made_with measured is the look's: yes
+pairing, reference shift: its made_with measured is the look's: yes
+jobs_prelock.json jobs_prelock_reh.json (the draft to be locked): 208 jobs before the lock; its roles' states are their states in the export
+scheduler export sacct_reh.txt: 388 jobs, every row parsed; submission record sub/submissions_reh3.jsonl: 1 jobs, each in the export named evidence-reh-sub and recorded within 10 minutes of its Submit; every other study job in the export precedes the first recorded one and is in jobs_prelock.json
+other projects' jobs from the first recorded job on (listed, not read): 0
+submission path, 64 more starting replies seed 959: step job 12723889 a100 (COMPLETED, 3.4 minutes); one completed job a part, written to the configured path; every file read is in its list of written files; the GPU type from a real TresPerNode
+REHEARSAL: every check passes under the rehearsal's own seeds and lengths; the settings checks listed fail only because of them

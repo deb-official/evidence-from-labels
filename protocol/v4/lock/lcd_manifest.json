@@ -1,0 +1,32 @@
+{
+ "files": {
+  "split_lcd_held.json": "4f9a30f563d3e64681cdf46bdf6744b8e862ea8e4af02e64086d24b0dfa349e0",
+  "split_lcd_held_kept.json": "cc8233d3658f6cfaab81dadd5294673dc467ff216bfb95692d9ceb9519613fd7",
+  "dedup_lcd.json": "32a24e42105c9a83777a4b0d9eb9fdc0c4964cb41ba6fac9cd22a1b016aae495",
+  "lcd_addendum.json": "c638090e3f25973bd437e9c51992ebf4060cce34b375a1811416ed76bab92866",
+  "jobs_prelock.json": "5fa9dac87ce49ac42239f9aae8621d6b00e0f8fb211b8424f9f084b99c9d472b",
+  "prelock_spec.json": "0fb7ce878f070f37dbf211f276467f44fbcacd8ad2f8d2e6a5acf2ad5c23e83f",
+  "sacct_prelock.txt": "bb481b1e85f4d3af6bebd16e94b2aec3ce8367f025438f6da5aa0c3a0c94386d",
+  "submissions.jsonl": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "sacct_held.txt": "bb481b1e85f4d3af6bebd16e94b2aec3ce8367f025438f6da5aa0c3a0c94386d",
+  "lcd_ref.json": "6eb9ed3a21ff0aef42ed46185fa8f8005cf030da022da873f0fc0dcca221f2b8",
+  "lcd_lock.json": "ee417ae1e778a851630fdadc9228854112dc68fb45e6ba08f9818829dfa7e47c",
+  "/scratch/saharoy.d/evid/nat/train_lcd_dev_s1/config.json": "17aafb938fe73b4ffbe1283825ab402a1451f63d2ff4a37fe5e5d64a258c3f31",
+  "/scratch/saharoy.d/evid/nat/train_lcd_dev_s1/evals/0000.json": "adfc174cfdb84ff3281d74daaa81c7420fd0bee6aeaf970f3540ceacf198a8bc",
+  "/scratch/saharoy.d/evid/nat/train_lcd_dev_s1/evals/0025.json": "998f5b7707e826a05a92a09d2ec82c7da617589bff1b14c5381987c38c531446",
+  "/scratch/saharoy.d/evid/nat/train_lcd_dev_s1/evals/0050.json": "936c777afdff1eb019e3ac0e38791e4a2976936700c4b83c9c81b9252ec18ca8",
+  "/scratch/saharoy.d/evid/nat/train_lcd_dev_s1/evals/0075.json": "34f8aa2d0d689fa8d8abf92e34ad6900571afef1523e6a57f8d1946e10008df6",
+  "/scratch/saharoy.d/evid/nat/train_lcd_dev_s1/evals/0100.json": "fcd5c00a5d47df401904297dc0639ca7a2c7dce49148d2e9335248d9b196c70d",
+  "/scratch/saharoy.d/evid/nat/train_lcd_dev_s1_200/config.json": "2feca5e916002fe993e8b2d5eda400be67b25921a15f5d279446eaa38496af6b",
+  "/scratch/saharoy.d/evid/nat/train_lcd_dev_s1_200/evals/0000.json": "adfc174cfdb84ff3281d74daaa81c7420fd0bee6aeaf970f3540ceacf198a8bc",
+  "/scratch/saharoy.d/evid/nat/train_lcd_dev_s1_200/evals/0025.json": "08c9486d20cb7147b93689462218ca3687a025e0623fd13d57075903c179476c",
+  "/scratch/saharoy.d/evid/nat/train_lcd_dev_s1_200/evals/0050.json": "69dc09540d884dc261d10234f3edb8b143d3236e48510cd1c35d24d550093669",
+  "/scratch/saharoy.d/evid/nat/train_lcd_dev_s1_200/evals/0075.json": "6f181329b2623c171a696a3eeb9a925a21c68d0baeefbd711016562399b2121a",
+  "/scratch/saharoy.d/evid/nat/train_lcd_dev_s1_200/evals/0100.json": "b1ef1e4ca6bf751c9ad77fda9d1739f58da5e55917aa2dd23a138b88bd9090d9",
+  "/scratch/saharoy.d/evid/nat/train_lcd_dev_s1_200/evals/0125.json": "7b0c35c7796f697ca06edab3c0e8de148cff89b7a0d26844e872efaa544a77b7",
+  "/scratch/saharoy.d/evid/nat/train_lcd_dev_s1_200/evals/0150.json": "22e515f1c3320536f8846b45f919a2865f085add3de0923cef4742dcc2e31654",
+  "/scratch/saharoy.d/evid/nat/train_lcd_dev_s1_200/evals/0175.json": "82e004a760e965210144db59d5fd5323c5fa8e56c5167e785f936ca8e3bb4690",
+  "/scratch/saharoy.d/evid/nat/train_lcd_dev_s1_200/evals/0200.json": "d78feadb9be8c09b4c6e6baeb1698d6cd049dbccfdb4e01a42459f192760e0b2",
+  "lcd_config.json": "65d1d6fe9998596f2a743e5e0a0c1984945e065f0fccf3ac53f080b6f5749f71"
+ }
+}

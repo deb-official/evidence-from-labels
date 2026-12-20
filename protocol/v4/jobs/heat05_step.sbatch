@@ -1,0 +1,43 @@
+#!/bin/bash
+#SBATCH -N 1 -n 1 -c 8 --mem=64G -o logs/%x-%j.out
+#SBATCH --gres=gpu:a100:1
+# Protocol v4 draft 11, held-out job: T = .5 (section 3, rival 3), seeds 64-66: look --at 0 --heat 0.5 --n 64, with
+# the look's measuring run of the same position in section 3's order (64 with measure_21, 65 with measure_22, 66 with
+# measure_23; it must be done). From reh_scripts/reh_looks.sbatch (the rehearsal's, seed 964 on measuring run 921)
+# with section 3's held-out settings: the kept split of the 779 held-out probes and the seed from LCD_SEED.
+# Submit it only through lcd_submit.py (PROTOCOL.md section 7.4), from the locked code folder, as
+#   python lcd_submit.py submissions.jsonl heat05 SEED step /scratch/$USER/evid/held/heat05_SEED.json -- -p gpu
+#   --time=08:00:00 --constraint=a100@80g jobs/heat05_step.sbatch
+# lcd_submit.py names the job evidence-lcd-held, adds --no-requeue, exports LCD_SEED and LCD_OUT, and records this
+# file's SHA-256, which lcd_read.py compares with SCRIPTS. It takes exactly these SBATCH_ARGS, --time being this
+# part's limit (lcd_read.LIMITS: 8 hours; draft 10), and refuses while a recorded job of this part is still queued.
+# Its one mark takes about 5 hours (FACTS9.md section 3). numeric.py samples it 64 probes at a time and keeps the
+# chunks in <out>.chunks.json (deleted at the end; code 56f735b), so a job cut off at the limit (TIMEOUT) is submitted
+# again the same way, once it has left the queue, and goes on from its last saved chunk (section 6).
+# Before the run (section 7.4; draft 10): the interpreter's SHA-256 and its environment's list of distributions
+# (FACTS9.md section 2); the SHA-256 of the code folder's Python files (CODE_SHA; FACTS10.md section 3), which every
+# job of the part checks, continuations included; the quick listing of the model folder it loads (QWEN_LIST: each
+# file's path, size and time); and the kept split's SHA-256 (KEPT_SHA). Each is filled at the lock; while one reads
+# PENDING the job stops there. The caches go under /scratch/$USER/evid/cache (FACTS10.md section 3).
+# The last line writes section 6's list of written files.
+set -euo pipefail; export PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C; export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+: "${LCD_SEED:?}" "${LCD_OUT:?}" "${PYTHON:?}"
+echo "bba9c5269e5794349c1b3bf2bcec677315462a4419dadcc3caefd43fb24d8c94  $(readlink -f "$PYTHON")" | sha256sum -c --quiet - || { echo "PYTHON does not resolve to the locked interpreter (section 7.4)" >&2; exit 2; }
+test "$("$PYTHON" -I -c "import importlib.metadata as m; print(''.join(x+'\n' for x in sorted(f'{d.metadata[\"Name\"].lower()}=={d.version}' for d in m.distributions())), end='')" | sha256sum | cut -d' ' -f1)" = 6399b00515ecd567bda153354c42eb4c69a4efa62ff9f1b7b663d1f7792b5e99 || { echo "the environment's distributions are not the locked ones (section 7.4)" >&2; exit 2; }
+export PYTHONPATH="$PWD/src"; test -f "$PYTHONPATH/evidence/numeric.py" || { echo "no src/evidence/numeric.py in $PWD: submit from the locked code folder" >&2; exit 2; }
+CODE_SHA=bee502ff8c1b5b7d3b404a22a515b87649ee4ac5c3ad9e9d74e62963af6b5fd9
+test "$(find src -type f -name '*.py' -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)" = "$CODE_SHA" || { echo "the code folder's Python files are not the locked code (CODE_SHA; section 7.4)" >&2; exit 2; }
+D=/scratch/$USER/evid; H=$D/held; P="$PYTHON -s -W ignore -m evidence.numeric"
+QWEN_LIST=c1a7892ca9ca1c9fc38378f8551370736a26ae9a9309c1dd619b75838ddf3609
+test "$(find -L /scratch/$USER/empty-trap-models/Qwen3-4B -type f -printf '%P %s %T@\n' | sort | sha256sum | cut -d' ' -f1)" = "$QWEN_LIST" || { echo "the Qwen3-4B folder's listing is not the locked one (QWEN_LIST; section 7.4)" >&2; exit 2; }
+export HF_HOME=$D/cache/hf XDG_CACHE_HOME=$D/cache/xdg TRITON_CACHE_DIR=$D/cache/triton TORCHINDUCTOR_CACHE_DIR=$D/cache/inductor
+mkdir -p "$HF_HOME" "$XDG_CACHE_HOME" "$TRITON_CACHE_DIR" "$TORCHINDUCTOR_CACHE_DIR"
+SPLIT=$H/split_lcd_held_kept.json; KEPT_SHA=cc8233d3658f6cfaab81dadd5294673dc467ff216bfb95692d9ceb9519613fd7
+echo "$KEPT_SHA  $SPLIT" | sha256sum -c --quiet - || { echo "the kept split is not the locked one (KEPT_SHA; section 7.4)" >&2; exit 2; }
+"$PYTHON" -I -c 'import json, sys; n = len(json.load(open(sys.argv[1]))["probe"]); sys.exit(0 if n == 779 else "kept split: %d probes, not 779" % n)' "$SPLIT"
+case "$LCD_SEED" in 64) L=21;; 65) L=22;; 66) L=23;; *) echo "seed $LCD_SEED is not a T = .5 seed (64-66)" >&2; exit 2;; esac
+test "$LCD_OUT" = "$H/heat05_$LCD_SEED.json" || { echo "LCD_OUT must be $H/heat05_$LCD_SEED.json" >&2; exit 2; }
+M=$H/measure_$L
+test -e $M/done
+$P look --problems $D/nat/lcd.jsonl --split $SPLIT --measured $M --at 0 --heat 0.5 --n 64 --seed $LCD_SEED --out $LCD_OUT
+cd "$(dirname "$LCD_OUT")" && sha256sum "$(basename "$LCD_OUT")" > "$(basename "$LCD_OUT").written_by_${SLURM_JOB_ID}.sha256"

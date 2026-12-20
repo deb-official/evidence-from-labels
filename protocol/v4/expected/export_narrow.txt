@@ -1,0 +1,1 @@
+REFUSED: the scheduler export sacct_held.txt lacks 1 job(s) of jobs_prelock.json (12631583), so it does not cover the study's window: take it with section 7.6's command, sacct -P -D -S 2026-12-10T00:00:00 -E now --format=JobID,JobName,State,Submit,Start,End,Elapsed,AllocTRES,WorkDir,NodeList,ExitCode,Timelimit. Nothing was read.

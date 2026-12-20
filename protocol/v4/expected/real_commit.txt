@@ -1,0 +1,1 @@
+REFUSED: replaced constants, or a skipped commit comparison, are for synthetic sets only (manifest_commit "synthetic"). Nothing was read.

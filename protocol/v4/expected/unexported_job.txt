@@ -1,0 +1,9 @@
+=== protocol v4 reader (its SHA-256 and lcd_c.py's are in lcd_read.log, not in this output: section 7.7) ===
+config lcd_config.json sha256 029c821d3e274647b1445b77ecc52c1ea929d0dba814563ed2ebd0371006f872; manifest lcd_manifest.json sha256 3829ffa84abd98470af768c9b2e38eadb93660fbbb1f8e16f4e0ae33a7ae9b3b, not compared with a commit (a test call)
+VOID (integrity, section 6): a shared input is unusable: held-out job 12720002 is in the submission record and not in the scheduler export
+every test counts as "does not beat"; nothing below is a result
+H1 (look less matched short run): void, does not beat
+H3 (look less shuffled-reward look): void, does not beat
+H2 (look less Llama end share): void, does not beat
+bar (a): void
+bar (b): void

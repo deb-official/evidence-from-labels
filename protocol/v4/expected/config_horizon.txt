@@ -1,0 +1,1 @@
+REFUSED: the config's horizon (200) disagrees with the addendum or the reader (100). Nothing was read.

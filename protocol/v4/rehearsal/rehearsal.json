@@ -1,0 +1,53 @@
+{
+ "split": "split_lcd_reh.json",
+ "dedup": "dedup5.json",
+ "ref": "lcd_ref.json",
+ "runs": {
+  "look": {
+   "seed": 921,
+   "measure": "meas_921",
+   "scores": "look_921.json"
+  },
+  "shuffled": {
+   "seed": 921,
+   "measure": "meas_921_shuf",
+   "scores": "shuffled_921.json"
+  },
+  "random": {
+   "seed": 931,
+   "path": "random_931.json"
+  },
+  "more64": {
+   "seed": 959,
+   "path": "/scratch/saharoy.d/evid/reh/sub/more64_959.json"
+  },
+  "heat05": {
+   "seed": 964,
+   "path": "heat05_964.json"
+  },
+  "heat07": {
+   "seed": 967,
+   "path": "heat07_967.json"
+  },
+  "refshift": {
+   "seed": 921,
+   "path": "refshift_921.json"
+  },
+  "short": {
+   "seed": 951,
+   "path": "short_951"
+  },
+  "whole": {
+   "seed": 971,
+   "path": "whole_971_2updates"
+  },
+  "llama": {
+   "seed": 944,
+   "path": "llama_944_2updates"
+  }
+ },
+ "jobs_prelock": "jobs_prelock_reh.json",
+ "sacct": "sacct_reh.txt",
+ "submissions": "sub/submissions_reh3.jsonl",
+ "note": "format rehearsal on 8 kept development probes, seeds 9xx; more64 is the run submitted through lcd_submit.py"
+}

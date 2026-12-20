@@ -1,0 +1,1 @@
+REFUSED: the config's llama seeds are not 44, 45, 46, fixed in lcd_read.py. Nothing was read.

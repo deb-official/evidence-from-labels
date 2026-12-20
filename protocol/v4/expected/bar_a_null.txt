@@ -1,0 +1,87 @@
+=== protocol v4 reader (its SHA-256 and lcd_c.py's are in lcd_read.log, not in this output: section 7.7) ===
+config lcd_config.json sha256 029c821d3e274647b1445b77ecc52c1ea929d0dba814563ed2ebd0371006f872; manifest lcd_manifest.json sha256 7da78af53b23e2a075c9dee79aa402442234007a0846f4520dcb91250e47fdf1, not compared with a commit (a test call)
+addendum: section 5 step 1; c = 20, c200 = None; n_h = 392, n_v = 150; F30 = 15, F16 = 8; E[m] = 40.464516, and 32.4 at the length check's c = 16, the locked training regime's (section 2: the two seed-1 checks differ in training set and code; run-to-run spread unknown); H = 100; order H1, H3, H2 (rebuilt by lcd_c.py from the checks' files: identical)
+development checks (configurations validated; job ids, states and folders those of jobs_prelock.json): 100-update check job 12714432, 118.0 minutes (scheduler export 118.0)
+jobs (section 6): 42 recorded jobs reconciled by job id with the scheduler export (48 jobs); hand entries (each an attempt; its GPU type not taken from it): none; other projects' jobs submitted after the lock (not named evidence-..., run outside the study's folder; listed, not read): 1: 12720900 mistill-eval
+code and environment (section 7.4; draft 10): every job script, continuations included, checks CODE_SHA 1d76e59b09c85567b8005c553e01a12305c9b89494ac6346e3be43bf96e6eff8 (the SHA-256 of `cd CODE_DIR && find src -type f -name '*.py' -print0 | sort -z | xargs -0 sha256sum | sha256sum`; the scripts are SCRIPTS', so each carries that check), the interpreter, the distribution list and the listings of the model folders it loads; the full content hashes before the runs (job 12720000) and after them (job 12720041) are checked against environment dc706c94cf896c18fd19bc1675bdf09d8d044a5d95e4c31db36a3d3aadb944c1, qwen 0a5277aad77013f53b03690f57b287e2a699ea1b663d14d30753e461befc0cc6, llama d1c4cf1b642b4afbc4f6c43edc0939f3ee1a9c345fc044ee7ba268ff24d2f7ec, code 1d76e59b09c85567b8005c553e01a12305c9b89494ac6346e3be43bf96e6eff8, qwen_listing 9523c81dc2630a949b8410898e5b39aa78a5061ac10bb0309dcb59934895b7cd, llama_listing 6e0929599190c4b97a50730a2a36fd058d953346cae46689792ee65e25f2293d
+aggregate training effects (mean greedy pass over the n_h kept probes, update 0 -> H = 100): Qwen outcome run (3 seeds) 0.003 -> 0.111; Llama end share (3 seeds) 0.000 -> 0.995; whole Qwen run, 64 replies at H (3 seeds) 0.000 -> 0.995
+answered share at H = 100 of the outcome's greedy replies over the n_h = 392 kept probes, by seed (a report, not a test; section 2: the outcome is read at 1,024 tokens, so on LeetCode "fixed" partly means "fits in 1,024 tokens"): seed 41 1.000; seed 42 1.000; seed 43 1.000
+held-out probes 396; kept by deduplication n_h = 392
+analysis population: kept probes less those whose update-0 greedy reply passes in two or more outcome seeds
+excluded e = 2; n = 390; solved m = 20; family clusters 390 (20 holding a solved probe)
+ROC areas (ties half; tie share of solved-unsolved pairs) per seed; the mean over seeds; the seed spread:
+  look: 21: 1.000 (ties 0.000) | 22: 1.000 (ties 0.000) | 23: 1.000 (ties 0.000) | mean 1.000; spread 0.000
+  matched short run: 51: 0.500 (ties 1.000) | 52: 0.500 (ties 1.000) | 53: 0.500 (ties 1.000) | mean 0.500; spread 0.000
+  shuffled-reward look: 21: 0.500 (ties 1.000) | 22: 0.500 (ties 1.000) | 23: 0.500 (ties 1.000) | mean 0.500; spread 0.000
+  Llama end share: 44: 0.500 (ties 1.000) | 45: 0.500 (ties 1.000) | 46: 0.500 (ties 1.000) | mean 0.500; spread 0.000
+  64 more starting replies: 61: 0.500 (ties 1.000) | 62: 0.500 (ties 1.000) | 63: 0.500 (ties 1.000) | mean 0.500; spread 0.000
+  T = .5: 64: 0.500 (ties 1.000) | 65: 0.500 (ties 1.000) | 66: 0.500 (ties 1.000) | mean 0.500; spread 0.000
+  T = .7: 67: 0.500 (ties 1.000) | 68: 0.500 (ties 1.000) | 69: 0.500 (ties 1.000) | mean 0.500; spread 0.000
+  random direction: 31: 0.500 (ties 1.000) | 32: 0.500 (ties 1.000) | 33: 0.500 (ties 1.000) | mean 0.500; spread 0.000
+  reference shift: 21: 0.500 (ties 1.000) | 22: 0.500 (ties 1.000) | 23: 0.500 (ties 1.000) | mean 0.500; spread 0.000
+  end-only short run (64 replies at update 16): 51: 0.500 (ties 1.000) | 52: 0.500 (ties 1.000) | 53: 0.500 (ties 1.000) | mean 0.500; spread 0.000
+  whole Qwen run, 64 replies at H: 71: 0.500 (ties 1.000) | 72: 0.500 (ties 1.000) | 73: 0.500 (ties 1.000) | mean 0.500; spread 0.000
+  whole Qwen run, greedy pass at H: 71: 0.500 (ties 1.000) | 72: 0.500 (ties 1.000) | 73: 0.500 (ties 1.000) | mean 0.500; spread 0.000
+  look, mark 16 alone [exploratory]: 21: 1.000 (ties 0.000) | 22: 1.000 (ties 0.000) | 23: 1.000 (ties 0.000) | mean 1.000; spread 0.000
+  short run, update 16 alone (16 replies) [exploratory]: 51: 0.500 (ties 1.000) | 52: 0.500 (ties 1.000) | 53: 0.500 (ties 1.000) | mean 0.500; spread 0.000
+  Llama greedy pass at H [exploratory]: 44: 0.500 (ties 1.000) | 45: 0.500 (ties 1.000) | 46: 0.500 (ties 1.000) | mean 0.500; spread 0.000
+  answered share of 64 starting replies [exploratory]: 61: 0.500 (ties 1.000) | 62: 0.500 (ties 1.000) | 63: 0.500 (ties 1.000) | mean 0.500; spread 0.000
+  reference log-prob at mark 0 [exploratory]: 21: 0.500 (ties 1.000) | 22: 0.500 (ties 1.000) | 23: 0.500 (ties 1.000) | mean 0.500; spread 0.000
+test (decides Beats and Loses): one-sided paired permutation test, 4000 permutations, seed 1; each family's look and rival scores, all seeds together, swapped with probability 1/2; statistic the difference of seed-mean areas; Beats if p (look better) is below its level, Loses if p (rival better) is; the level is 0.025, except for the tests after H1 in the order (Holm's step-down at 0.025 for their family); scores enter as within-seed mid-ranks against: reference shift; every other rival on raw scores
+interval (reported; decides Matches and Not worse by more than .05): stratified family-cluster percentile bootstrap, 4000 draws, seed 0; 95% = the 2.5th to 97.5th percentile; m = 20, n = 390; its coverage of 0 under section 7.1's null at the planned design (n = 760, m = 53; 1,000 sets, about +-.016), not at this m and n: 0.930 (nominal .95)
+  look mean area 1.000, interval 1.000 to 1.000, width 0.000
+primary tests (H1 a gate, one-sided at 0.025 in each direction; if it beats, H3 and H2 by Holm's step-down at 0.025 for the family, in each direction; a test after H1 is confirmatory only if H1 beats)
+H1 (look less matched short run): Beats; difference +0.500, interval +0.500 to +0.500; permutation p 0.0002 (look better), 1.0000 (rival better) [the outcome read at 1,024 tokens (section 2); its answered share at H by seed: seed 41 1.000; seed 42 1.000; seed 43 1.000]
+   wording: Abstract: before any weight update, the look ranks held-out never-right problems (deduplicated; failed by the starting greedy reply) by whether GRPO training on the problems the model sometimes solves (1,754, plus 4 never solved and mostly unanswered) fixes them (a greedy reply passing within 1,024 tokens), better than a short training run of the same model that spends the same replies.
+H3 (look less shuffled-reward look): Beats; difference +0.500, interval +0.500 to +0.500; permutation p 0.0002 (look better), 1.0000 (rival better); Holm's levels 0.0125 (look better), 0.0125 (rival better) [the outcome read at 1,024 tokens (section 2); its answered share at H by seed: seed 41 1.000; seed 42 1.000; seed 43 1.000]
+   wording: The ranking depends on which replies the reward pays: more than sharpening.
+H2 (look less Llama end share): Beats; difference +0.500, interval +0.500 to +0.500; permutation p 0.0002 (look better), 1.0000 (rival better); Holm's levels 0.0250 (look better), not reached (rival better) [the outcome read at 1,024 tokens (section 2); its answered share at H by seed: seed 41 1.000; seed 42 1.000; seed 43 1.000]
+   wording: Better than a finished Llama-3.1-8B-Instruct run with Qwen's settings, at a measured cost ratio of 1.76 (Llama's whole run over the whole look, syngpu by constraint syngpu@80g).
+secondary bars (outside the order; all must hold):
+bar (a): not applied (not confirmed before the lock)
+bar (b): look less 64 more starting replies: Beats; difference +0.500, interval +0.500 to +0.500; permutation p 0.0002 (look better), 1.0000 (rival better) -> beaten
+bar (b): look less T = .5: Beats; difference +0.500, interval +0.500 to +0.500; permutation p 0.0002 (look better), 1.0000 (rival better) -> beaten
+bar (b): look less T = .7: Beats; difference +0.500, interval +0.500 to +0.500; permutation p 0.0002 (look better), 1.0000 (rival better) -> beaten
+bar (b): look less random direction: Beats; difference +0.500, interval +0.500 to +0.500; permutation p 0.0002 (look better), 1.0000 (rival better) -> beaten
+bar (b): look less reference shift: Beats; difference +0.500, interval +0.500 to +0.500; permutation p 0.0002 (look better), 1.0000 (rival better) -> beaten
+bar (b): look less end-only short run (64 replies at update 16): Beats; difference +0.500, interval +0.500 to +0.500; permutation p 0.0002 (look better), 1.0000 (rival better) -> beaten
+   bars (a) and (b) hold: no override
+reported rival, outside the order (section 4):
+  look less whole Qwen run, 64 replies at H: Beats; difference +0.500, interval +0.500 to +0.500; permutation p 0.0002 (look better), 1.0000 (rival better)
+  look less whole Qwen run, greedy pass at H: Beats; difference +0.500, interval +0.500 to +0.500; permutation p 0.0002 (look better), 1.0000 (rival better)
+   wording: the look also ranks better than an independent whole training run read at H by 64 replies a probe.
+costs (measured minutes a seed on syngpu by constraint syngpu@80g on nodes synnode1, synnode2, each part's completed job and its continuations summed; seeds counted): Qwen outcome run 120.0 (3 seeds); whole Qwen run, 64 replies at H 270.0 (3 seeds); Llama end share 300.0 (3 seeds); matched short run 280.0 (3 seeds); look 170.0 (3 seeds); shuffled-reward look 170.0 (3 seeds); random direction 150.0 (3 seeds); 64 more starting replies 150.0 (3 seeds); T = .5 150.0 (3 seeds); T = .7 150.0 (3 seeds); reference shift 7.0 (3 seeds)
+  a part cut off at its time limit continues in its next job, so its completed job and those continuations are its cost (section 3; draft 10, round 7 C's S1); failed attempts are listed apart: none
+  ratios: llama/look 1.76; look/whole 0.63; look/outcome 1.42
+exploratory (section 9; no claim rests on these):
+  look mark 16 alone 1.000; short run update 16 alone (16 replies) 0.500; end-only short run (64 at update 16) 0.500
+  Llama greedy pass at H as a score 0.500; answered share of 64 starting replies 0.500; reference log-prob at mark 0 0.500
+  outcome seed 41 alone (greedy pass at H, analysed probes): look 0.606
+  outcome seed 42 alone (greedy pass at H, analysed probes): look 1.000
+  outcome seed 43 alone (greedy pass at H, analysed probes): look 0.987
+  per-seed transfer outcome (fails at 0 and passes at H in the same seed, in two seeds), all kept probes: 20 of 392; look 1.000
+  outcome including update-0 passes, all kept probes: 22 of 392 solved; look 0.909
+  difficulty Easy: n 130, m 7; look 1.000
+  difficulty Hard: n 130, m 7; look 1.000
+  difficulty Medium: n 130, m 6; look 1.000
+  earlier half by date: n 195, m 10; look 1.000
+  later half by date: n 195, m 10; look 1.000
+  fifth 1 of reference log-prob at mark 0: n 78, m 20; look 1.000
+  fifth 2 of reference log-prob at mark 0: n 78, m 0; look n/a
+  fifth 3 of reference log-prob at mark 0: n 78, m 0; look n/a
+  fifth 4 of reference log-prob at mark 0: n 78, m 0; look n/a
+  fifth 5 of reference log-prob at mark 0: n 78, m 0; look n/a
+  H1, probe level (families ignored in the test and the interval): Beats; difference +0.500, interval +0.500 to +0.500; permutation p 0.0002 (look better), 1.0000 (rival better)
+  H3, probe level (families ignored in the test and the interval): Beats; difference +0.500, interval +0.500 to +0.500; permutation p 0.0002 (look better), 1.0000 (rival better)
+  H2, probe level (families ignored in the test and the interval): Beats; difference +0.500, interval +0.500 to +0.500; permutation p 0.0002 (look better), 1.0000 (rival better)
+  H1, statement-similarity top decile dropped (n 351, m 18): Beats; difference +0.500, interval +0.500 to +0.500; permutation p 0.0002 (look better), 1.0000 (rival better)
+  H3, statement-similarity top decile dropped (n 351, m 18): Beats; difference +0.500, interval +0.500 to +0.500; permutation p 0.0002 (look better), 1.0000 (rival better)
+  H2, statement-similarity top decile dropped (n 351, m 18): Beats; difference +0.500, interval +0.500 to +0.500; permutation p 0.0002 (look better), 1.0000 (rival better)
+  H1, held-out probes linked to a development probe (family key or token sequence) dropped (n 370, m 19): Beats; difference +0.500, interval +0.500 to +0.500; permutation p 0.0002 (look better), 1.0000 (rival better)
+  H3, held-out probes linked to a development probe (family key or token sequence) dropped (n 370, m 19): Beats; difference +0.500, interval +0.500 to +0.500; permutation p 0.0002 (look better), 1.0000 (rival better)
+  H2, held-out probes linked to a development probe (family key or token sequence) dropped (n 370, m 19): Beats; difference +0.500, interval +0.500 to +0.500; permutation p 0.0002 (look better), 1.0000 (rival better)
+  cross-validated logistic area (5 folds x 20), 64 starting replies + Llama: 0.360; with the look 1.000
+  cross-validated logistic area (5 folds x 20), 64 starting replies + reference shift: 0.360; with the look 1.000
+  shuffled pairs: share of updates whose sampled replies' hashes agree with the look's, by seed: 1.000, 1.000, 1.000
+  rescoring (section 7.5; reported only, the readings use the in-run scores) agrees with the in-run scores on 999 of 1000 replies (0.9990); runs not done when it ran, so not rescored (draft 10): none
+  not run: mean token entropy and error types (numeric.py's files record neither); mark 1; Llama forecasting its own outcome; MBPP split 1; the mechanism reads; any use in training

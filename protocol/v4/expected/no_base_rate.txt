@@ -1,0 +1,9 @@
+=== protocol v4 reader (its SHA-256 and lcd_c.py's are in lcd_read.log, not in this output: section 7.7) ===
+config lcd_config.json sha256 029c821d3e274647b1445b77ecc52c1ea929d0dba814563ed2ebd0371006f872; manifest lcd_manifest.json sha256 3ca7312e36ce9fea9e59a5aa32e55306a65e889577d0f81435bc2eef65e15824, not compared with a commit (a test call)
+VOID (integrity, section 6): a shared input is unusable: jobs_prelock: no job has the role base-rate; jobs_prelock.json is not --prelock's output for the locked spec and export (section 7.6): it differs from the list --prelock builds from prelock_spec.json and sacct_lock.txt
+every test counts as "does not beat"; nothing below is a result
+H1 (look less matched short run): void, does not beat
+H3 (look less shuffled-reward look): void, does not beat
+H2 (look less Llama end share): void, does not beat
+bar (a): void
+bar (b): void

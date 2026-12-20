@@ -1,0 +1,1 @@
+REFUSED: the reader is not locked: LOCKED['held_split'], LOCKED['dedup'], LOCKED['jobs_prelock'], LOCKED['lcd_c'], LOCKED['lcd_ref'], CODE_SHA, GPU, GPU_CONSTRAINT, MEASURED_FILE, COVERAGE, RESCORE_SHA still read PENDING. Nothing was read.

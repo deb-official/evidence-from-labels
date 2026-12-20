@@ -1,0 +1,96 @@
+{
+ "manifest": "lcd_manifest.json",
+ "manifest_commit": "command line",
+ "held_split": "split_lcd_held.json",
+ "kept_split": "split_lcd_held_kept.json",
+ "dedup": "dedup_lcd.json",
+ "addendum": "lcd_addendum.json",
+ "jobs_prelock": "jobs_prelock.json",
+ "prelock_spec": "prelock_spec.json",
+ "prelock_sacct": "sacct_prelock.txt",
+ "submissions": "submissions.jsonl",
+ "sacct": "sacct_held.txt",
+ "ref": "lcd_ref.json",
+ "lock_bundle": "lcd_lock.json",
+ "timestamp": null,
+ "rescore": null,
+ "hashes": {
+  "before": "hashes_before/hashes.txt",
+  "after": "hashes_after/hashes.txt"
+ },
+ "check100": "/scratch/saharoy.d/evid/nat/train_lcd_dev_s1",
+ "check200": "/scratch/saharoy.d/evid/nat/train_lcd_dev_s1_200",
+ "outcome": {
+  "41": "outcome_41",
+  "42": "outcome_42",
+  "43": "outcome_43"
+ },
+ "look": {
+  "21": {
+   "measure": "measure_21",
+   "scores": "look_21.json"
+  },
+  "22": {
+   "measure": "measure_22",
+   "scores": "look_22.json"
+  },
+  "23": {
+   "measure": "measure_23",
+   "scores": "look_23.json"
+  }
+ },
+ "shuffled": {
+  "21": {
+   "measure": "measure_shuf_21",
+   "scores": "shuffled_21.json"
+  },
+  "22": {
+   "measure": "measure_shuf_22",
+   "scores": "shuffled_22.json"
+  },
+  "23": {
+   "measure": "measure_shuf_23",
+   "scores": "shuffled_23.json"
+  }
+ },
+ "short": {
+  "51": "short_51",
+  "52": "short_52",
+  "53": "short_53"
+ },
+ "random": {
+  "31": "random_31.json",
+  "32": "random_32.json",
+  "33": "random_33.json"
+ },
+ "more64": {
+  "61": "more64_61.json",
+  "62": "more64_62.json",
+  "63": "more64_63.json"
+ },
+ "heat05": {
+  "64": "heat05_64.json",
+  "65": "heat05_65.json",
+  "66": "heat05_66.json"
+ },
+ "heat07": {
+  "67": "heat07_67.json",
+  "68": "heat07_68.json",
+  "69": "heat07_69.json"
+ },
+ "llama": {
+  "44": "llama_44",
+  "45": "llama_45",
+  "46": "llama_46"
+ },
+ "whole": {
+  "71": "whole_71",
+  "72": "whole_72",
+  "73": "whole_73"
+ },
+ "refshift": {
+  "21": "refshift_21.json",
+  "22": "refshift_22.json",
+  "23": "refshift_23.json"
+ }
+}

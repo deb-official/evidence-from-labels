@@ -1,0 +1,46 @@
+{
+ "sacct": "sacct_prelock.txt",
+ "lock": "2026-12-20T00:40:38-05:00",
+ "roles": {
+  "base-rate": {
+   "job": "12711767",
+   "out": "/scratch/saharoy.d/evid/nat/rates_lcd_4b_1024.json"
+  },
+  "check100": {
+   "job": "12714432",
+   "out": "/scratch/saharoy.d/evid/nat/train_lcd_dev_s1"
+  },
+  "check200": {
+   "job": "12716272",
+   "out": "/scratch/saharoy.d/evid/nat/train_lcd_dev_s1_200"
+  }
+ },
+ "probes": {
+  "12709498": "development",
+  "12711224": "development",
+  "12711569": "development",
+  "12719041": "development",
+  "12719042": "development",
+  "12719043": "development",
+  "12721558": "development",
+  "12722052": "development",
+  "12722274": "development",
+  "12722329": "development",
+  "12722330": "development",
+  "12722391": "development",
+  "12723690": "development",
+  "12723714": "development",
+  "12723722": "development",
+  "12723731": "development",
+  "12723889": "development",
+  "12726784": "development",
+  "12729023": "development",
+  "12730069": "development",
+  "12733050": "development",
+  "12733541": "development",
+  "12734133": "development",
+  "12735638": "development",
+  "12735785": "development"
+ },
+ "note": "protocol v4 lock (draft 12): export taken at the lock, after every pre-lock study job is final (the held arrays excepted); the rehearsals' jobs, draft 11's hashes job 12737303 (no probes) included"
+}
