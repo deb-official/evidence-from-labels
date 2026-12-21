@@ -48,3 +48,12 @@
   (/scratch/saharoy.d/evid/cache/hf) holds no token either, and lcd_submit.py passes jobs only LCD_SEED, LCD_OUT and
   PYTHON, so EVIDENCE_MODELS (models.resolve's local-copy route) never reaches a job on either machine. The whole
   runs (Qwen, a public repository, already in that cache) are not affected.
+- 2026-12-21 12:42 EST: with the author's go ("Yes you can copy the hf tokens"), the token file from Explorer's
+  ~/.cache/huggingface was copied to the box's HF_HOME (/scratch/saharoy.d/evid/cache/hf/token, mode 600), Explorer to
+  the box directly, checked by checksum and never displayed; it is deleted before the box is ended. A check outside
+  Slurm with the Llama job's settings (PATH, LC_ALL, PYTHONPATH, HF_HOME, XDG_CACHE_HOME; the locked interpreter;
+  models.resolve) fetched the pinned revision 0e9e39f2 into that HF_HOME. Every file it fetched equals the checked
+  local copy by SHA-256 (config.json, generation_config.json, the four safetensors, model.safetensors.index.json,
+  special_tokens_map.json, tokenizer.json, tokenizer_config.json), except original/params.json, which the local copy
+  lacks and the model's loading does not read.
+- 2026-12-21 12:45 EST: llama 44-46 resubmitted through lcd_submit.py (60000023-60000025): the last attempt of each part.
