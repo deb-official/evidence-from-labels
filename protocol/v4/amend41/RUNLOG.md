@@ -39,3 +39,12 @@
   locked script's OUT check (it takes only hashes_before or hashes_after); nothing was hashed.
 - 2026-12-21 11:51 EST: hand check, outside Slurm, with hashes_run.sbatch's own method for its llama line: the box's
   Llama content hash is c4666171a7f1b09624ae0a748a03a119424f3ee6a20d3239c338c6d54c4d1f6f, equal to the locked llama.
+- 2026-12-21 12:02 EST: amendment 4.2 fixed at 12:00:41 (a1d6f23, lcd_amend42.json 654b7b3); pushed with the author's
+  go at 12:02. Submitted on the box through lcd_submit.py: llama 44-46 (60000017-60000019), whole 71-72
+  (60000020-60000021). The three Llama jobs FAILED in 0:06 each (12:02:21-12:02:39), before any update: the locked
+  code (models.resolve) fetches Llama-3.1-8B-Instruct from the Hub at the pinned revision 0e9e39f2 into
+  HF_HOME=/scratch/$USER/evid/cache/hf, the gated repository refused it (401), and no token is in that HF_HOME. Each
+  is an attempt (section 6): each Llama part has one attempt left. The same holds on Explorer: its HF_HOME
+  (/scratch/saharoy.d/evid/cache/hf) holds no token either, and lcd_submit.py passes jobs only LCD_SEED, LCD_OUT and
+  PYTHON, so EVIDENCE_MODELS (models.resolve's local-copy route) never reaches a job on either machine. The whole
+  runs (Qwen, a public repository, already in that cache) are not affected.
