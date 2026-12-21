@@ -1,0 +1,428 @@
+--- /Users/debjyotisaharoy/research/code/worktrees/evidence-wt-lock-v4/protocol/v4/amend41/lcd_read.py	2026-12-21 00:23:20
++++ lcd_read.py	2026-12-21 11:51:57
+@@ -323,6 +323,11 @@
+ LAMBDA_NODE = "lam1"
+ LAMBDA_HASHES = ("environment", "qwen", "code", "qwen_listing")
+ LAMBDA_KEYS = ("submissions", "sacct", "hashes", "amendment")
++# Amendment 4.2 (Mon 2026-12-21; PROTOCOL.md section 7.9): Llama's and the whole run's parts may run on the box too,
++# once the box holds the Llama folder. The "lambda" entry then has "amendment42" (lcd_amend42.json). With it the box's
++# hashes job after its runs is held to all of HASHES (llama lines included); its job before them (it ran when the box
++# held no Llama folder) stays held to LAMBDA_HASHES. Without "amendment42" the reader is 4.1's, output for output.
++LAMBDA42_METHODS = ("llama", "whole")
+ HASH_JOBS = ("before", "after")  # the config's "hashes": {"before": hashes.txt path, "after": ...} (draft 10)
+ DECISION_KEYS = {"horizon", "order", "bar_a", "seeds"}
+ ROLES = ("base-rate", "check100", "check200")
+@@ -1300,7 +1305,7 @@
+     return got
+ 
+ 
+-def hashes_check(jobs, C, K, load, MAN, root=".", lam=None, extra=()):
++def hashes_check(jobs, C, K, load, MAN, root=".", lam=None, extra=(), a42=None):
+     """Section 7.4's full content hashes (draft 10; FACTS10.md section 3): two jobs of jobs/hashes_run.sbatch, each
+     with one COMPLETED job, the last for its output folder (the folder of the config's hashes path), at most ATTEMPTS
+     jobs there (draft 11: the earlier docstring also claimed an overlap check, which this function does not make; round 8 K's nit). The "before" one ended before the first Submit of any other recorded
+@@ -1311,7 +1316,9 @@
+     run ended). With lam (the config's "lambda" entry), the Lambda box's own pair instead: jobs are its record's;
+     each is taken by its recorded folder's name (hashes_before, hashes_after: on the box both lie at the study's
+     usual paths), its files are read from lam's copies, and only LAMBDA_HASHES are held to K's (the box holds no
+-    Llama folder, so its llama lines are not read)."""
++    Llama folder, so its llama lines are not read).
++    Amendment 4.2: a42, its "locked" time, with lam: the box's "after" job is then held to all of K's hashes (the box
++    holds the Llama folder from 4.2 on); its "before" job stays held to LAMBDA_HASHES."""
+     voids = []
+     others = [j for j in jobs if j["method"] != "hashes"] + list(extra)
+     paths = C["hashes"] if lam is None else lam["hashes"]
+@@ -1328,7 +1335,9 @@
+             mine = sorted((j for j in jobs if j["method"] == "hashes" and resolve(j["out"], root) == at),
+                           key=lambda j: j["_t"])
+         else:
+-            w = f"the Lambda box's full content hashes {key} its runs ({p}; amendment 4.1)"
++            w = (f"the Lambda box's full content hashes {key} its runs ({p}; amendment "
++                 + ("4.1" if a42 is None or key == "before" else "4.1, held to all of HASHES under amendment 4.2")
++                 + ")")
+             mine = sorted((j for j in jobs if j["method"] == "hashes"
+                            and posixpath.basename(posixpath.normpath(j["out"])) == f"hashes_{key}"),
+                           key=lambda j: j["_t"])
+@@ -1354,7 +1363,9 @@
+             listed = written_list(load(lp), lp)
+             need(listed.get(posixpath.basename(p)) == MAN.get(p),
+                  f"{p} is not in the list of files job {j['job']} wrote ({lp}), or has another SHA-256 there")
+-            bad = [f"{k} {got[k]}, locked {v}" for k, v in want.items() if got.get(k) != v]
++            full = a42 is not None and key == "after"
++            bad = [f"{k} {got[k]}, locked {v}" for k, v in (K["hashes"] if full else want).items()
++                   if got.get(k) != v]
+             need(not bad, f"{p} differs from the locked values: " + "; ".join(bad))
+         except (Bad, Unlisted) as e:
+             voids.append(f"{w}: {e}")
+@@ -1634,12 +1645,14 @@
+         raise Refuse("the config's seeds disagree with those fixed in lcd_read.py")
+     lam = C.get("lambda")
+     if lam is not None:  # amendment 4.1
+-        if not isinstance(lam, dict) or set(lam) != set(LAMBDA_KEYS):
++        if not isinstance(lam, dict) or set(lam) not in (set(LAMBDA_KEYS), set(LAMBDA_KEYS) | {"amendment42"}):
+             raise Refuse('the config\'s "lambda" is not {"submissions", "sacct", "hashes", "amendment"} '
+-                         "(amendment 4.1)")
+-        for k in ("submissions", "sacct", "amendment"):
++                         "(amendment 4.1)" + (', with "amendment42" (amendment 4.2)'
++                                              if isinstance(lam, dict) and "amendment42" in lam else ""))
++        a42 = "amendment42" in lam
++        for k in ("submissions", "sacct", "amendment") + (("amendment42",) if a42 else ()):
+             if not isinstance(lam[k], str) or not lam[k]:
+-                raise Refuse(f"the config's lambda {k} is not a path (amendment 4.1)")
++                raise Refuse(f"the config's lambda {k} is not a path (amendment {'4.2' if k == 'amendment42' else '4.1'})")
+         h = lam["hashes"]
+         if not isinstance(h, dict) or set(h) != set(HASH_JOBS) or not all(isinstance(v, str) and v for v in h.values()):
+             raise Refuse('the config\'s lambda hashes are not {"before": path, "after": path} (amendment 4.1)')
+@@ -1856,19 +1869,29 @@
+                                   "amendment 4.1)")
+             clash = sorted(set(lsubs) & set(subs))
+             need(not clash, "job ids in both submission records: " + ", ".join(clash) + " (amendment 4.1: the box's "
+-                            "ids start at 90000000)")
++                            "ids start at its FirstJobId, 60000000)")
+             lrows = sacct_rows(load(lam["sacct"]), lam["sacct"])
+             ljobs, lothers = held_jobs(lsubs, lrows, lock, set(), None,
+                                        bind={"scripts": K["scripts"], "code_dir": K["code_dir"]})
+             amend = load(lam["amendment"])
+             need(isinstance(amend, dict), "the amendment record is not an object")
+             alock = when(amend.get("locked"), "amendment: locked")
++            alock42 = None
++            if "amendment42" in lam:  # amendment 4.2
++                amend42 = load(lam["amendment42"])
++                need(isinstance(amend42, dict), "amendment 4.2's record is not an object")
++                alock42 = when(amend42.get("locked"), "amendment 4.2: locked")
++                need(alock42 > alock, "amendment 4.2 was fixed before amendment 4.1")
+             node = K.get("lambda_node", LAMBDA_NODE)
+             lrun = [j for j in ljobs if j["method"] != "hashes"]
++            moved = LAMBDA_METHODS + (LAMBDA42_METHODS if alock42 is not None else ())
+             for j in ljobs:
+-                if j["method"] not in LAMBDA_METHODS + ("hashes",):
+-                    voids.append(f"Lambda job {j['job']} ran {j['method']} seed {j['seed']}, which amendment 4.1 "
+-                                 "keeps on Explorer")
++                if j["method"] not in moved + ("hashes",):
++                    voids.append(f"Lambda job {j['job']} ran {j['method']} seed {j['seed']}, which amendment "
++                                 f"{'4.2' if alock42 is not None else '4.1'} keeps on Explorer")
++                if alock42 is not None and j["method"] in LAMBDA42_METHODS and j["_t"] < alock42:
++                    voids.append(f"Lambda job {j['job']} ({j['method']} seed {j['seed']}) was submitted "
++                                 f"{j['_t'].isoformat()}, before amendment 4.2 was fixed ({alock42.isoformat()})")
+                 if j["_t"] < alock:
+                     voids.append(f"Lambda job {j['job']} was submitted {j['_t'].isoformat()}, before amendment 4.1 "
+                                  f"was fixed ({alock.isoformat()})")
+@@ -1880,23 +1903,50 @@
+                        and float(j["minutes"]) > 0]
+                 if ran:
+                     voids.append(f"{key[0]} seed {key[1]}, {key[2]}: run on the Lambda box and on Explorer (job "
+-                                 + ", ".join(ran) + "); amendment 4.1 moves a part only if no Explorer job of it "
+-                                 "started")
++                                 + ", ".join(ran) + "); amendment "
++                                 + ("4.2" if key[0] in LAMBDA42_METHODS else "4.1")
++                                 + " moves a part only if no Explorer job of it started")
+             voids += hashes_check(hjobs, C, K, load, MAN, root, extra=lrun)
+-            voids += hashes_check(ljobs, C, K, load, MAN, root, lam=lam)
++            voids += hashes_check(ljobs, C, K, load, MAN, root, lam=lam, a42=alock42)
+             lz = {k: [j["job"] for j in ljobs if j["method"] == "hashes" and j["state"] == "COMPLETED"
+                       and posixpath.basename(posixpath.normpath(j["out"])) == f"hashes_{k}"] for k in HASH_JOBS}
+-            lam_rep = (f"Lambda box (amendment 4.1, fixed {alock.isoformat()}): {len(lsubs)} recorded jobs reconciled "
+-                       f"by job id with its scheduler export ({len(lrows)} jobs), on node {node}: "
+-                       + (", ".join(f"{m} {len([j for j in lrun if j['method'] == m])}" for m in LAMBDA_METHODS))
+-                       + " jobs; its own full content hashes before its runs (job "
+-                       + (", ".join(lz["before"]) or "none") + ") and after them (job "
+-                       + (", ".join(lz["after"]) or "none") + ") checked against " + ", ".join(LAMBDA_HASHES)
+-                       + " (the box holds no Llama folder; its llama lines are not read); its jobs' minutes are "
+-                       f"never counted in a cost on {gpu_name(K)}: in the costs line below, a moved part's figure "
+-                       f"over all completed seeds, any GPU type, is its minutes on {node}, an A100 80GB SXM4 on "
+-                       f"Lambda, and enters no ratio; other jobs on the box (listed, not "
+-                       f"read): {len(lothers)}" + (": " + ", ".join(f"{j} {n}" for j, n in lothers) if lothers else ""))
++            hz_jobs = [j for j in ljobs if j["method"] == "hashes"
++                       and posixpath.basename(posixpath.normpath(j["out"])) in tuple(f"hashes_{k}" for k in HASH_JOBS)]
++            if alock42 is None:
++                lam_rep = (f"Lambda box (amendment 4.1, fixed {alock.isoformat()}): {len(lsubs)} recorded jobs "
++                           f"reconciled by job id with its scheduler export ({len(lrows)} jobs), on node {node}: "
++                           + (", ".join(f"{m} {len([j for j in lrun if j['method'] == m])}" for m in LAMBDA_METHODS))
++                           + " jobs; its own full content hashes before its runs (job "
++                           + (", ".join(lz["before"]) or "none") + ") and after them (job "
++                           + (", ".join(lz["after"]) or "none") + ") checked against " + ", ".join(LAMBDA_HASHES)
++                           + " (the box holds no Llama folder; its llama lines are not read); its jobs' minutes are "
++                           f"never counted in a cost on {gpu_name(K)}: in the costs line below, a moved part's figure "
++                           f"over all completed seeds, any GPU type, is its minutes on {node}, an A100 80GB SXM4 on "
++                           f"Lambda, and enters no ratio; other jobs on the box (listed, not "
++                           f"read): {len(lothers)}"
++                           + (": " + ", ".join(f"{j} {n}" for j, n in lothers) if lothers else ""))
++            else:
++                refused = [j for j in ljobs if j["method"] == "hashes" and j not in hz_jobs]
++                lam_rep = (f"Lambda box (amendment 4.1, fixed {alock.isoformat()}; amendment 4.2, fixed "
++                           f"{alock42.isoformat()}): {len(lsubs)} recorded jobs reconciled by job id with its "
++                           f"scheduler export ({len(lrows)} jobs), on node {node}: "
++                           + (", ".join(f"{m} {len([j for j in lrun if j['method'] == m])}"
++                                        for m in LAMBDA_METHODS + LAMBDA42_METHODS))
++                           + " jobs; its own full content hashes before its runs (job "
++                           + (", ".join(lz["before"]) or "none") + ", checked against " + ", ".join(LAMBDA_HASHES)
++                           + ": the box then held no Llama folder, so its llama lines are not read) and after them "
++                           "(job " + (", ".join(lz["after"]) or "none") + ", checked against all of HASHES: the box "
++                           "holds the Llama folder from amendment 4.2 on); hashes jobs refused by the locked script "
++                           "(another output folder; no time; neither check): "
++                           + (", ".join(f"{j['job']} {j['state']} {float(j['minutes']):.0f} minutes, "
++                                        f"{posixpath.basename(posixpath.normpath(j['out']))}" for j in refused)
++                              or "none")
++                           + f"; its jobs' minutes are never counted in a cost on {gpu_name(K)}: in the costs line "
++                           "below, a moved part's figure over all completed seeds, any GPU type, is its minutes on "
++                           f"{node}, an A100 80GB SXM4 on Lambda, and enters no ratio, so with Llama's and the whole "
++                           "run's parts moved (amendment 4.2) the llama/look and look/whole ratios are not measured; "
++                           f"other jobs on the box (listed, not read): {len(lothers)}"
++                           + (": " + ", ".join(f"{j} {n}" for j, n in lothers) if lothers else ""))
+             hjobs = hjobs + lrun
+         dec, rep_c = addendum_check(load(C["addendum"]), C, MAN, roles, where)
+     except (Bad, Unlisted) as e:
+@@ -2229,8 +2279,12 @@
+     res["failed_jobs"] = [j["job"] for _, _, j in failed_jobs]
+     res["cost_any_gpu"] = anyg
+     llr = res["cost"]["llama/look"]
++    # amendment 4.2: Llama's and the whole run's parts on the box, whose minutes enter no ratio
++    moved42 = isinstance(C.get("lambda"), dict) and "amendment42" in C["lambda"]
+     costword = (f", at a measured cost ratio of {llr:.2f} (Llama's whole run over the whole look, {gpu_name(K)})"
+-                if llr is not None else "; no cost ratio is stated (not measured on one GPU type)")
++                if llr is not None else
++                "; no cost ratio is stated (Llama's runs were on the Lambda box, whose minutes enter no ratio; "
++                "amendment 4.2)" if moved42 else "; no cost ratio is stated (not measured on one GPU type)")
+ 
+     def minutes(k):
+         return "not measured" if mins[k][0] is None else f"{mins[k][0]:.1f}"
+@@ -2245,7 +2299,8 @@
+         if rd == "Not shown to differ":
+             return '"Not shown to match a finished run of another family."'
+         if llr is None:
+-            return '"Worse"; no cost claim (not measured on one GPU type).'
++            return ('"Worse"; no cost claim (Llama\'s runs were on the Lambda box, whose minutes enter no ratio; '
++                    'amendment 4.2).' if moved42 else '"Worse"; no cost claim (not measured on one GPU type).')
+         return '"Cheaper but worse."' if llr > 1 else f'"Worse, and not cheaper" (measured cost ratio {llr:.2f}).'
+ 
+     # primary tests: H1 a gate; the tests after it in the order by Holm's step-down, in each direction
+@@ -2332,6 +2387,11 @@
+     if rep["whole"]["reading"] == "Beats":
+         L.append(f"   wording{tag}: the look also ranks better than an independent whole training run read at H by 64 "
+                  "replies a probe.")
++    elif moved42 and mins["whole"][0] is None:  # amendment 4.2: the whole run's minutes are on the box
++        L.append(f"   wording{tag}: the abstract states that the look is not shown to beat an independent whole "
++                 f"training run read at H by 64 replies a probe, beside the look's measured cost, {minutes('look')} "
++                 f"minutes a seed on {gpu_name(K)}; the whole run's minutes are on the Lambda box and enter no "
++                 "cost (amendment 4.2).")
+     else:
+         L.append(f"   wording{tag}: the abstract states that the look is not shown to beat an independent whole "
+                  f"training run read at H by 64 replies a probe, beside both measured costs: look {minutes('look')}, "
+--- /Users/debjyotisaharoy/research/code/worktrees/evidence-wt-lock-v4/protocol/v4/amend41/make_synthetic.py	2026-12-21 00:23:20
++++ make_synthetic.py	2026-12-21 11:52:28
+@@ -109,6 +109,11 @@
+ LAM_NODE = "lamnode1"   # stands in for lam1, as synnode1 stands in for d1028
+ LAM_JOB0 = 90000001     # the box's first job id (FirstJobId)
+ AMEND_AT = "2026-12-20T07:00:00-05:00"  # when the synthetic amendment 4.1 is fixed
++# Amendment 4.2 (Mon 2026-12-21): Llama's and the whole run's parts move to the box too
++LAMBDA42_MOVED = ("llama", "whole")
++AMEND42_AT = "2026-12-20T09:15:00-05:00"   # when the synthetic amendment 4.2 is fixed
++LAM42_RUN_AT = "2026-12-20T10:00:00-05:00"  # the moved Llama and whole jobs' Submit on the box
++REFUSED_AT = "2026-12-20T09:10:00-05:00"    # a box hashes job the locked script refused (its OUT), FAILED at once
+ HASHES_BEFORE_JOB = "12720000"  # draft 10: the hashes job before the runs (submitted first, so its id is the lowest)
+ HELD_NAME = "evidence-lcd-held"
+ REH_SUB_NAME = "evidence-reh-sub"
+@@ -725,6 +730,21 @@
+             lim = limit_minutes(j0["timelimit"])
+             jobs.append({**j0, "job": new_id(), "submitted": "2026-12-19T19:00:00-05:00", "state": "TIMEOUT",
+                          "minutes": lim, "out": j0["out"] + ".other"})
++    # amendment 4.2: ("lambda42",) moves Llama's and the whole run's parts to the box as well, submitted there at
++    # LAM42_RUN_AT, each with an Explorer job cancelled while queued at RUN_AT (one attempt); the box's hashes job
++    # after its runs then holds the Llama folder's real lines. Faults and cases (each implies ("lambda42",)):
++    # ("lambda42_early",) llama 44's box job submitted 09:10, before 4.2 was fixed; ("lambda42_after_llama",) and
++    # ("lambda42_after_listing",) the box's hashes job after its runs with a wrong llama or llama_listing line;
++    # ("lambda42_started",) llama 44's Explorer job ran 20 minutes (FAILED) instead of being cancelled;
++    # ("lambda42_refused",) a box hashes job recorded at hashes_before42, which the locked script refuses: FAILED at
++    # once, 0 minutes (not a fault). ("lambda_refused",) is the same job under amendment 4.1 alone.
++    lam42_on = any(t[0].startswith("lambda42") for t in tamper)
++    if lam42_on:
++        for j in jobs:
++            if j["method"] in LAMBDA42_MOVED:
++                j["submitted"] = LAM42_RUN_AT
++                if ("lambda42_early",) in tamper and (j["method"], j["seed"]) == ("llama", 44):
++                    j["submitted"] = "2026-12-20T09:10:00-05:00"
+     # the rescoring job (section 7.5): one CPU job, after every run, writing its copies outside the runs' paths; draft
+     # 10: submitted at RESCORE_AT or an hour after the last run job ends, whichever is later
+     rs_t = max(datetime.datetime.fromisoformat(RESCORE_AT), max(end_of(j) for j in jobs) + datetime.timedelta(hours=1))
+@@ -757,7 +777,7 @@
+     # missing; ("lambda_unexported",) more64 62's Lambda job left out of the box's export; ("lambda_started",) a FAILED
+     # Explorer job of more64 61 that ran 20 minutes at 08:30; ("lambda_early",) more64 63's Lambda job submitted
+     # 06:30, before the amendment (each fault implies ("lambda",)).
+-    lam_on = any(t[0] == "lambda" or t[0].startswith("lambda_") for t in tamper)
++    lam_on = any(t[0] == "lambda" or t[0].startswith("lambda_") or t[0].startswith("lambda42") for t in tamper)
+     ljobs, lam_files = [], []
+     if lam_on:
+         lnext = [LAM_JOB0]
+@@ -769,7 +789,7 @@
+         keep = []
+         for j in jobs:
+             if j["method"] in LAMBDA_MOVED or (("lambda_disallowed",) in tamper and (j["method"], j["seed"]) ==
+-                                                ("random", 31)):
++                                                ("random", 31)) or (lam42_on and j["method"] in LAMBDA42_MOVED):
+                 ljobs.append({**j, "job": lam_id(), "node": LAM_NODE})
+             else:
+                 keep.append(j)
+@@ -785,6 +805,16 @@
+                      if ("lambda_four_attempts",) in tamper else
+                      [{**j0, "job": new_id(), "node": NODE, "submitted": "2026-12-20T08:30:00-05:00",
+                        "state": "FAILED", "minutes": 20.0}])
++            jobs = jobs[:-1] + extra + jobs[-1:]
++        if lam42_on:  # each moved Llama and whole part's Explorer job, cancelled while queued (or run, as a fault)
++            extra = []
++            for j0 in [j for j in ljobs if j["method"] in LAMBDA42_MOVED]:
++                if ("lambda42_started",) in tamper and (j0["method"], j0["seed"]) == ("llama", 44):
++                    extra.append({**j0, "job": new_id(), "node": NODE, "submitted": RUN_AT, "state": "FAILED",
++                                  "minutes": 20.0})
++                else:
++                    extra.append({**j0, "job": new_id(), "node": NODE, "submitted": RUN_AT, "state": "CANCELLED",
++                                  "minutes": 0.0, "queued_only": True})
+             jobs = jobs[:-1] + extra + jobs[-1:]
+         lrun = list(ljobs)
+         lhb_t = min(datetime.datetime.fromisoformat(j["submitted"]) for j in lrun) - datetime.timedelta(minutes=60)
+@@ -795,10 +825,26 @@
+         lha = {**lhb, "job": lam_id(), "out": "hashes_after", "submitted": at(lha_t)}
+         ljobs = ([] if ("lambda_no_hashes_before",) in tamper else [lhb]) + lrun + [lha]
+         lvals = dict(SYN_HASHES, llama=hashlib.sha256(b"").hexdigest(), llama_listing=hashlib.sha256(b"").hexdigest())
+-        for key, hj in (("before", lhb), ("after", lha)):
++        pairs = [("before", lhb), ("after", lha)]
++        if ("lambda42_refused",) in tamper or ("lambda_refused",) in tamper:
++            ljobs.append({**lhb, "job": lam_id(), "out": "hashes_before42", "submitted": REFUSED_AT,
++                          "state": "FAILED", "minutes": 0.0})
++        if lam42_on or ("lambda_refused",) in tamper:
++            # the box's ids in submission order, as its scheduler gives them
++            ljobs.sort(key=lambda j: datetime.datetime.fromisoformat(j["submitted"]))
++            for k, j in enumerate(ljobs):
++                j["job"] = str(LAM_JOB0 + k)
++        for key, hj in pairs:
+             if hj not in ljobs:
+                 continue
+-            body = hashes_bytes(lvals)
++            vals = lvals
++            if lam42_on and key == "after":  # the box now holds the Llama folder
++                vals = dict(SYN_HASHES)
++                if ("lambda42_after_llama",) in tamper:
++                    vals["llama"] = "0" * 64
++                if ("lambda42_after_listing",) in tamper:
++                    vals["llama_listing"] = "0" * 64
++            body = hashes_bytes(vals)
+             W.put_bytes(f"lambda_hashes_{key}/hashes.txt", body)
+             W.put_bytes(f"lambda_hashes_{key}/written_by_{hj['job']}.sha256",
+                         f"{hashlib.sha256(body).hexdigest()}  hashes.txt\n".encode())
+@@ -811,6 +857,8 @@
+         W.put_bytes("sacct_lambda.txt", ("\n".join(lexport) + "\n").encode())
+         W.put("submissions_lambda.jsonl", [submission(j) for j in ljobs], lines=True)
+         W.put("lcd_amend41.json", {"locked": AMEND_AT, "commit": "synthetic"})
++        if lam42_on:
++            W.put("lcd_amend42.json", {"locked": AMEND42_AT, "commit": "synthetic"})
+     records = [submission(j) for j in jobs]
+     for t in sorted(tamper, key=repr):
+         if t[0] == "hand_entry":  # lcd_submit.py could not record it; a hand entry, written later, stands for it
+@@ -928,6 +976,8 @@
+                          "hashes": {"before": "lambda_hashes_before/hashes.txt",
+                                     "after": "lambda_hashes_after/hashes.txt"},
+                          "amendment": "lcd_amend41.json"}
++        if lam42_on:  # amendment 4.2
++            cfg["lambda"]["amendment42"] = "lcd_amend42.json"
+     W.put("lcd_config.json", cfg)
+ 
+     for t in tamper:
+--- /Users/debjyotisaharoy/research/code/worktrees/evidence-wt-lock-v4/protocol/v4/amend41/test_reader.py	2026-12-21 00:23:20
++++ test_reader.py	2026-12-21 11:52:42
+@@ -3554,6 +3554,89 @@
+     text, res, code = lcd_read.main(s["config"], consts=s["consts"], git=False)
+     check("lam_config", "a \"lambda\" entry with a key not in amendment 4.1's set: refused, exit 2",
+           code == 2 and "lambda" in text)
++
++
++# ---------------------------------------------------------------- amendment 4.2 (section 7.9)
++TEXTS42 = {}  # amendment 4.2's outputs: kept apart from TEXTS, so the lock's 85 compared outputs are unchanged
++
++
++def case42(name, **kw):
++    d = tempfile.mkdtemp(prefix=f"lcd42_{name}_")
++    s = ms.write_set(d, **kw)
++    t0 = time.time()
++    text, res, code = lcd_read.main(s["config"], consts=s["consts"], git=False)
++    TEXTS42[name] = text
++    print(f"case {name} ({time.time() - t0:.1f} s): {res['status']}, exit {code}")
++    return text, res, code, s
++
++
++def t_amend42():
++    print("amendment 4.2 (section 7.9): Llama's and the whole run's parts on the Lambda box as well")
++    kw = dict(n_pos=N_POS, n_neg=N_NEG, levels={"look": PERFECT})
++    text41, res41, code41, _ = case42("lam42_only41", tamper=[("lambda",)], **kw)
++    text, res, code, s = case42("lam42_clean", tamper=[("lambda42",)], **kw)
++    lam = line_with(text, "Lambda box (amendment 4.1")
++    check("lam42_clean", "clean set with Llama and whole on the box: read, exit 0, no run fails, the Lambda line names "
++          "4.2 and counts llama 3 and whole 3 jobs",
++          res["status"] == "read" and code == 0 and not res["failed"] and "amendment 4.2, fixed" in lam
++          and "llama 3, whole 3 jobs" in lam)
++    check("lam42_clean", "the same tests and bars as with 4.1 alone; the llama/look and look/whole ratios not "
++          "measured, the others as before",
++          res41["status"] == "read" and res["tests"] == res41["tests"] and res["bars"] == res41["bars"]
++          and res["cost"]["llama/look"] is None and res["cost"]["look/whole"] is None
++          and res41["cost"]["llama/look"] is not None and res41["cost"]["look/whole"] is not None
++          and res["cost"]["look/outcome"] == res41["cost"]["look/outcome"])
++    check("lam42_clean", "no printed line claims a cost ratio or both measured costs for the moved parts",
++          "measured cost ratio" not in text and "beside both measured costs" not in text
++          and "not measured on one GPU type" not in text
++          and "llama/look not measured" in text and "look/whole not measured" in text)
++    w = [x for x in text.splitlines() if "independent whole training run" in x and "wording" in x]
++    check("lam42_clean", "the whole run's wording names the look's cost only and says the whole run's minutes are on "
++          "the box (when the look does not beat it)",
++          all("the whole run's minutes are on the Lambda box and enter no cost (amendment 4.2)" in x for x in w
++              if "not shown to beat" in x))
++    text, res, code, s = case42("lam42_plain", tamper=[("lambda42",)], n_pos=N_POS, n_neg=N_NEG)
++    w = [x for x in text.splitlines() if "independent whole training run" in x and "wording" in x]
++    check("lam42_plain", "the default set with Llama and whole on the box: read, exit 0; where the look is not shown "
++          "to beat the whole run, the wording gives the look's cost alone and says the whole run's minutes are on the "
++          "box; no line claims a ratio",
++          res["status"] == "read" and code == 0 and w
++          and all(("not shown to beat" not in x) or "enter no cost (amendment 4.2)" in x for x in w)
++          and "measured cost ratio" not in text and "beside both measured costs" not in text)
++    text, res, code, s = case42("lam42_early", tamper=[("lambda42_early",)], **kw)
++    check("lam42_early", "llama 44's box job submitted before amendment 4.2 was fixed: void, exit 1",
++          res["status"] == "void" and code == 1 and "before amendment 4.2 was fixed" in text)
++    text, res, code, s = case42("lam42_after_llama", tamper=[("lambda42_after_llama",)], **kw)
++    check("lam42_after_llama", "with 4.2 in force, the box's hashes after its runs with a wrong llama line: void, "
++          "exit 1 (with 4.1 alone those lines are not read)",
++          res["status"] == "void" and code == 1 and "the Lambda box's full content hashes after its runs" in text
++          and "differs from the locked values: llama 0000" in text)
++    text, res, code, s = case42("lam42_after_listing", tamper=[("lambda42_after_listing",)], **kw)
++    check("lam42_after_listing", "the same with a wrong llama_listing line: void, exit 1",
++          res["status"] == "void" and code == 1 and "differs from the locked values: llama_listing 0000" in text)
++    text, res, code, s = case42("lam42_refused", tamper=[("lambda42_refused",)], **kw)
++    lam = line_with(text, "Lambda box (amendment 4.1")
++    check("lam42_refused", "a box hashes job the locked script refused (recorded at hashes_before42, FAILED, 0 "
++          "minutes): read, exit 0, listed on the Lambda line as refused, neither the before nor the after check",
++          res["status"] == "read" and code == 0 and not res["failed"]
++          and "refused by the locked script" in lam and "FAILED 0 minutes, hashes_before42" in lam
++          and "full content hashes before its runs (job 90000001," in lam)
++    text, res, code, s = case42("lam41_refused", tamper=[("lambda_refused",)], **kw)
++    check("lam41_refused", "the same job under amendment 4.1 alone: read, exit 0 (the 4.1 reader passes it by)",
++          res["status"] == "read" and code == 0 and not res["failed"])
++    text, res, code, s = case42("lam42_started", tamper=[("lambda42_started",)], **kw)
++    check("lam42_started", "llama 44 ran 20 minutes on Explorer and again on the box: void, exit 1",
++          res["status"] == "void" and code == 1 and "run on the Lambda box and on Explorer" in text)
++    d = tempfile.mkdtemp(prefix="lcd42_badcfg_")
++    s = ms.write_set(d, N_POS, N_NEG, tamper=[("lambda42",)])
++    with open(s["config"]) as f:
++        C = json.load(f)
++    C["lambda"]["hashes"] = {**C["lambda"]["hashes"], "before42": "lambda_hashes_before42/hashes.txt"}
++    with open(s["config"], "w") as f:
++        json.dump(C, f)
++    text, res, code = lcd_read.main(s["config"], consts=s["consts"], git=False)
++    check("lam42_config", "a lambda hashes entry with a third path: refused, exit 2",
++          code == 2 and "lambda hashes" in text)
+ 
+ 
+ # ---------------------------------------------------------------- --compare (section 7.7)
+@@ -3805,6 +3888,7 @@
+     t_integrity_and_refusal()
+     t_rehearsal()
+     t_amend41()
++    t_amend42()
+     t_compare()
+     if a.save:
+         save_dir(TEXTS, a.save)
