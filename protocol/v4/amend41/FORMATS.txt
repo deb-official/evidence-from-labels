@@ -1,0 +1,413 @@
+File formats the reader reads (draft 10). From numeric.py at code commit 30d4394 ("numeric look: record --like in
+made_with"), at 92c4a57 (the end sample saved in chunks; numeric_92c4a57.diff) and at 56f735b (a resumed run deletes the
+files written after its snapshot; the look's marks sampled in chunks; numeric_56f735b.diff), refshift_v4.py,
+lcd_rescore.py, sacct, scontrol and lcd_submit.py (FACTS section 1; FACTS7.md; FACTS8.md; FACTS9.md; FACTS10.md).
+make_synthetic.py writes every one of them, and test_reader.py's cases use them. Draft 7 changed the Jobs part (the
+export's -D and array ids, the study's scope, hand entries, --no-requeue, the lists of written files) and the
+rehearsal's config. Draft 8 changed the Jobs part again (the record's Features and the sbatch line's constraint, the
+held arrays, jobs_prelock.json built from the export with bare job numbers, the written_by lines as the job scripts run
+them, output paths resolved) and noted the evaluation files' "answered" field. Draft 9 added NodeList to the export and
+fixed its window, added script_sha256 to the record, the files a part cut off at its time limit leaves
+(end_sample.parts.json, snapshot.pt) and how a part continues, the rescoring files, and the reading's and the
+rehearsal's new config keys. Draft 10 (round 7's reviews; FACTS10.md sections 2 to 5) adds Timelimit to the export, a
+time limit for each part, the look's chunk file, the deletion of files written after a snapshot, the full content
+hashes job and its hashes.txt, the rescoring outputs' made_with and the agreement's not_done, one job a part at a time,
+the cost counted from the completed job and its continuations, and the config's "hashes". The rest is draft 6's.
+
+Look-layout file (numeric.py look --out X.json): the look, the shuffled-reward look, the random direction, 64 more
+starting replies, T = .5 and T = .7.
+{"made_with": {"measured": <SHA-256 of the measuring run's noise_sums.pt>, "rate": <float>, "like": <the --like value,
+               5e-05>, "split": <SHA-256 of the split file the run read>, "random": <bool>, "heat": <float>,
+               "n": <int>, "seed": <int>, "max_new": <int>},
+ "parts": {"ids": [probe ids],
+           "at 2": [per probe in "ids" order: {"right": [0/1 x n], "answered": [0/1 x n], "tokens": [int x n]}],
+           "at 4": ..., "at 8": ..., "at 16": ...}}
+- --at 0 files (64 more, T = .5, T = .7) have the one mark "at 0" and the same nine made_with keys (like 5e-05 by
+  default).
+- lcd_read.py: MADE_WITH is exactly these nine keys, and MEASURED_FILE = "noise_sums.pt". A file with another key set
+  fails its run ("made_with keys are not numeric.py's (...): lacks like").
+- "split" must be the SHA-256 of the kept split (split_lcd_held_kept.json, the config's kept_split), as listed in the
+  manifest.
+- Before 30d4394 made_with had no "like" (look_mbpp.json shows that layout); the reader refuses it. An example of the
+  older layout, from a seed-0 run:
+{"made_with": {"measured": "a337aff00b6216e37f815392ea1466114b8fa938d9173a8f63ad4af2312f7a7f", "rate": 6.165332536265254, "split": "b54b2b3518d0e9901398aede3f67e9ea9b49cd10fc41fa3ef848a449d6f67d6c", "random": false, "heat": 1.0, "n": 16, "seed": 0, "max_new": 1024}, "parts_keys": ["at 1", "at 2", "at 4", "at 8", "at 16", "ids"]}
+- The file holds no reply texts, so it cannot be rescored (lcd_rescore.py, below).
+- Draft 10 (code 56f735b; round 7 C's S8; FACTS10.md section 2): each mark is sampled 64 probes at a time
+  (numeric.END_CHUNK). While a look job runs, X.json.chunks.json beside X.json (push.Parts, keyed by the file's
+  made_with fields with n, seed, max_new and "chunk": 64) holds part "at <mark> probes <c>" for each chunk saved, c the
+  chunk's first probe index, sampled with the seed (seed + int(mark)) x 1,000,003 + c. A chunk file made with other
+  settings is refused. When a mark's chunks are all saved, X.json gains that mark's part, in the layout above; when
+  every mark is done, the chunk file is deleted. A job cut off at its time limit goes on from its last saved chunk.
+  Tested in the code repository: a look cut in its second mark's first chunk ends equal to an uncut one, and samples
+  only that mark's two chunks again. The sampler seeds differ from 92c4a57's (one seed a mark); nothing locked used
+  them. The reader reads only the final X.json; a completed job's list does not hold the chunk file.
+
+Measuring run folder (numeric.py train --lr 0): config.json; steps.jsonl (one JSON object per update with
+"problems": [16 ids], and "replies_sha256" if recorded); noise_sums.pt, whose SHA-256 the look file records as
+"measured"; done (the job scripts of the steps wait for it); and, from draft 7, written_by_<job id>.sha256 (below).
+- Draft 8 (FACTS8.md section 5): the two rehearsal measuring runs' noise_sums.pt are the same size, 1,398,083,081
+  bytes, with the same layout ("sum" and "sum_sq", lists of 504 float32 tensors; "block_sum" and "block_sum_sq", 8
+  lists of 252; "keep", 252). The reader hashes the file and does not open it.
+- samples/ (the measuring runs of the look and the shuffled look sample nothing at the scripts' settings, but
+  lcd_rescore.py reads samples/ and evals/ wherever they exist).
+- A measuring run takes no snapshot; a measuring job cut off starts again from update 0 in the same folder (its limit,
+  2 hours, is about twice its expected time; section 8).
+
+Reference-shift file (refshift_v4.py, which replaces round16/refshift.py for the protocol; marks 0, 2, 4, 8, 16 only):
+{"ids": [probe ids],
+ "made_with": {"measured": <the look run's made_with "measured">, "rate": <float>, "like": 5e-05,
+               "reference": <SHA-256 of lcd_ref.json>},
+ "at 0": [per probe in "ids" order: mean token log-probability of the reference], "at 2": ..., "at 4": ..., "at 8": ...,
+ "at 16": [...]}
+- lcd_ref.json is {id: reference code} for all 2,752 problems, sorted keys; its SHA-256 begins 6eb9ed3a21ff0aef
+  (lcd_read.py REF_PREFIX; LOCKED["lcd_ref"] must begin with it, test_reader.py --locked).
+- The reader requires exactly the keys ids, made_with, at 0, at 2, at 4, at 8, at 16, and made_with's four keys, with
+  "reference" equal to LOCKED["lcd_ref"].
+- Draft 9: jobs/refshift_step.sbatch stops unless refshift_v4.py's SHA-256 is REFSHIFT_SHA (filled at the lock).
+  Draft 10: it runs refshift_v4.py with python -s -P, so the held-out folder is not put first on sys.path.
+
+Training run folder (numeric.py train): config.json; steps.jsonl; evals/0000.json, 0025, ... {probe id: {"right": 0/1,
+"answered": 0/1, "reply": text}}; for the short run samples/0002.json, 0004.json, 0008.json, 0016.json {probe id:
+{"right": [16], "answered": [16], "tokens": [16], "texts": [16]}} (--sample-at); end_sample.json {probe id: {"right":
+[...], "answered": [...], "tokens": [...]}} (--end-sample 48 for the short run, 64 for the whole Qwen and Llama runs;
+no texts); done; and, from draft 7, written_by_<job id>.sha256 (below).
+- config.json's field names: lcd_c.py CFG (model, seed, lr, steps, prompts, k, max_new, shuffle_reward, eval_at,
+  sample_at, sample_n, end_sample). lcd_c.py --check-only confirms those a training check holds; the format rehearsal
+  confirms the sampling fields and the Llama id. --snapshot-every is one of numeric.py's free settings ("out", "run",
+  "snapshot_every"): it is not compared on resume.
+- Draft 8 (FACTS8.md section 3): the greedy evaluations are at 1,024 tokens (numeric.py's --max-new; the held-out
+  scripts never pass --eval-max-new, which code math-185f9b4 added to write a second evaluation at 4,096 tokens into
+  evals_long/). The reader prints, for each outcome seed, the share of the n_h kept probes whose "answered" is 1 in
+  evals/<H>.json (evals/0100.json at H = 100). It is a report: a record whose "answered" is not 0/1 prints "not
+  readable" and fails nothing. The format rehearsal requires a 0/1 "answered" for every probe in the whole Qwen and
+  Llama runs' evaluation files. Draft 9: the reader prints that share on each primary test's line as well.
+- Draft 9, a part cut off at its time limit (code 92c4a57; FACTS9.md section 3; numeric_92c4a57.diff). While a run is
+  unfinished its folder may also hold:
+  - snapshot.pt (numeric.SNAPSHOT): the training state, saved every 10 updates (--snapshot-every, default 10) and kept,
+    with the final weights, until the end sample is saved; numeric.py resumes training from it, and refuses a folder
+    whose snapshot was made with other settings ("holds a run with other settings"). It is deleted when the run is
+    done, so a completed run's folder and its list of written files do not hold it. Draft 10 (round 7 C's MF2):
+    jobs/short_run.sbatch passes --snapshot-every 8, so a short run (16 updates) keeps snapshots at updates 8 and 16,
+    and a job cut off in its end sample resumes from update 16 without training again. Every other held-out training
+    script keeps the default, 10.
+  - end_sample.parts.json (push.Parts, keyed by {"config": <the run's config>, "chunk": 64}): the end sample saved 64
+    probes at a time (numeric.END_CHUNK), part "probes <c>" sampled with the seed seed x 1,000,003 + 17 + c, c the
+    chunk's first probe index. A parts file made with other settings is refused. When every chunk is saved,
+    end_sample.json is written, in the layout above, and the parts file is deleted.
+  - Draft 10 (code 56f735b; round 7 C's S4; FACTS10.md section 2): a resumed run first deletes every evals/NNNN.json,
+    evals_long/NNNN.json and samples/NNNN.json whose step (NNNN) is above the snapshot's step: they were written by the
+    trajectory that was cut off, and the resumed run writes them again. Files at or below the snapshot's step are kept
+    and not written again. What is tested (36 of 36 numeric tests): a run cut at its fourth update with a snapshot at
+    update 2 ends with evals/0003.json, evals/0004.json and samples/0003.json identical to an uncut run's; a run cut in
+    its end sample's second chunk ends with end_sample.json byte-identical to an uncut run's and samples only that
+    chunk again (92c4a57). A cut between snapshots is not tested for every file and step.
+  The reader reads only a completed run's files, so none of these is read; a completed job's list may hold none.
+
+Split file (lcd_split.py): {"problems": <SHA-256 of lcd.jsonl>, "seed": "lcd-split/0", "probe": [ids], "train": [ids]}.
+Kept split (lcd_dedup.py's KEPT_SPLIT): {"problems", "probe": [the kept held-out ids, in split order], "train"}.
+- Draft 8: every held-out job script stops unless its kept split holds 779 probes (len of "probe"). Draft 9: and unless
+  its SHA-256 is KEPT_SHA (filled at the lock).
+dedup_lcd.json: {"n_h", "n_v", "held": {"kept", "removed", "cluster", "near_top_decile", "dev_linked", "difficulty",
+"date"}, "dev": {"kept", ...}, ...}.
+
+Rates file (numeric.py's base-rate layout; the real rates_lcd_4b_1024.json, Explorer 12711767, DEV_RESULTS.md section
+5): {"made_with": {"problems": <SHA-256 of lcd.jsonl>, "model": "Qwen3-4B", "seed": 0, "n": 8, "max_new": 1024,
+"first": 0}, "parts": {"from 0": {"lcd-3444": {"right": [8 ints], "answered": [8 ints], "tokens": [8 ints]}, ...},
+"from 100": {...}, ...}} (28 parts). lcd_dedup.py reads this layout; make_synthetic.write_rates() writes it.
+
+Rescoring (draft 9; lcd_rescore.py; section 7.5; FACTS9.md section 4; draft 10: round 7 C's S3 and K's should-fix).
+Run as
+  python -P lcd_rescore.py [--done-only] PROBLEMS OUT RUN_FOLDER...
+with PROBLEMS lcd.jsonl and OUT outside every run folder, from the locked code folder (evidence.numeric must be
+imported from its ./src, or lcd_rescore.py refuses).
+- Read: in each run folder, evals/NNNN.json, evals_long/NNNN.json and samples/NNNN.json (NNNN four digits), in the
+  layouts above; their "reply" and "texts" are scored with evidence.numeric.paid(reply, row), row the problem's line
+  of lcd.jsonl. end_sample.json and end_sample.parts.json are listed as not rescored (no texts).
+- Draft 10: with --done-only, a run folder without done is not read, and its name goes into "not_done";
+  jobs/rescore_run.sbatch passes it. With no run folder holding done, lcd_rescore.py refuses.
+- Per file: OUT/<run folder's name>/<path in the run>, e.g. OUT/outcome_41/evals/0100.json:
+  {"source": <the file's path as given>, "source_sha256": <its SHA-256>,
+   "made_with": {"problems": <SHA-256 of lcd.jsonl>, "lcd_rescore": <SHA-256 of lcd_rescore.py>, "numeric": <SHA-256
+   of numeric.py>} (draft 10),
+   "records": {probe id: {"in_run": [0/1, ...], "rescored": [0/1, ...]}}}
+  (one reply a probe for an evaluation file). Written to a .part file and renamed. Draft 10: an output whose
+  source_sha256 is the source's and whose made_with is this invocation's (the same problems file, lcd_rescore.py and
+  numeric.py) is kept and not scored again, so a rescoring job cut off at its limit continues; any other is replaced.
+- OUT/rescore_agreement.json, which the reader prints as a report:
+  {"replies": n, "agree": k, "runs": {run name: {"replies", "agree"}}, "files": {run name/path: {"replies", "agree"}},
+   "not_rescored": {"files": [run name/end_sample.json, ...], "why": text},
+   "not_done": [run name, ...] (draft 10; [] without --done-only),
+   "made_with": {"problems": <SHA-256 of lcd.jsonl>, "lcd_rescore": <SHA-256 of lcd_rescore.py>, "numeric": <SHA-256 of
+   numeric.py>}}
+  The reader requires replies and agree to be integers with 0 <= agree <= replies (the rehearsal requires the file;
+  a reading prints it when the config names it, with the runs in "not_done").
+- Draft 10: a reading counts the report only if its job is one COMPLETED job, the last of the rescoring jobs, started
+  after every run job had ended; the agreement file lies in that job's output folder and in its list of written files
+  with its manifest SHA-256; and made_with's lcd_rescore is lcd_read.RESCORE_SHA. Otherwise the line says NOT COUNTED
+  and why, then what the file says. Either way it decides nothing.
+- jobs/rescore_run.sbatch writes OUT = /scratch/$USER/evid/held/rescored, a folder output with its own
+  written_by_<job id>.sha256; it stops unless lcd_rescore.py's SHA-256 is RESCORE_SHA, and reads 18 run folders (3
+  outcome, 6 measuring, 3 short, 3 Llama, 3 whole).
+
+Full content hashes (draft 10; jobs/hashes_run.sbatch; section 7.4; FACTS10.md section 3; round 7 C's MF1 and S5,
+K's must-fix). A CPU job writes OUT/hashes.txt, six lines "<name> <SHA-256>", in this order (lcd_read.HASHES):
+  environment <cd -P /projects/MLIRLab/mistill/envs/mistill && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum>
+  qwen <cd -P /scratch/$USER/empty-trap-models/Qwen3-4B && find -L . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum>
+  llama <the same for /scratch/$USER/empty-trap-models/Llama-3.1-8B-Instruct>
+  code <find src -type f -name '*.py' -print0 | sort -z | xargs -0 sha256sum | sha256sum, in the code folder: CODE_SHA>
+  qwen_listing <find -L /scratch/$USER/empty-trap-models/Qwen3-4B -type f -printf '%P %s %T@\n' | sort | sha256sum>
+  llama_listing <the same for the Llama folder>
+  each the first field of sha256sum's output (64 lowercase hex digits). lcd_read.hashes_text() refuses another order,
+  a seventh line, or a line not "<name> <SHA-256>".
+- OUT is /scratch/$USER/evid/held/hashes_before (before the first other held-out submission) or .../hashes_after
+  (after every other held-out job has ended); each a folder output with its written_by list.
+- Measured on 2026-12-19 (FACTS10.md section 3): environment 1fc35d398656fe7184f83a8482a58ac1eb98d8b91a358d2a62111b5ddc7ddc12
+  (28,484 files, 207 s, links not followed), Qwen3-4B 3ac04e184ae7b4d74d6c98718ca61d93563394474761c27f1de1760df085ac54
+  (42 files, 7.6 GB, 53 s), Llama-3.1-8B-Instruct c4666171a7f1b09624ae0a748a03a119424f3ee6a20d3239c338c6d54c4d1f6f (14
+  files, 15 GB, 94 s). code and the two listings are filled at the lock.
+- The order of find's output, so each hash, follows the job's locale: every script sets LC_ALL=C (draft 11); the
+  measured values were taken in Explorer's login shell, whose C.UTF-8 sorts the same.
+
+Jobs.
+- Scheduler export (draft 9, round 6 C's M3 and S1: one command for both exports, lcd_read.SACCT_COMMAND; draft 10 adds
+  Timelimit, FACTS10.md section 4):
+    sacct -P -D -S 2026-12-10T00:00:00 -E now --format=JobID,JobName,State,Submit,Start,End,Elapsed,AllocTRES,WorkDir,NodeList,ExitCode,Timelimit
+  over the account's jobs from the study's first day (its first job, 12569521 zero, was submitted 2026-12-10T12:37:57)
+  to the time it is taken: at the lock for --prelock, and at the manifest's commit for the reading. One row a job, then
+  its .batch and .extern step rows once it has started. The real sample is sacct_sample.txt, taken without -D, without
+  NodeList and without Timelimit (ten fields):
+  JobID|JobName|State|Submit|Start|End|Elapsed|AllocTRES|WorkDir|ExitCode
+  12711767|evidence-lcd-rates|COMPLETED|2026-12-18T15:17:21|2026-12-18T15:21:58|2026-12-18T17:51:26|02:29:28|billing=116,cpu=16,gres/gpu=1,mem=96G,node=1|/scratch/USER/evid/code/math-5744c5a|0:0
+  Draft 9's export has eleven fields, NodeList before ExitCode; draft 10's has twelve, Timelimit last:
+  JobID|JobName|State|Submit|Start|End|Elapsed|AllocTRES|WorkDir|NodeList|ExitCode|Timelimit
+  The reader refuses an export whose header is not this one, and a row that is not 12 fields.
+  - Times are the cluster's local time, US Eastern, without an offset; Start and End read "Unknown" until known.
+  - Elapsed is [D-][HH:]MM:SS. State may carry words ("CANCELLED by 123"); the reader takes the first.
+  - Draft 10: Timelimit is the job's limit, in Elapsed's layout (08:00:00, 1-00:00:00), on the job's row; a step row
+    (.batch, .extern) leaves it empty. A value that is not a time in that layout (UNLIMITED, empty) reads as no limit.
+    A job that ended TIMEOUT with a Timelimit equal to its part's limit and an Elapsed at least that limit less one
+    minute is a continuation (below). The real layout of Timelimit is not in sacct_sample.txt; draft 10's continuation
+    rehearsal reads a real export with it before the lock.
+  - Draft 10: End is read for each run; a run that started and has End "Unknown" is still running, and the reader
+    compares each part's runs by Start and End (one job a part at a time, below).
+  - AllocTRES names no GPU type ("gres/gpu=1"); WorkDir is the folder sbatch ran in (lcd_submit.py runs it in the code
+    folder), not the output path; Comment is empty unless set. So the export alone cannot give a job's GPU type,
+    method, seed, part or output path.
+  - Draft 9: NodeList names the node a run ran on (d1028); "None assigned" (or "(null)", or empty) for a run that never
+    started reads as no node. A run on the named GPU must have run on d1028 or d1029 (lcd_read.GPU_NODES); a run
+    cancelled before it started is not held to the node. Draft 9's folder rehearsal read a real export with NodeList
+    (sacct_reh9.txt).
+  - Draft 9: Start is read for each run: a run of a job of jobs_prelock.json (the held arrays excepted) whose Submit or
+    Start is at or after the lock voids the test (round 6 K's M3).
+  - Draft 9: the reader refuses (exit 2, nothing read) an export that lacks any job of jobs_prelock.json, naming
+    SACCT_COMMAND; jobs_prelock.json must list FIRST_JOB, 12569521.
+  - Draft 7: -D (--duplicates) prints every run of a requeued job as its own row under the same JobID; the reader keeps
+    each as a job of its part (the job's state and minutes are its last run's, its submit time its first run's). Held-out
+    jobs are submitted with --no-requeue, so a held-out job has one row unless the scheduler requeued it anyway.
+  - Draft 7: a JobID may be an array's: 12631591_[0-49] (a pending array, one row), 12631591_3 (a task), or a
+    heterogeneous part 12631591+1. The reader matches such a row to jobs_prelock.json by its job number (12631591).
+  - Draft 7: the export may replace the user's name in WorkDir by USER; it changes nothing else in the file. Draft 9:
+    a held-out job's WorkDir, the user's name read as USER, must equal lcd_read.CODE_DIR (round 6 C's M1). Draft 10
+    (round 7 C's nit): the user name is the one the recorded output paths and WorkDirs show under /scratch; if they show
+    more than one, the test is void, and only that name (or USER) is read as USER.
+  - Scope (FACTS7.md section 2): the account also runs other projects' jobs. A row is a job of this study if its
+    name begins "evidence-", or its WorkDir, normalized, lies in /scratch/<user>/evid, or its WorkDir is empty. Every
+    such job submitted at or after the lock must be in the submission record; every such job before it, in
+    jobs_prelock.json. Every other job submitted at or after the lock is listed in the output by id and name and
+    counted, never read. There is no name prefix that exempts a job.
+  - Draft 8, the held arrays (lcd_read.py HELD_ARRAYS: 12631583 evidence-w2s, 12631591 evidence-chq; FACTS8.md 1.3):
+    they never run. Each of their rows must be PENDING, or CANCELLED with 0 minutes elapsed; a row in any other state,
+    or CANCELLED after it ran, voids the test.
+- scontrol show job <id> (only while the job exists; read by lcd_submit.py at submit time): among its fields,
+  TresPerNode=gres/gpu:a100:1 and Features=a100@80g. "(null)" reads as empty. Explorer's A100 nodes are 40 GB (d1026,
+  no a100@80g feature) and 80 GB (d1028, d1029: AvailableFeatures zen2,prod,ib,a100@80g, Gres gpu:a100:4);
+  TresPerNode reads gres/gpu:a100:1 on both, and only the constraint, in Features and in the sbatch line, and the node
+  tell them apart (FACTS8.md section 2; FACTS9.md section 2).
+- squeue -h -u <user> -o '%i|%j|%T|%Z' (lcd_submit.py, before each submission): one line a job, id|name|state|WorkDir;
+  a pending array is one line, 12631591_[0-49]. A line without four fields, or whose id is not a job id, makes
+  lcd_submit.py refuse. Draft 10 (round 7 C's MF3): lcd_submit.py also refuses while the queue holds a job that its
+  record lists for the same method, seed and part (for rescoring and the hashes jobs, any recorded job of that method:
+  their seed is null and their part run), so a part's next job is submitted only after its last has left the queue.
+- Submission record (lcd_submit.py appends one JSON line a held-out job at submit time, and the record is committed
+  after each submission):
+  {"job": "<numeric id>", "method": "<lcd_read.PARTS key, or rescore, or hashes>", "seed": <int, or null for rescore and
+   hashes>, "part": "run" | "measure" | "step", "out": "<the absolute output path, as given to lcd_submit.py>",
+   "tres": "<scontrol's TresPerNode, e.g. gres/gpu:a100:1; \"\" for a CPU job or if none shown>",
+   "features": "<scontrol's Features, e.g. a100@80g; \"\" if none shown>",
+   "sbatch": "<the sbatch line run>", "script_sha256": "<SHA-256 of the script file submitted>",
+   "recorded": "<time, US Eastern with offset>"}
+  - Every held-out job is named evidence-lcd-held and submitted, from the code folder, with
+      sbatch --parsable --no-requeue --job-name=evidence-lcd-held --export=LCD_SEED=<seed>,LCD_OUT=<out>,PYTHON=<the locked interpreter>
+      SBATCH_ARGS... jobs/<method>_<part>.sbatch
+    Draft 10 (round 7 C's MF5 and S2; FACTS10.md section 4): SBATCH_ARGS are exactly, in this order and spelling,
+      -p gpu --time=<the part's limit> --constraint=a100@80g jobs/<method>_<part>.sbatch    (a GPU part)
+      -p short --time=1-00:00:00 jobs/rescore_run.sbatch | jobs/hashes_run.sbatch           (rescoring, the hashes)
+    the part's limit being lcd_read.LIMITS[<method>_<part>]:
+      look_measure, shuffled_measure                       02:00:00
+      refshift_step                                        01:00:00
+      outcome_run                                          05:00:00
+      whole_run, llama_run, short_run, look_step, shuffled_step, random_step, more64_step, heat05_step, heat07_step
+                                                           08:00:00
+      rescore_run, hashes_run                              1-00:00:00
+    Any other argument (--gres, -c, --mem, --gpu-freq, ...) is refused: the job's resources come from the locked
+    script's #SBATCH lines alone. --time-min, -D and --chdir are refused as before. The script is exactly
+    jobs/<method>_<part>.sbatch, relative to the code folder (jobs/reh_<method>_<part>.sbatch with --rehearse).
+    LCD_SEED is "-" for rescoring and the hashes jobs. With --rehearse a GPU part may also take --time=00:10:00
+    (lcd_read.REH_TIME, the continuation rehearsal's limit); a CPU job may not.
+  - Draft 9 (round 6 C's M1): "script_sha256" is the SHA-256 of the script file lcd_submit.py read before submitting.
+    A reading requires it to equal lcd_read.SCRIPTS[<method>_<part>] (SCRIPTS["rescore_run"], SCRIPTS["hashes_run"]).
+    Draft 10 (round 7 C's S7): a rehearsal requires it to equal lcd_read.REH_SCRIPTS[<method>_<part>], filled before
+    the rehearsal's first submission (lcd_submit.py --rehearse refuses while it reads PENDING), and the job's WorkDir to
+    equal lcd_read.REH_CODE_DIR; draft 7's to 9's records lack the hash or predate REH_SCRIPTS, and are read only by
+    those drafts' configs.
+  - Draft 8: the job ran on the named GPU (A100 80 GB) when "tres" names lcd_read.GPU (gres/gpu:a100:1 -> a100) and
+    the "sbatch" line carries --constraint=a100@80g (lcd_read.GPU_CONSTRAINT; lcd_read.constraint_of() reads it).
+    Draft 9 (round 6 C's S1 and N2, K's M2): and "tres" is exactly gres/gpu:a100:1, "features" is a100@80g, and the
+    export's NodeList is d1028 or d1029. A record whose "features" is not empty and not its sbatch line's constraint
+    voids the test.
+  - Draft 8: "out" is absolute. The reader resolves it, and the config's paths, against the config's folder
+    (posixpath.normpath of the join) before comparing, so an absolute and a relative spelling of one path match.
+  - "recorded" lies within 10 minutes after the job's first Submit in the export (one minute before it is allowed for
+    the clocks).
+  - Draft 7, a hand entry (lcd_submit.py --hand, for a job submitted and not recorded): the same keys, with tres and
+    features "", "recorded" the time the entry was written, and "hand": "<why it was written by hand>". It is listed
+    in the output, counts as a job of its part, is not held to the 10 minutes, and gives no GPU type.
+  - The rescoring job (section 7.5): method rescore, seed null, part run, tres "" (a CPU job), out outside every
+    configured run path. Draft 10, the hashes jobs (section 7.4): method hashes, seed null, part run, tres "", out
+    .../held/hashes_before or .../held/hashes_after.
+  - The rehearsal's own records (lcd_submit.py --rehearse): seeds 900 to 999 (and "-" for rescoring and the hashes),
+    jobs named evidence-reh-sub. submissions_reh.jsonl holds draft 7's job 12723889 (more64 seed 959, written before
+    the "features" key existed); submissions_reh8.jsonl holds draft 8's job 12726784 (more64 seed 958: draft 8 had named
+    960, which draft 7's attempt 12723731 had used; FACTS9.md section 1); submissions_reh9.jsonl holds draft 9's folder
+    rehearsal (whole seed 970, job 12729023; then the rescoring job 12730069); submissions_reh10.jsonl holds draft
+    10's attempts (whole seed 969, COMPLETED inside 00:10:00, no continuation; whole seed 968, cancelled before it
+    ran); submissions_reh11.jsonl holds draft 11's continuation rehearsal (whole seed 966 cut at 00:10:00 and
+    continued, then the rescoring and hashes jobs).
+- The job record of a part (draft 9; draft 10; section 6; lcd_read.run_jobs()): every job of the record and of the
+  export with that method, seed and part, in submit order.
+  - Draft 10 (FACTS10.md section 4): a continuation is a job that ended TIMEOUT, whose Timelimit in the export is its
+    part's limit (lcd_read.limit_of(): LIMITS[<method>_<part>], and in a rehearsal REH_TIME too for a GPU part), and
+    whose Elapsed is at least that limit less one minute (lcd_read.continued()). A TIMEOUT under any other limit (one
+    lowered with scontrol), or cut short of it, is an attempt, as is every job of another state. Draft 9's fixed 479
+    minutes (TIMEOUT_MINUTES) is gone.
+  - A part needs exactly one COMPLETED job, the last, which wrote the configured path; at most lcd_read.ATTEMPTS (3)
+    attempts, the COMPLETED one included; at most lcd_read.CHAIN (6) jobs in all; draft 10 (round 7 K's must-fix):
+    every job of the part was given the configured path; and draft 10 (round 7 C's MF3): no two of its jobs ran at once
+    (sorted by Start, each started at or after the previous one's End; a run with no End that has started is still
+    running).
+  - Draft 10 (round 7 C's S1): a seed's cost is the sum, over its parts, of the completed job's minutes and its
+    continuations'; the other jobs of the seed (failed attempts, and every job of a failed run) are listed apart, by
+    method, seed, part, job id, state and minutes, and are not in the figures. The reader prints beside each figure the
+    minutes in continuations.
+- List of written files (draft 7; section 6): each held-out job script ends by running sha256sum on the files it
+  wrote, in its output's folder, and writing the result
+  - for a folder output (a run or measuring run folder X): X/written_by_<job id>.sha256, paths relative to X:
+    d4f1...e2  ./config.json
+    7a0c...91  ./evals/0100.json
+  - for a one-file output (a step's X.json): X.json.written_by_<job id>.sha256, beside it, the file's own name:
+    3b9e...55  X.json
+  Draft 8 fixes the two lines every script ends with (lcd_submit.py WRITTEN_FOLDER and WRITTEN_STEP; it refuses a
+  script whose last non-blank line is not the one for its part):
+    folder:   cd "$LCD_OUT" && find . -type f ! -name 'written_by_*' -print0 | sort -z | xargs -0 -r sha256sum > "written_by_${SLURM_JOB_ID}.sha256"
+    one file: cd "$(dirname "$LCD_OUT")" && sha256sum "$(basename "$LCD_OUT")" > "$(basename "$LCD_OUT").written_by_${SLURM_JOB_ID}.sha256"
+  The folder list covers every file in the folder but the lists themselves, in sorted order, each path as find prints
+  it ("./evals/0100.json"); the reader drops a leading "./" (lcd_read.written_list()), so draft 7's spelling without it
+  reads the same. Every file the reader reads from a run must be in the list of its part's completed job, with that
+  SHA-256. The lists are in the manifest like every other file.
+  - Draft 9: a part continued across jobs is in one folder, so the completed job's list holds the files earlier jobs
+    wrote too, with the SHA-256 they have when it ends. A job cut off at its limit never reaches its last line and
+    writes no list; a failed job may or may not. Only the completed job's list is read.
+- Job script start (draft 9; FACTS9.md section 2; draft 10: FACTS10.md section 3; lcd_submit.py's script check): every
+  held-out GPU script, and the rescoring script, requires PYTHON to be set, checks sha256sum of readlink -f "$PYTHON"
+  against PYTHON_SHA and the SHA-256 of its environment's sorted lowercase name==version lines (importlib.metadata;
+  env_freeze.txt) against ENV_SHA, sets PYTHONPATH="$PWD/src", and checks
+    CODE_SHA=<locked value>
+    test "$(find src -type f -name '*.py' -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)" = "$CODE_SHA"
+  (draft 10; the same pipeline as hashes.txt's code line), and sets the caches under /scratch/$USER/evid/cache (draft
+  10; FACTS10.md section 3: the home folder is over its quota):
+    export HF_HOME=$D/cache/hf XDG_CACHE_HOME=$D/cache/xdg TRITON_CACHE_DIR=$D/cache/triton TORCHINDUCTOR_CACHE_DIR=$D/cache/inductor
+  Each GPU script loads one model and checks the quick listing of its folder: LLAMA_LIST in jobs/llama_run.sbatch,
+  QWEN_LIST in every other GPU script (draft 10):
+    test "$(find -L /scratch/$USER/empty-trap-models/Qwen3-4B -type f -printf '%P %s %T@\n' | sort | sha256sum | cut -d' ' -f1)" = "$QWEN_LIST"
+  The GPU scripts check KEPT_SHA (and jobs/refshift_step.sbatch REFSHIFT_SHA; the rescoring script RESCORE_SHA). They
+  run "$PYTHON" -s (-s -P for refshift_v4.py and lcd_rescore.py, which live in the held-out folder). Any mismatch stops
+  the job before numeric.py runs. jobs/hashes_run.sbatch runs no Python and checks nothing: it records.
+- jobs_prelock.json (fixed at the lock): {"lock": <time with offset>, "export_sha256": <SHA-256 of the export it was
+  built from>, "jobs": [{"job", "name", "submitted", "state", "probes": "base-rate" | "development" | "none" |
+  "held-out", and for the jobs with a role ("base-rate", "check100", "check200") also "role" and "out" (its output
+  path)}]}.
+  - Draft 8: built by lcd_read.py --prelock SPEC.json OUT.json from a sacct -D export taken at the lock, with the
+    reader's own study_job() (FACTS8.md 1.1). SPEC.json: {"sacct": <the export's path>, "lock": <time with offset>,
+    "roles": {role: {"job": <job number>, "out": <output path>}}, "probes": {<job number>: <probes>}, "note": <text>};
+    no other key. Each study job of the export is listed once, in job-number order: "name" its JobName, "submitted"
+    its first Submit, "state" its rows' distinct states joined by commas (an array's "COMPLETED,FAILED"; at a role it
+    is the one state), "probes" base-rate for the base-rate role, development for a check, else the spec's, else none.
+    The builder refuses a study job submitted at or after the lock, a study job not in a final state (the held arrays
+    excepted), a role or probes entry for a job that is not a study job, probes that disagree with a role, and an OUT
+    that exists. It prints the jobs in scope by WorkDir alone (not named evidence-...). Draft 9: it refuses too an
+    export without FIRST_JOB (12569521).
+  - Draft 9 (round 6 C's S4): a reading rebuilds the list from the config's "prelock_spec" and "prelock_sacct" (the
+    spec and the export used at the lock, both in the manifest) and requires the rebuild to equal jobs_prelock.json,
+    export_sha256 included, or the test is void.
+  - Every study job before the lock is listed by its bare job number: 12631591 for 12631591_[0-49], 12581580 for
+    12581580_0. Draft 8: the reader refuses an entry that is not a bare number (FACTS8.md 1.2). The held arrays
+    evidence-chq (12631591) and evidence-w2s (12631583) are listed with probes "none".
+  - Draft 7: check200's state is a final one (COMPLETED, FAILED, CANCELLED, TIMEOUT, ...): the lock waits for it. Each
+    role's state must equal its state in the export. Draft 8: Explorer 12716272 is COMPLETED.
+  - Draft 8's rehearsal built 209 study jobs (REHEARSAL_draft8.txt); draft 9's built 211 (FACTS10.md section 1).
+- lcd_lock.json (the lock bundle): {"files": {"split_lcd_held.json": sha256, "dedup_lcd.json": ..., "jobs_prelock.json":
+  ..., "lcd_ref.json": ..., "lcd_c.py": ..., and (draft 12) "lcd_read.py", "lcd_submit.py", "lcd_watch.py",
+  "lcd_rescore.py", "PROTOCOL.md" and "jobs/<name>.sbatch" for each of the 15 job scripts}}; the first five equal to
+  the hashes fixed in lcd_read.py, the rest read by no program (they bind the posted hash to the decision rule).
+- lcd_timestamp.json: {"posted": <time with offset>, "url", "lock_commit", "addendum_sha256", "lock_bundle_sha256"}.
+  A hashes job submitted before the posting time does not make the results exploratory: it reads no probe.
+
+The reading's config (lcd_read.py CONFIG): draft 9 added two required keys, "prelock_spec" (the spec --prelock read at
+the lock) and "prelock_sacct" (the export it read), to draft 8's manifest, manifest_commit, held_split, kept_split,
+dedup, addendum, jobs_prelock, submissions, sacct, ref, lock_bundle and check100; optional timestamp, rescore (the
+rescore_agreement.json, in the rescoring job's output folder) and check200; and the runs by method. Draft 10 adds the
+required "hashes": {"before": "hashes_before/hashes.txt", "after": "hashes_after/hashes.txt"}, each in its hashes job's
+output folder; a config without it, or without both paths, is refused. Draft 12: "manifest_commit" is "command line" (the commit
+that holds the manifest is the reading's second argument, a full 40-character id, since the config is in the
+manifest), or "synthetic" for test sets; any other value is refused.
+
+The format rehearsal's config (lcd_read.py --rehearse R.json), draft 7: {"split", "dedup", "ref", "runs": {method:
+{"seed", "path"} or, for look and shuffled, {"seed", "measure", "scores"}} with every one of the ten methods,
+"jobs_prelock" (the draft to be locked), "sacct" (a real export in the layout above), "submissions" (the record
+lcd_submit.py --rehearse wrote), "commit" (optional: the record's committed history up to it must only append),
+"note" (optional)}. Draft 6 made sacct and submissions optional; draft 7 requires them, and every method.
+- Draft 8: a run's "path" may be relative to the config's folder (sub/more64_958.json) while the record holds the
+  absolute path; both are resolved before they are compared. The draft jobs_prelock.json must list the rehearsal's
+  recorded jobs too, since they run before the real lock. A recorded job's sbatch line must carry
+  --constraint=GPU_CONSTRAINT, and its TresPerNode must name GPU.
+- Draft 9: "rescore" is required too: the rescoring job's rescore_agreement.json. The rescoring job must be in the
+  record, with one COMPLETED job, the last, writing outside every rehearsed run's path. A rehearsed GPU run's jobs must
+  have Features equal to GPU_CONSTRAINT and a node in GPU_NODES. Draft 9's rehearsal (rehearsal9.json) is
+  rehearsal8.json with "whole": {"seed": 970, "path": "sub/whole_970"}, "jobs_prelock": "jobs_prelock_reh9.json",
+  "sacct": "sacct_reh9.txt", "submissions": "sub/submissions_reh9.jsonl" and "rescore":
+  "sub/rescored/rescore_agreement.json".
+- Draft 10 (FACTS10.md section 5; round 7 C's MF4 and S7): "hashes" is required too: the hashes job's hashes.txt. Each
+  recorded job's script SHA-256 must be REH_SCRIPTS' and its WorkDir REH_CODE_DIR. The whole run must have at least
+  one continuation (TIMEOUT under Timelimit 00:10:00, Elapsed at least 9 minutes) before its completed job, whose list
+  covers the folder's files; the hashes job must end COMPLETED with its hashes.txt in its list, the environment's and
+  both model folders' lines equal to HASHES (measured), the code and listing lines reported. Draft 11's rehearsal
+  (rehearsal11.json) is rehearsal9.json with "whole": {"seed": 966, "path": "sub/whole_966"}, "jobs_prelock":
+  "jobs_prelock_reh11.json", "sacct": "sacct_reh11.txt", "submissions": "sub/submissions_reh11.jsonl", "rescore":
+  "sub/rescored10/rescore_agreement.json" and "hashes": "sub/hashes_after/hashes.txt" (PROTOCOL.md section 7.1).
+
+Amendment 4.1 (Sun 2026-12-20; PROTOCOL.md section 7.8). The config may carry "lambda": {"submissions":
+"submissions_lambda.jsonl", "sacct": "sacct_lambda.txt", "hashes": {"before": "lambda_hashes_before/hashes.txt",
+"after": "lambda_hashes_after/hashes.txt"}, "amendment": "lcd_amend41.json"}, paths relative to the config's folder
+(H). Exactly these four keys; a missing or extra key, or a hashes entry other than {"before", "after"}, is refused.
+Absent, the reading is draft 12's.
+- submissions_lambda.jsonl: the layout of submissions.jsonl, written by lcd_submit.py on the box, committed with its
+  own history (append-only, checked as submissions.jsonl is). Its job ids are the box's (from 90000000).
+- sacct_lambda.txt: the box's export, the same SACCT_COMMAND and columns as sacct.txt, taken after the box's last job.
+  NodeList is lam1. jobs_prelock.json is not checked against it.
+- lambda_hashes_before/, lambda_hashes_after/: the box's hashes jobs' output folders (recorded at H/hashes_before and
+  H/hashes_after on the box, copied back under these names; the reader picks the job by the recorded folder's name).
+  hashes.txt as on Explorer; its llama and llama_listing lines are those of an empty folder and are not read.
+- lcd_amend41.json: {"locked": time with its offset, "commit": the commit that holds this amendment}. A Lambda job
+  submitted before "locked" voids the test.
+- A job cancelled while queued appears in an export as "CANCELLED by <uid>", Start "None", Elapsed 00:00:00,
+  NodeList "None assigned"; it counts as an attempt of its part.
