@@ -83,3 +83,9 @@
 - Extracted afresh under /scratch: all 113 files pass box_outputs_files.sha256. The same 113 already lie in H=/scratch/saharoy.d/evid/held (hashes_before and hashes_after under the names lambda_hashes_before and lambda_hashes_after) and pass the same list with those two folders renamed. H also holds lambda_envcheck_after/ (env_now.sha256 and extra_files.txt), each byte-equal to the archive's copy. The temporary extraction was deleted.
 - Explorer's environment (read only): its file list equals the box's env_now list minus the 285 extra paths (28,484 files). Only the column split on four names with spaces differed. networkx has no __pycache__ on Explorer. The environment is writable by this account, so a later Explorer job that imports networkx could write the same bytecode; Explorer's hashes-after is read under amendment 4.3's rule, with its own envcheck if its environment line differs.
 - 2026-12-22 11:39 EST: Explorer's environment hashed read only on a login node with the hashes job's own command: 1fc35d398656fe7184f83a8482a58ac1eb98d8b91a358d2a62111b5ddc7ddc12, the locked value (28,484 files; no .pyc newer than H/hashes_before/hashes.txt).
+
+## 2026-12-22 11:52 EST — amendment 4.3 locked
+
+- The author's go (Tue 12-22): "yes write amendment 4.3 and lock it". Written in protocol/v4/amend43/ (PROTOCOL.md section 7.10), commit 8a119ed; locked at 2026-12-22T11:52:37-05:00 (lcd_amend43.json, commit a8ac9d7). No held-out outcome had been read.
+- Tests: 710 of 710 pass; the 85 expected outputs byte-identical; 4.1's and 4.2's 16 Lambda cases give the same sets and byte-identical output under 4.2's reader (TEST_OUTPUT_compare42.txt).
+- On the box's real files (lambda_envcheck_after/, the archived copy), env_allow passes with 285 bytecode caches allowed, and refuses the same files against any other locked value.
