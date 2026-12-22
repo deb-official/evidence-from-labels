@@ -57,3 +57,22 @@
   special_tokens_map.json, tokenizer.json, tokenizer_config.json), except original/params.json, which the local copy
   lacks and the model's loading does not read.
 - 2026-12-21 12:45 EST: llama 44-46 resubmitted through lcd_submit.py (60000023-60000025): the last attempt of each part.
+- 2026-12-21 12:45 EST to 2026-12-22 03:22 EST: every box part COMPLETED (continuations after TIMEOUT at the 8-hour
+  limit as section 6 allows): short 51-53, more64 61-63, heat05 64-66, heat07 67-69 (amendment 4.1); llama 44-46
+  and whole 71-73 (amendment 4.2). The record is submissions_lambda.jsonl.
+- 2026-12-22 03:23 EST: job 60000032 (hashes, OUT H/hashes_after) COMPLETED in 2:03. qwen, llama, code, qwen_listing
+  and llama_listing equal the locked values; environment does NOT: the folder holds 285 files more than at the lock,
+  all of them networkx bytecode caches (lib/python3.11/site-packages/networkx/**/__pycache__/*.pyc), written by
+  Python at 2026-12-21 13:17 EST while the study's jobs ran (the box's copy of the environment is writable; nothing
+  else wrote there). The 28,484 files of the environment as copied from Explorer are all unchanged (sha256sum -c
+  against the list made on Explorer), none is missing, and the hashes script's own environment hash taken over those
+  files alone is 1fc35d398656fe7184f83a8482a58ac1eb98d8b91a358d2a62111b5ddc7ddc12, the locked value. The lists (the
+  extra files with their times, sizes and SHA-256, and the whole folder's SHA-256 list now) are kept with the box's
+  outputs. How the reading treats this is not yet decided; it is recorded here as found.
+- 2026-12-22 03:28 EST: the box's export (lcd_read.SACCT_COMMAND) written as H/sacct_lambda.txt (66 jobs, all on lam1).
+  The Hugging Face token deleted from the box.
+- 2026-12-22 03:30-03:33 EST: Explorer's login nodes did not answer (ssh timed out), so the box's outputs (113 files:
+  the 18 parts, hashes_before, hashes_after, sacct_lambda.txt; 254 MB as one tar) and the environment lists were copied
+  to the author's machine and checked there file by file against SHA-256 lists made on the box (all 113 equal), with
+  the box's job logs and slurm.conf. They go into Explorer's H when Explorer answers, checked again there.
+- 2026-12-22 03:34 EST: the box terminated (lambda-cloud term; launched 2026-12-21 00:31 EST, about 27 hours).
