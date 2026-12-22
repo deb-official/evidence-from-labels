@@ -76,3 +76,9 @@
   to the author's machine and checked there file by file against SHA-256 lists made on the box (all 113 equal), with
   the box's job logs and slurm.conf. They go into Explorer's H when Explorer answers, checked again there.
 - 2026-12-22 03:34 EST: the box terminated (lambda-cloud term; launched 2026-12-21 00:31 EST, about 27 hours).
+
+## 2026-12-22 11:38 EST — box outputs in Explorer's H; Explorer's environment listing
+
+- The archive reached Explorer in 2 MB pieces (each checked by SHA-256 on arrival) and was reassembled in ~/lam_stage/pull: box_outputs.tar, envcheck.tar and box_outputs_files.sha256 all pass pull.sha256.
+- Extracted afresh under /scratch: all 113 files pass box_outputs_files.sha256. The same 113 already lie in H=/scratch/saharoy.d/evid/held (hashes_before and hashes_after under the names lambda_hashes_before and lambda_hashes_after) and pass the same list with those two folders renamed. H also holds lambda_envcheck_after/ (env_now.sha256 and extra_files.txt), each byte-equal to the archive's copy. The temporary extraction was deleted.
+- Explorer's environment (read only): its file list equals the box's env_now list minus the 285 extra paths (28,484 files). Only the column split on four names with spaces differed. networkx has no __pycache__ on Explorer. The environment is writable by this account, so a later Explorer job that imports networkx could write the same bytecode; Explorer's hashes-after is read under amendment 4.3's rule, with its own envcheck if its environment line differs.
