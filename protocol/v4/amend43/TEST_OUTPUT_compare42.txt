@@ -1,0 +1,17 @@
+ok   none: same set True, same output True, exit 0
+ok   hashes_differ: same set True, same output True, exit 1
+ok   lambda: same set True, same output True, exit 0
+ok   lambda42: same set True, same output True, exit 0
+ok   lambda42_after_listing: same set True, same output True, exit 1
+ok   lambda42_after_llama: same set True, same output True, exit 1
+ok   lambda42_early: same set True, same output True, exit 1
+ok   lambda42_refused: same set True, same output True, exit 0
+ok   lambda42_started: same set True, same output True, exit 1
+ok   lambda_disallowed: same set True, same output True, exit 1
+ok   lambda_early: same set True, same output True, exit 1
+ok   lambda_four_attempts: same set True, same output True, exit 0
+ok   lambda_no_hashes_before: same set True, same output True, exit 1
+ok   lambda_refused: same set True, same output True, exit 0
+ok   lambda_started: same set True, same output True, exit 1
+ok   lambda_unexported: same set True, same output True, exit 1
+mismatches 0

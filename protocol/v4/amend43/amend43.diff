@@ -1,0 +1,173 @@
+--- ../amend42/lcd_read.py	2026-12-21 12:00:41
++++ lcd_read.py	2026-12-22 11:45:18
+@@ -315,7 +315,7 @@
+            "Loses": "Not reward-specific, and the paper says so."}}
+ REQUIRED = ("manifest", "manifest_commit", "held_split", "kept_split", "dedup", "addendum", "jobs_prelock",
+             "prelock_spec", "prelock_sacct", "submissions", "sacct", "ref", "lock_bundle", "check100")
+-CONFIG_KEYS = set(REQUIRED) | {"timestamp", "rescore", "check200", "hashes", "lambda"} | set(SEEDS)
++CONFIG_KEYS = set(REQUIRED) | {"timestamp", "rescore", "check200", "hashes", "lambda", "amendment43"} | set(SEEDS)
+ # Amendment 4.1 (Sun 2026-12-20; PROTOCOL.md section 7.8): the rival parts that may run on the Lambda box, its node,
+ # the hashes its pair of full content hashes jobs is held to (the box holds no Llama folder), and the config's
+ # optional "lambda" entry. Without that entry the reader is draft 12's, output for output.
+@@ -328,6 +328,18 @@
+ # hashes job after its runs is held to all of HASHES (llama lines included); its job before them (it ran when the box
+ # held no Llama folder) stays held to LAMBDA_HASHES. Without "amendment42" the reader is 4.1's, output for output.
+ LAMBDA42_METHODS = ("llama", "whole")
++# Amendment 4.3 (Tue 2026-12-22; PROTOCOL.md section 7.10): a hashes job's environment line may differ from
++# HASHES["environment"] only by Python bytecode caches written after the lock. The config's optional "amendment43"
++# ({"record": lcd_amend43.json, "envcheck": {name: folder}}) names, per hashes job (ENVCHECK_KEYS), a folder holding
++# that environment's listing as the job's command printed it (ENV_LISTING, sha256sum's lines) and the paths beyond the
++# lock's listing (ENV_EXTRA). The line passes only if the listing hashes to the job's line, every extra path is a
++# listed .pyc in a __pycache__ folder whose source .py is listed and not extra, no path is listed twice, and the
++# listing without the extra lines hashes to HASHES["environment"]. No other line has any allowance. Without
++# "amendment43" the reader is 4.2's, output for output.
++ENVCHECK_KEYS = ("before", "after", "lambda_before", "lambda_after")
++ENV_LISTING = "env_now.sha256"
++ENV_EXTRA = "extra_files.txt"
++PYC = re.compile(r"(?P<dir>\./(?:[^/\n]+/)*)__pycache__/(?P<mod>[^/.\n]+)\.cpython-311(?:\.opt-[12])?\.pyc")
+ HASH_JOBS = ("before", "after")  # the config's "hashes": {"before": hashes.txt path, "after": ...} (draft 10)
+ DECISION_KEYS = {"horizon", "order", "bar_a", "seeds"}
+ ROLES = ("base-rate", "check100", "check200")
+@@ -1305,7 +1317,39 @@
+     return got
+ 
+ 
+-def hashes_check(jobs, C, K, load, MAN, root=".", lam=None, extra=(), a42=None):
++def env_allow(folder, line, locked, load):
++    """Amendment 4.3 (section 7.10): whether a hashes job's environment line, which differs from the locked value,
++    differs only by bytecode caches written after the lock. folder holds ENV_LISTING (the job's own listing,
++    sha256sum's "<SHA-256>  <path>" lines, which the line hashes) and ENV_EXTRA (one path a line, those beyond the
++    lock's listing). Raises Bad unless all of section 7.10's conditions hold; returns the number of extra paths."""
++    lp, ep = posixpath.join(folder, ENV_LISTING), posixpath.join(folder, ENV_EXTRA)
++    text, xt = load(lp), load(ep)
++    need(isinstance(text, str) and isinstance(xt, str), f"{folder}: its listing or list of extra paths is not text")
++    need(sha(text.encode("utf-8")) == line, f"{lp} does not hash to the job's environment line {line} (amendment 4.3)")
++    need(text.endswith("\n") and xt.endswith("\n"), f"{folder}: a file that does not end in a newline (amendment 4.3)")
++    lines = text[:-1].split("\n")
++    paths = []
++    for k, x in enumerate(lines, 1):
++        m = re.fullmatch(r"[0-9a-f]{64}  (\./.+)", x)
++        need(m is not None, f"{lp}, line {k}: not a SHA-256 and a path (amendment 4.3)")
++        paths.append(m.group(1))
++    need(len(set(paths)) == len(paths), f"{lp}: a path listed twice (amendment 4.3)")
++    extra = xt[:-1].split("\n")
++    need(len(set(extra)) == len(extra), f"{ep}: a path listed twice (amendment 4.3)")
++    have, xs = set(paths), set(extra)
++    for x in extra:
++        m = PYC.fullmatch(x)
++        need(m is not None, f"{ep}: {x} is not a bytecode cache (*/__pycache__/*.cpython-311.pyc; amendment 4.3)")
++        need(x in have, f"{ep}: {x} is not in {lp} (amendment 4.3)")
++        src = m.group("dir") + m.group("mod") + ".py"
++        need(src in have and src not in xs, f"{ep}: {x}'s source {src} is not in the lock's listing (amendment 4.3)")
++    kept = "".join(f"{a}\n" for a, b in zip(lines, paths) if b not in xs)
++    need(sha(kept.encode("utf-8")) == locked, f"{lp} without the {len(extra)} paths of {ep} does not hash to the locked "
++                                              f"environment {locked} (amendment 4.3)")
++    return len(extra)
++
++
++def hashes_check(jobs, C, K, load, MAN, root=".", lam=None, extra=(), a42=None, env=None, env_notes=None):
+     """Section 7.4's full content hashes (draft 10; FACTS10.md section 3): two jobs of jobs/hashes_run.sbatch, each
+     with one COMPLETED job, the last for its output folder (the folder of the config's hashes path), at most ATTEMPTS
+     jobs there (draft 11: the earlier docstring also claimed an overlap check, which this function does not make; round 8 K's nit). The "before" one ended before the first Submit of any other recorded
+@@ -1318,7 +1362,10 @@
+     usual paths), its files are read from lam's copies, and only LAMBDA_HASHES are held to K's (the box holds no
+     Llama folder, so its llama lines are not read).
+     Amendment 4.2: a42, its "locked" time, with lam: the box's "after" job is then held to all of K's hashes (the box
+-    holds the Llama folder from 4.2 on); its "before" job stays held to LAMBDA_HASHES."""
++    holds the Llama folder from 4.2 on); its "before" job stays held to LAMBDA_HASHES.
++    Amendment 4.3: env, {key: folder} for this pair's jobs (the config's "envcheck" entries, "lambda_" dropped for the
++    box's pair). A job whose environment line alone of its held lines differs passes if env_allow holds for its folder;
++    each use is added to env_notes."""
+     voids = []
+     others = [j for j in jobs if j["method"] != "hashes"] + list(extra)
+     paths = C["hashes"] if lam is None else lam["hashes"]
+@@ -1364,9 +1411,18 @@
+             need(listed.get(posixpath.basename(p)) == MAN.get(p),
+                  f"{p} is not in the list of files job {j['job']} wrote ({lp}), or has another SHA-256 there")
+             full = a42 is not None and key == "after"
+-            bad = [f"{k} {got[k]}, locked {v}" for k, v in (K["hashes"] if full else want).items()
+-                   if got.get(k) != v]
+-            need(not bad, f"{p} differs from the locked values: " + "; ".join(bad))
++            ref = K["hashes"] if full else want
++            bad = [k for k, v in ref.items() if got.get(k) != v]
++            if env is not None and key in env and "environment" in bad:  # amendment 4.3
++                n = env_allow(env[key], got["environment"], ref["environment"], load)
++                bad.remove("environment")
++                env_notes.append(f"{p} (job {j['job']}): its environment line {got['environment']} is the locked "
++                             f"environment plus {n} bytecode caches, each of a source in the lock's listing "
++                             f"({env[key]})")
++            elif env is not None and key in env:
++                env_notes.append(f"{p} (job {j['job']}): its environment line is the locked value; {env[key]} not used")
++            need(not bad, f"{p} differs from the locked values: "
++                 + "; ".join(f"{k} {got[k]}, locked {ref[k]}" for k in bad))
+         except (Bad, Unlisted) as e:
+             voids.append(f"{w}: {e}")
+     return voids
+@@ -1656,6 +1712,17 @@
+         h = lam["hashes"]
+         if not isinstance(h, dict) or set(h) != set(HASH_JOBS) or not all(isinstance(v, str) and v for v in h.values()):
+             raise Refuse('the config\'s lambda hashes are not {"before": path, "after": path} (amendment 4.1)')
++    a43 = C.get("amendment43")
++    if a43 is not None:  # amendment 4.3
++        if (not isinstance(a43, dict) or set(a43) != {"record", "envcheck"} or not isinstance(a43["record"], str)
++                or not a43["record"] or not isinstance(a43["envcheck"], dict)
++                or not set(a43["envcheck"]) <= set(ENVCHECK_KEYS)
++                or not all(isinstance(v, str) and v for v in a43["envcheck"].values())):
++            raise Refuse('the config\'s "amendment43" is not {"record": path, "envcheck": {name: folder}} with names '
++                         "among " + ", ".join(ENVCHECK_KEYS) + " (amendment 4.3)")
++        if any(k.startswith("lambda_") for k in a43["envcheck"]) and C.get("lambda") is None:
++            raise Refuse('the config\'s "amendment43" names a Lambda envcheck, and the config has no "lambda" entry '
++                         "(amendment 4.3)")
+ 
+ 
+ def committed(manifest_path, commit):
+@@ -1807,6 +1874,7 @@
+     # shared inputs, then section 5's decision rebuilt
+     dec, subs, rows, hjobs, others = None, {}, {}, [], []
+     lam_rep = None  # amendment 4.1: what the Lambda box's line prints
++    a43, alock43, notes43 = None, None, []  # amendment 4.3
+     try:
+         split = load(C["held_split"])
+         need(isinstance(split, dict), "held split: not an object")
+@@ -1858,8 +1926,16 @@
+         hjobs, others = held_jobs(subs, rows, lock, {j["job"] for j in pre_jobs}, roles,
+                                   bind={"scripts": K["scripts"], "code_dir": K["code_dir"]})
+         rescore_apart(hjobs, C, root)
++        a43, env43, envl43, notes43 = C.get("amendment43"), None, None, []
++        if a43 is not None:  # amendment 4.3
++            r43 = load(a43["record"])
++            need(isinstance(r43, dict), "amendment 4.3's record is not an object")
++            alock43 = when(r43.get("locked"), "amendment 4.3: locked")
++            need(alock43 > lock, "amendment 4.3 was fixed before the lock")
++            env43 = {k: v for k, v in a43["envcheck"].items() if k in HASH_JOBS}
++            envl43 = {k[len("lambda_"):]: v for k, v in a43["envcheck"].items() if k.startswith("lambda_")}
+         if C.get("lambda") is None:
+-            voids += hashes_check(hjobs, C, K, load, MAN, root)  # draft 10 (FACTS10.md section 3)
++            voids += hashes_check(hjobs, C, K, load, MAN, root, env=env43, env_notes=notes43)  # draft 10 (FACTS10.md 3)
+         else:  # amendment 4.1: the Lambda box's record and export, reconciled as Explorer's are
+             lam = C["lambda"]
+             lsubs = submissions(load(lam["submissions"]), lam["submissions"])
+@@ -1906,8 +1982,11 @@
+                                  + ", ".join(ran) + "); amendment "
+                                  + ("4.2" if key[0] in LAMBDA42_METHODS else "4.1")
+                                  + " moves a part only if no Explorer job of it started")
+-            voids += hashes_check(hjobs, C, K, load, MAN, root, extra=lrun)
+-            voids += hashes_check(ljobs, C, K, load, MAN, root, lam=lam, a42=alock42)
++            if a43 is not None:
++                need(alock43 > (alock42 or alock), "amendment 4.3 was fixed before amendment "
++                                                   + ("4.2" if alock42 is not None else "4.1"))
++            voids += hashes_check(hjobs, C, K, load, MAN, root, extra=lrun, env=env43, env_notes=notes43)
++            voids += hashes_check(ljobs, C, K, load, MAN, root, lam=lam, a42=alock42, env=envl43, env_notes=notes43)
+             lz = {k: [j["job"] for j in ljobs if j["method"] == "hashes" and j["state"] == "COMPLETED"
+                       and posixpath.basename(posixpath.normpath(j["out"])) == f"hashes_{k}"] for k in HASH_JOBS}
+             hz_jobs = [j for j in ljobs if j["method"] == "hashes"
+@@ -2002,6 +2081,9 @@
+                  + (": " + ", ".join(f"{j} {n}" for j, n in others) if others else ""))
+         if lam_rep:
+             L.append(lam_rep)
++        if a43 is not None:
++            L.append(f"amendment 4.3 (fixed {alock43.isoformat()}; section 7.10): hashes jobs whose environment line "
++                     "was read with its envcheck folder: " + ("; ".join(notes43) or "none"))
+         hz = {k: [j["job"] for j in hjobs if j["method"] == "hashes" and j["state"] == "COMPLETED"
+                   and resolve(j["out"], root) == resolve(posixpath.dirname(C["hashes"][k]) or ".", root)]
+               for k in HASH_JOBS}
