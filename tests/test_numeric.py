@@ -223,11 +223,13 @@ def test_an_end_sample_cut_off_goes_on_from_its_saved_chunks(tmp_path, monkeypat
     monkeypatch.setattr(numeric, "END_CHUNK", 2)  # 3 probes: chunks of 2 and 1
     base = ["train", "--problems", str(data), "--split", str(plan), "--model", "Qwen3-4B", "--tiny", "--k", "4"]
     base += ["--prompts", "2", "--max-new", "6", "--steps", "2", "--end-sample", "3", "--snapshot-every", "1"]
+    base += ["--end-max-new", "8", "--save-final"]
     numeric.main([*base, "--out", str(tmp_path / "whole")])
-    sampled, calls = numeric.sampled, []
+    sampled, calls, limits = numeric.sampled, [], []
 
     def stops(*x, **y):
         calls.append(len(x[1]))
+        limits.append(x[3])
         if len(calls) == 2:  # the second chunk of the end sample: a time limit
             raise KeyboardInterrupt
         return sampled(*x, **y)
@@ -237,8 +239,9 @@ def test_an_end_sample_cut_off_goes_on_from_its_saved_chunks(tmp_path, monkeypat
         m.setattr(numeric, "sampled", stops)
         with pytest.raises(KeyboardInterrupt):
             numeric.main(cut)
-    assert calls == [2, 1]
+    assert calls == [2, 1] and limits == [8, 8]
     assert (tmp_path / "cut" / "end_sample.parts.json").exists() and not (tmp_path / "cut" / "done").exists()
+    assert (tmp_path / "cut" / "final_adapter.pt").is_file()
     again = []
     with monkeypatch.context() as m:
         m.setattr(numeric, "sampled", lambda *x, **y: again.append(len(x[1])) or sampled(*x, **y))
@@ -247,6 +250,12 @@ def test_an_end_sample_cut_off_goes_on_from_its_saved_chunks(tmp_path, monkeypat
     whole = json.loads((tmp_path / "whole" / "end_sample.json").read_text())
     assert json.loads((tmp_path / "cut" / "end_sample.json").read_text()) == whole
     assert not (tmp_path / "cut" / "end_sample.parts.json").exists() and (tmp_path / "cut" / "done").exists()
+    whole_final = torch.load(tmp_path / "whole" / "final_adapter.pt", weights_only=True)
+    cut_final = torch.load(tmp_path / "cut" / "final_adapter.pt", weights_only=True)
+    assert whole_final["config"] == cut_final["config"]
+    assert whole_final["config"]["save_final"] and whole_final["config"]["end_max_new"] == 8
+    assert whole_final["adapter"].keys() == cut_final["adapter"].keys()
+    assert all(torch.equal(whole_final["adapter"][k], cut_final["adapter"][k]) for k in whole_final["adapter"])
 
 
 def test_a_resumed_run_drops_the_files_written_after_its_snapshot(tmp_path, monkeypatch):

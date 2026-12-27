@@ -380,6 +380,10 @@ def train(a: argparse.Namespace) -> None:
             got = sampled(policy, probes, a.sample_n, a.max_new, seed, at_once=a.sample_rows, texts=True)
             save(a.out / "samples" / f"{step:04d}.json", {r["id"]: x for r, x in zip(probes, got, strict=True)})
         if step == a.steps:
+            if a.save_final:
+                final = {"config": config, "adapter": policy.lora_state()}
+                torch.save(final, a.out / "final_adapter.pt.part")
+                (a.out / "final_adapter.pt.part").replace(a.out / "final_adapter.pt")
             break
         t0 = time.time()
         if len(order) < a.prompts:
@@ -441,7 +445,12 @@ def train(a: argparse.Namespace) -> None:
             got += parts.get(
                 f"probes {c}",
                 lambda c=c, seed=seed: sampled(
-                    policy, probes[c : c + END_CHUNK], a.end_sample, a.max_new, seed, at_once=a.sample_rows
+                    policy,
+                    probes[c : c + END_CHUNK],
+                    a.end_sample,
+                    a.end_max_new or a.max_new,
+                    seed,
+                    at_once=a.sample_rows,
                 ),
             )
         save(a.out / "end_sample.json", {r["id"]: x for r, x in zip(probes, got, strict=True)})
@@ -572,6 +581,8 @@ def main(argv: list[str] | None = None) -> None:
             p.add_argument("--budget", type=int, default=32000)
             p.add_argument("--snapshot-every", type=int, default=10)
             p.add_argument("--end-sample", type=int, default=0, help="replies to each probe after the last update")
+            p.add_argument("--end-max-new", type=int, default=0, help="final-sample token limit; 0 uses --max-new")
+            p.add_argument("--save-final", action="store_true", help="retain the final LoRA adapter and configuration")
             p.add_argument("--sample-at", type=numbers, default=[], help="updates after which the probes are sampled")
             p.add_argument("--sample-n", type=int, default=16, help="replies to each probe at each --sample-at")
             p.add_argument(

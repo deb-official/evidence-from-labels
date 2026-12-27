@@ -1,0 +1,69 @@
+{
+  "schema": "evidence-from-labels/llama-confirm-design-power-v1",
+  "status": "design only; archived exploratory outcomes were used, and no fresh outcome was read",
+  "inputs_sha256": {
+    "pilot_scores": "4f3bee0e8567077f9c5aef2887aa3c064f5891a0c83087c68ff834020ad88688",
+    "official_v4_reader": "07bcb0d4a1e0ebdacf66e877bf077239b8a4366b494bba19aa0aa27de31ee465"
+  },
+  "method": "For each cell, draw positives and negatives independently with replacement from the frozen v6 majority-outcome pairs, preserving n=300 and the cell's positive count. Apply v4's paired permutation test to each single-seed score vector, using raw scores except for mid-ranks against negative length. The probe-level approximation swaps probes independently.",
+  "claim_order": [
+    "true_vs_shuffled",
+    "true_vs_length"
+  ],
+  "descriptive_comparisons": [
+    "true_vs_starting"
+  ],
+  "midrank_comparisons": [
+    "true_vs_length"
+  ],
+  "alpha": 0.025,
+  "permutations": 4000,
+  "permutation_seed": 1,
+  "draws_per_cell": 1000,
+  "design_seed": 701,
+  "n": 300,
+  "source_positives": 68,
+  "cells": {
+    "40": {
+      "marginal_rejection": {
+        "true_vs_shuffled": 0.823,
+        "true_vs_starting": 0.307,
+        "true_vs_length": 1.0
+      },
+      "confirmatory_rejection_in_fixed_sequence": {
+        "true_vs_shuffled": 0.823,
+        "true_vs_length": 0.823
+      },
+      "all_confirmatory": 0.823
+    },
+    "68": {
+      "marginal_rejection": {
+        "true_vs_shuffled": 0.968,
+        "true_vs_starting": 0.431,
+        "true_vs_length": 1.0
+      },
+      "confirmatory_rejection_in_fixed_sequence": {
+        "true_vs_shuffled": 0.968,
+        "true_vs_length": 0.968
+      },
+      "all_confirmatory": 0.968
+    },
+    "100": {
+      "marginal_rejection": {
+        "true_vs_shuffled": 0.99,
+        "true_vs_starting": 0.586,
+        "true_vs_length": 1.0
+      },
+      "confirmatory_rejection_in_fixed_sequence": {
+        "true_vs_shuffled": 0.99,
+        "true_vs_length": 0.99
+      },
+      "all_confirmatory": 0.99
+    }
+  },
+  "limitations": [
+    "Rates are conditional on the exploratory v6 score/outcome relationships, which may be selected or noisy.",
+    "Fresh training-run variation and family-cluster dependence are not simulated.",
+    "These are design rejection rates, not pilot p-values, confirmatory results, or promised fresh-study power"
+  ]
+}

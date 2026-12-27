@@ -1,0 +1,123 @@
+{
+ "schema": "evidence-from-labels/llama-confirm-spec-v1",
+ "status": "draft for author approval; no GPU submission is authorized",
+ "analysis_status": "confirmatory fresh-outcome replication of frozen exploratory v6 predictors on the same 300 problems",
+ "population": {
+  "n": 300,
+  "source": "the frozen v6 Llama-probe subset; no fresh-problem or newly-solved claim",
+  "subset_sha256": "c10442b37f10c8069e509d88f2efd4f5d692f1e1f66737ac3774ce8fb51f2942",
+  "split_sha256": "59a0955332c273523217bb2760a6efa3c58d67de58656134859b2d772e542067",
+  "ids_sha256": "4f07bf7ac80b16c1ce81fddaa460870233e71608cf548f34d19353aa323d1758",
+  "problems_sha256": "4bba94887de72badf2af2259aa3dec850371cdb780695531933952e8954eb0c9"
+ },
+ "model": "Llama-3.1-8B-Instruct",
+ "model_revision": "0e9e39f249a16976918f6564b8830bc894c89659",
+ "frozen_v6": {
+  "lock_sha256": "2a8299640c7bf46e8d20a4a7e3fb0135d971fc6ba641a3b23466bf06b8ce1eab",
+  "reader_sha256": "4dade2c02deded643b2415b88eed03281f9131093e697742858f3a5f6422599b",
+  "report_sha256": "c79e526eb826af5abea445b9440e0df5cc3cb56bbeba77289339f5d00212e681",
+  "scores_sha256": "4f3bee0e8567077f9c5aef2887aa3c064f5891a0c83087c68ff834020ad88688",
+  "validation_sha256": "b6bde45bd40cb02c927bce5419fa621c3773359ab18389a5a805610be80d4cfb",
+  "score_names": ["llama_true", "llama_shuffled", "llama_starting", "llama_negative_length"],
+  "probe_seed": 611,
+  "starting_seed": 612
+ },
+ "official_v4_reader_sha256": "07bcb0d4a1e0ebdacf66e877bf077239b8a4366b494bba19aa0aa27de31ee465",
+ "design_power": {
+  "script_sha256": "2a6288ebb446f1a7df85676ee868701d6ac90ea8ded1bf0a02f0711fd6db0bfb",
+  "output_sha256": "29789efe82e1b3d0749040209cd90d7c3b6fd03500625b632a63e82b2291d09c",
+  "draws_per_cell": 1000,
+  "permutations": 4000,
+  "design_seed": 701,
+  "positive_cells": [40, 68, 100],
+  "midrank_comparisons": ["true_vs_length"]
+ },
+ "fresh_outcome_seeds": [47, 48, 49],
+ "training": {
+  "updates": 100,
+  "prompts_per_update": 16,
+  "replies_per_prompt": 8,
+  "learning_rate": 5e-05,
+  "clip": 1.0,
+  "training_max_new_tokens": 1024,
+  "eval_at": [0, 100],
+  "eval_max_new_tokens": 1024,
+  "eval_batch": 32,
+  "sample_rows": 64,
+  "budget": 16000,
+  "snapshot_every": 10,
+  "save_final_adapter": true
+ },
+ "outcome": {
+  "max_new_tokens": 2048,
+  "temperature": 1.0,
+  "replies_per_probe": 64,
+  "rule": "positive when at least one of 64 final sampled replies passes the verifier",
+  "majority": "positive in at least two of fresh seeds 47, 48, and 49",
+  "per_seed": "report each fresh seed separately as descriptive evidence"
+ },
+ "gates": {
+  "minimum_completed_per_seed": 285,
+  "minimum_common_completed": 285,
+  "minimum_majority_positives": 40,
+  "minimum_per_seed_positives": 40,
+  "minimum_negatives": 40
+ },
+ "comparisons": {
+  "all": [
+   ["llama_true", "llama_shuffled"],
+   ["llama_true", "llama_starting"],
+   ["llama_true", "llama_negative_length"],
+   ["llama_shuffled", "llama_starting"],
+   ["llama_shuffled", "llama_negative_length"],
+   ["llama_starting", "llama_negative_length"]
+  ],
+  "confirmatory_order": [
+   ["llama_true", "llama_shuffled"],
+   ["llama_true", "llama_negative_length"]
+  ],
+  "descriptive_only": [
+   ["llama_true", "llama_starting"]
+  ]
+ },
+ "statistics": {
+  "test": "v4 one-sided raw-score paired family-cluster permutation test on the fresh majority outcome",
+  "alpha": 0.025,
+  "permutations": 4000,
+  "permutation_seed": 1,
+  "midrank_comparisons": ["llama_true_minus_llama_negative_length"],
+  "multiple_testing": "fixed-sequence gatekeeping; the second claim is confirmatory only if the first beats",
+  "per_seed_tests": false,
+  "confidence_intervals": false,
+  "area_minimum_for_continuation": 0.75,
+  "continuation": "no automatic extension; fresh problems or probe seeds require separate approval"
+ },
+ "budget": {
+  "hard_gpu_hours": 30.0,
+  "hard_hours_per_seed": 10.0,
+  "per_job_hour_limit": 6.0,
+  "maximum_jobs_per_seed": 2,
+  "standalone_smoke_run": false,
+  "unused_budget": "no additional arm, seed, probe, or continuation beyond the approved stop rule"
+ },
+ "execution": {
+  "venue": "Lambda",
+  "instance_type": "gpu_1x_h100_sxm5",
+  "gpu": "H100 (80 GB SXM5)",
+  "tres": "gres/gpu:h100:1",
+  "features": "h100@80g",
+  "nodes": ["lam1"],
+  "scheduler": "sequential process runner with Slurm-compatible records",
+  "max_concurrent_jobs": 1,
+  "price_usd_per_hour": 4.89,
+  "hard_billed_box_hours": 32.0,
+  "hard_charge_usd": 156.48
+ },
+ "scope": [
+  "same 300 problems and frozen v6 probe scores; no fresh-problem or probe-seed-stability claim",
+  "fresh final sampled capability, not newly-solved or greedy transfer",
+  "no reward-free, sharpening, practical-forecast, or training-use claim",
+  "Lambda H100 costs only; no cross-system cost ratio"
+ ],
+ "output_schema": "evidence-from-labels/llama-confirm-report-v1"
+}

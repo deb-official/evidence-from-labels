@@ -227,9 +227,12 @@ def test_job_scripts_pin_current_source_and_subset():
     for path in sorted((ROOT / "src").rglob("*.py"), key=lambda item: item.as_posix()):
         lines.append(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.relative_to(ROOT).as_posix()}\n")
     source_sha = hashlib.sha256("".join(lines).encode()).hexdigest()
+    # v7 extends numeric.py; the unchanged v6 jobs still pin v6's source, while test_llama_confirm.py checks v7's jobs.
+    v6_source = "8e9707465131d23585dada6b6137e034fb5c455414e7f7659ead392982283d97"
+    expected_source = v6_source if (ROOT / "protocol/v7/confirm_spec.json").exists() else source_sha
     for arm in fixtures.ARMS:
         text = (ROOT / f"protocol/v6/jobs/{arm}.sbatch").read_text()
-        assert f"CODE_SHA={source_sha}" in text
+        assert f"CODE_SHA={expected_source}" in text
         assert "59a0955332c273523217bb2760a6efa3c58d67de58656134859b2d772e542067" in text
         assert "--model Llama-3.1-8B-Instruct" in text or "--measured $M" in text
 
