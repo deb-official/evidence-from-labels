@@ -169,15 +169,23 @@ def test_end_sample_and_shuffled_reward(tmp_path, monkeypatch):
     numeric.main(["split", "--problems", str(data), "--out", str(plan), "--probes", "3"])
     monkeypatch.setattr(numeric, "right", lambda text, answer: len(text) % 2 == 0)
     base = ["train", "--problems", str(data), "--split", str(plan), "--model", "Qwen3-4B", "--tiny", "--k", "4"]
-    base += ["--prompts", "2", "--max-new", "6", "--steps", "2", "--end-sample", "3"]
+    base += ["--prompts", "2", "--max-new", "6", "--steps", "2", "--end-sample", "3", "--lr", "0"]
+    torch.manual_seed(123)
     numeric.main([*base, "--out", str(tmp_path / "a"), "--shuffle-reward"])
+    torch.manual_seed(123)
+    numeric.main([*base, "--out", str(tmp_path / "true")])
     got = json.loads((tmp_path / "a" / "end_sample.json").read_text())
     assert sorted(got) == sorted(json.loads(plan.read_text())["probe"]) and all(
         len(x["right"]) == 3 for x in got.values()
     )
     assert json.loads((tmp_path / "a" / "config.json").read_text())["shuffle_reward"] is True
     steps = [json.loads(x) for x in (tmp_path / "a" / "steps.jsonl").read_text().splitlines()]
-    assert len(steps) == 2  # shuffling keeps the batch's reward total
+    true_steps = [json.loads(x) for x in (tmp_path / "true" / "steps.jsonl").read_text().splitlines()]
+    assert len(steps) == len(true_steps) == 2
+    for index, (shuffled, true) in enumerate(zip(steps, true_steps, strict=True)):
+        assert shuffled["problems"] == true["problems"]
+        assert shuffled["replies_sha256"] == true["replies_sha256"], index
+        assert shuffled["reward"] == pytest.approx(true["reward"])
 
 
 def test_probes_sampled_after_chosen_updates_and_batches_logged(tmp_path, monkeypatch):

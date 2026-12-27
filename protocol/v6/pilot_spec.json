@@ -1,0 +1,114 @@
+{
+ "schema": "evidence-from-labels/llama-probe-pilot-spec-v1",
+ "status": "draft for author approval; no GPU submission is authorized",
+ "analysis_status": "exploratory; archived Llama outcomes were opened before this pilot was designed",
+ "population_n": 772,
+ "subset_n": 300,
+ "subset_seed": 601,
+ "probe_seed": 611,
+ "starting_seed": 612,
+ "model": "Llama-3.1-8B-Instruct",
+ "model_revision": "0e9e39f249a16976918f6564b8830bc894c89659",
+ "qwen_outcome_seeds": [41, 42, 43],
+ "llama_outcome_seeds": [44, 45, 46],
+ "qwen_probe_seeds": [21, 22, 23],
+ "qwen_starting_seeds": [61, 62, 63],
+ "measurement": {
+  "updates": 16,
+  "prompts_per_update": 16,
+  "replies_per_prompt": 8,
+  "learning_rate": 0.0,
+  "like_learning_rate": 5e-05,
+  "max_new_tokens": 1024,
+  "temperature": 1.0,
+  "eval_batch": 32,
+  "sample_rows": 64,
+  "budget": 16000,
+  "eval_at": [0]
+ },
+ "probe": {
+  "marks": [2, 4, 8, 16],
+  "replies_per_mark": 16,
+  "replies_per_probe": 64,
+  "readout": "mean verifier pass over all 64 replies"
+ },
+ "starting": {
+  "mark": 0,
+  "replies_per_probe": 64,
+  "sampling_readout": "mean verifier pass over all 64 replies",
+  "length_readout": "negative mean reply-token count over the same 64 replies"
+ },
+ "outcome": {
+  "rule": "at least one verifier-passing reply among 64 archived final Llama samples",
+  "majority": "positive in at least two of seeds 44, 45, 46",
+  "per_seed": "report seeds 44, 45, and 46 separately"
+ },
+ "gates": {
+  "minimum_completed_per_arm": 285,
+  "minimum_common_completed": 285,
+  "minimum_majority_positives": 40,
+  "minimum_per_seed_positives": 40,
+  "minimum_negatives": 40
+ },
+ "comparisons": {
+  "primary_areas": ["llama_true", "llama_shuffled", "llama_starting", "llama_negative_length"],
+  "secondary_areas": ["qwen_true", "qwen_shuffled", "qwen_starting", "qwen_negative_length"],
+  "llama_differences": [
+   ["llama_true", "llama_shuffled"],
+   ["llama_true", "llama_starting"],
+   ["llama_true", "llama_negative_length"],
+   ["llama_shuffled", "llama_starting"],
+   ["llama_shuffled", "llama_negative_length"],
+   ["llama_starting", "llama_negative_length"]
+  ],
+  "cross_model_differences": [
+   ["llama_true", "qwen_true"],
+   ["llama_shuffled", "qwen_shuffled"],
+   ["llama_starting", "qwen_starting"],
+   ["llama_negative_length", "qwen_negative_length"]
+  ],
+  "inference": "descriptive ROC areas and paired area differences only; no p-values or confidence intervals"
+ },
+ "validation": {
+  "tolerance": 0.00051,
+  "qwen_majority_areas": {
+   "qwen_true": 0.901,
+   "qwen_shuffled": 0.931,
+   "qwen_starting": 0.802,
+   "qwen_negative_length": 0.740
+  },
+  "llama_majority_areas": {
+   "qwen_true": 0.791,
+   "qwen_shuffled": 0.761,
+   "qwen_starting": 0.713,
+   "qwen_negative_length": 0.726
+  }
+ },
+ "budget": {
+  "hard_gpu_hours": 16.0,
+  "gpu": "one H100 80GB SXM5 per job",
+  "measurement_job_hour_limit": 1.5,
+  "sampling_job_hour_limit": 4.0,
+  "standalone_smoke_run": false,
+  "unused_budget": "no additional arm, seed, probe, or continuation beyond the approved stop rule"
+ },
+ "execution": {
+  "venue": "Lambda",
+  "instance_type": "gpu_1x_h100_sxm5",
+  "gpu": "H100 (80 GB SXM5)",
+  "tres": "gres/gpu:h100:1",
+  "features": "h100@80g",
+  "nodes": ["lam1"],
+  "scheduler": "sequential process runner with Slurm-compatible records",
+  "interpreter_sha256": "e3cb8a51823871aa727c536610be96cd7351378dd3344c5cb6c84eacd959f12b",
+  "distributions_sha256": "6399b00515ecd567bda153354c42eb4c69a4efa62ff9f1b7b663d1f7792b5e99",
+  "llama_full_sha256": "c4666171a7f1b09624ae0a748a03a119424f3ee6a20d3239c338c6d54c4d1f6f",
+  "llama_listing_sha256": "d9c4ef4864247fa3b2d1facfa12e04ae99be21b2d78cf24b01c9cc26edb5ded3",
+  "max_concurrent_jobs": 1,
+  "price_usd_per_hour": 4.89,
+  "hard_billed_box_hours": 16.0,
+  "hard_charge_usd": 78.24,
+  "model_transport": "four weight shards from RedHatAI/Llama-3.1-8B-Instruct revision 83c927477af31b2c66de4c0210ae5fa04b28289b plus ten verified small files from Explorer"
+ },
+ "output_schema": "evidence-from-labels/llama-probe-pilot-report-v2"
+}

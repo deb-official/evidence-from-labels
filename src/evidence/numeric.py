@@ -404,6 +404,9 @@ def train(a: argparse.Namespace) -> None:
         info |= {
             "step": step,
             "problems": [r["id"] for r in batch],
+            "replies_sha256": hashlib.sha256(
+                json.dumps(replies.texts, ensure_ascii=False, separators=(",", ":")).encode()
+            ).hexdigest(),
             "reward": sum(map(sum, hits)) / (a.prompts * a.k),
             "answered": sum(answered(t, r) for r, ts in zip(batch, replies.texts, strict=True) for t in ts)
             / (a.prompts * a.k),
