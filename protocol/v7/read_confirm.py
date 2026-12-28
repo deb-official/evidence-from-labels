@@ -210,6 +210,7 @@ def verify_manifest(root):
         str(path.relative_to(root)) for path in root.rglob("*") if path.is_file() and path.name != "run_manifest.json"
     }
     need(actual == set(files), "run outputs differ from the manifest path set")
+    return sha256(manifest_path)
 
 
 def verify_environment(root):
@@ -230,19 +231,26 @@ def elapsed_seconds(text):
 
 
 def scheduler_cost(root, spec, job_script):
+    instance = load_json(root / "instance.json")
+    need(instance.get("schema") == "evidence-from-labels/llama-confirm-instance-v1", "wrong instance-record schema")
+    seed = instance.get("seed")
+    need(seed in SEEDS, "invalid assigned fresh seed")
+    need(isinstance(instance.get("id"), str) and instance["id"], "missing instance ID")
+    need(instance.get("instance_type") == spec["execution"]["instance_type"], "wrong instance type")
+    need(instance.get("price_usd_per_hour") == spec["execution"]["price_usd_per_hour"], "wrong instance price")
+    method = f"outcome_{seed}"
     submissions_path = root / "submissions.jsonl"
     submissions = [parse_json(line) for line in submissions_path.read_text().splitlines() if line.strip()]
-    need(submissions, "no fresh-outcome jobs were submitted")
+    need(submissions, f"no fresh-outcome jobs were submitted for seed {seed}")
     need(len({row["job"] for row in submissions}) == len(submissions), "duplicate job in submissions.jsonl")
     for row in submissions:
-        need(row["method"] in METHODS and row["method"] == f"outcome_{row['seed']}", "unapproved outcome job")
+        need(row["method"] == method and row["seed"] == seed, "unapproved seed on this instance")
+        need(row.get("instance") == instance["id"], "job instance identity mismatch")
         need(row["part"] == "outcome", "wrong job part")
         need(row["script_sha256"] == job_script, f"job {row['job']} used an unlocked script")
         need(row["tres"] == spec["execution"]["tres"], "wrong GPU allocation")
         need(row["features"] == spec["execution"]["features"], "wrong GPU features")
-    for method in METHODS:
-        count = sum(row["method"] == method for row in submissions)
-        need(count <= spec["budget"]["maximum_jobs_per_seed"], f"{method} exceeds its job cap")
+    need(len(submissions) <= spec["budget"]["maximum_jobs_per_seed"], f"{method} exceeds its job cap")
     with (root / "sacct.psv").open(newline="") as handle:
         rows = [
             row for row in csv.DictReader(handle, fieldnames=SACCT_FIELDS, delimiter="|") if "." not in row["JobID"]
@@ -254,7 +262,7 @@ def scheduler_cost(root, spec, job_script):
     for job_id, job_rows in by_job.items():
         if any(row["JobName"] == "evidence-llama7" for row in job_rows):
             need(job_id in submitted, f"unrecorded fresh-outcome GPU job: {job_id}")
-    costs = dict.fromkeys(METHODS, 0)
+    seconds_used = 0
     intervals = []
     for submission in submissions:
         job_id = submission["job"]
@@ -264,7 +272,7 @@ def scheduler_cost(root, spec, job_script):
         need(job_rows[-1]["State"].split()[0] in TERMINAL, f"job {job_id} is not terminal")
         for row in job_rows:
             seconds = elapsed_seconds(row["Elapsed"])
-            costs[submission["method"]] += seconds
+            seconds_used += seconds
             need(
                 elapsed_seconds(row["Timelimit"]) <= round(spec["budget"]["per_job_hour_limit"] * 3600),
                 "job limit exceeded",
@@ -277,22 +285,32 @@ def scheduler_cost(root, spec, job_script):
                 intervals.append((start, end, job_id))
     intervals.sort()
     for previous, current in itertools.pairwise(intervals):
-        need(current[0] >= previous[1], f"outcome jobs {previous[2]} and {current[2]} overlap")
-    for method, seconds in costs.items():
-        need(seconds <= round(spec["budget"]["hard_hours_per_seed"] * 3600), f"{method} exceeds its hour cap")
-    total = sum(costs.values())
+        need(current[0] >= previous[1], f"outcome jobs {previous[2]} and {current[2]} overlap on one instance")
+    need(seconds_used <= round(spec["budget"]["hard_hours_per_seed"] * 3600), f"{method} exceeds its hour cap")
+    return {"seed": seed, "instance": instance["id"], "seconds": seconds_used, "jobs": len(submissions)}
+
+
+def combined_scheduler_cost(parts, spec):
+    need({part["seed"] for part in parts} == set(SEEDS), "each fresh seed must have exactly one instance archive")
+    need(len({part["instance"] for part in parts}) == len(SEEDS), "instance IDs must be distinct")
+    seconds = {f"outcome_{part['seed']}": part["seconds"] for part in parts}
+    total = sum(seconds.values())
     need(total <= round(spec["budget"]["hard_gpu_hours"] * 3600), "the hard GPU-hour cap was exceeded")
     return {
         "accounting": (
             "sum of sacct Elapsed for every fresh-outcome job, including failures and continuations; one H100 each"
         ),
-        "seconds_by_seed": costs,
-        "gpu_hours_by_seed": {method: seconds / 3600 for method, seconds in costs.items()},
+        "seconds_by_seed": seconds,
+        "gpu_hours_by_seed": {method: value / 3600 for method, value in seconds.items()},
         "total_gpu_hours": total / 3600,
         "hard_gpu_hour_cap": spec["budget"]["hard_gpu_hours"],
         "hard_billed_box_hour_cap": spec["execution"]["hard_billed_box_hours"],
         "hard_charge_cap_usd": spec["execution"]["hard_charge_usd"],
-        "jobs": len(submissions),
+        "jobs": sum(part["jobs"] for part in parts),
+        "instances": [
+            {"id": part["instance"], "seed": part["seed"], "jobs": part["jobs"]}
+            for part in sorted(parts, key=lambda part: part["seed"])
+        ],
     }
 
 
@@ -385,10 +403,19 @@ def run(args, lock):
     if args.validate:
         print(dump(validation), end="")
         return
-    root = args.new_root
-    verify_manifest(root)
-    verify_environment(root)
-    cost = scheduler_cost(root, args.spec, lock["job_scripts_sha256"]["protocol/v7/jobs/outcome_run.sbatch"])
+    roots = args.new_root or []
+    need(len(roots) == len(SEEDS), "--run requires exactly three independent --new-root archives")
+    root_by_seed, parts = {}, []
+    manifest_hashes = {}
+    for root in roots:
+        manifest_hash = verify_manifest(root)
+        verify_environment(root)
+        part = scheduler_cost(root, args.spec, lock["job_scripts_sha256"]["protocol/v7/jobs/outcome_run.sbatch"])
+        need(part["seed"] not in root_by_seed, "duplicate fresh-seed archive")
+        root_by_seed[part["seed"]] = root
+        manifest_hashes[str(part["seed"])] = manifest_hash
+        parts.append(part)
+    cost = combined_scheduler_cost(parts, args.spec)
     ids = load_json(args.pilot_dir / "subset_300.json")["ids"]
     with (args.pilot_dir / "pilot_scores.csv").open(newline="") as handle:
         pilot_rows = list(csv.DictReader(handle))
@@ -397,7 +424,7 @@ def run(args, lock):
     }
     outcomes, yields, invalid = {}, {}, {}
     for seed in SEEDS:
-        valid, bad = read_seed(root, seed, ids, args.spec)
+        valid, bad = read_seed(root_by_seed[seed], seed, ids, args.spec)
         outcomes[seed] = set(valid)
         yields[str(seed)] = len(valid)
         invalid[str(seed)] = bad
@@ -405,7 +432,7 @@ def run(args, lock):
     outcome_matrix = np.zeros((len(SEEDS), len(common)), dtype=int)
     if common:
         for row, seed in enumerate(SEEDS):
-            records = load_json(root / f"outcome_{seed}" / "end_sample.json")
+            records = load_json(root_by_seed[seed] / f"outcome_{seed}" / "end_sample.json")
             outcome_matrix[row] = [int(any(records[ids[index]]["right"])) for index in common]
     majority = outcome_matrix.sum(axis=0) >= 2
     gates = args.spec["gates"]
@@ -430,6 +457,7 @@ def run(args, lock):
         "gates": {"yield_passed": yield_passed, "majority_outcome_passed": bool(majority_passed)},
         "fresh_outcome": {"seeds": list(SEEDS), **args.spec["outcome"]},
         "cost": cost,
+        "run_manifest_sha256_by_seed": manifest_hashes,
         "scope": args.spec["scope"],
     }
     if yield_passed and majority_passed:
@@ -517,7 +545,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", type=Path, required=True)
     parser.add_argument("--pilot-dir", type=Path, required=True)
-    parser.add_argument("--new-root", type=Path)
+    parser.add_argument("--new-root", type=Path, action="append")
     parser.add_argument("--spec", type=Path, required=True)
     parser.add_argument("--v4-reader", type=Path, required=True)
     parser.add_argument("--power", type=Path, required=True)

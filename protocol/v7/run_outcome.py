@@ -1,4 +1,4 @@
-"""Run one approved fresh-outcome seed on a single H100 and write Slurm-compatible process records."""
+"""Run one assigned fresh-outcome seed per H100 instance and write Slurm-compatible process records."""
 
 import argparse
 import datetime
@@ -60,7 +60,10 @@ def main():
     parser.add_argument("seed", type=int, choices=SEEDS)
     parser.add_argument("--code", type=Path, required=True)
     parser.add_argument("--raw", type=Path, required=True)
+    parser.add_argument("--instance", required=True)
     args = parser.parse_args()
+    if re.fullmatch(r"[A-Za-z0-9._-]+", args.instance) is None:
+        raise SystemExit("invalid instance identifier")
     raw, code = args.raw, args.code
     spec = json.loads((raw / "confirm_spec.json").read_text())
     lock = json.loads((raw / "production_LOCK.json").read_text())
@@ -80,9 +83,11 @@ def main():
     attempts = [row for row in submissions if row["method"] == method]
     if len(attempts) >= spec["budget"]["maximum_jobs_per_seed"]:
         raise SystemExit(f"{method} already has its maximum number of jobs")
-    for previous in SEEDS[: SEEDS.index(args.seed)]:
-        if not (raw / f"outcome_{previous}" / "done").exists():
-            raise SystemExit(f"outcome_{previous} must complete before outcome_{args.seed}")
+    if any(row.get("instance") != args.instance or row["seed"] != args.seed for row in submissions):
+        raise SystemExit("each instance and raw root are assigned to exactly one seed")
+    instance = json.loads((raw / "instance.json").read_text())
+    if instance.get("id") != args.instance or instance.get("seed") != args.seed:
+        raise SystemExit("instance assignment differs from instance.json")
     out = raw / method
     if (out / "done").exists():
         raise SystemExit(f"{method} is already complete")
@@ -105,6 +110,7 @@ def main():
         "job": job,
         "method": method,
         "seed": args.seed,
+        "instance": args.instance,
         "part": "outcome",
         "out": str(out),
         "tres": spec["execution"]["tres"],

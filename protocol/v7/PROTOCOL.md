@@ -1,6 +1,6 @@
-# Draft protocol v7: fresh-outcome Llama confirmation
+# Protocol v7: fresh-outcome Llama confirmation
 
-**Status: draft for author approval. No GPU job, including a smoke run, is authorized. The proposed cap is 30 actual H100-hours and at most 32 billed box-hours/$156.48. Production locking and execution require explicit author approval. Any public code push requires separate approval.**
+**Status: author approved on 2026-12-27, including the concurrent three-instance execution amendment and one final recovery attempt per seed after two recorded zero-GPU-time staging failures. The hard cap is 30 actual H100-hours and at most 32 aggregate billed box-hours/$156.48. Create and validate the recovery production lock before the final attempts. Any public code push requires separate approval.**
 
 ## 1. Question and evidence boundary
 
@@ -30,7 +30,7 @@ Before reading any fresh outcome, the v7 reader must reproduce every archived v6
 
 ## 3. Fresh outcome runs
 
-Use pinned `Llama-3.1-8B-Instruct`, revision `0e9e39f249a16976918f6564b8830bc894c89659`. Fresh outcome seeds are **47, 48, and 49**, run sequentially in that order.
+Use pinned `Llama-3.1-8B-Instruct`, revision `0e9e39f249a16976918f6564b8830bc894c89659`. Fresh outcome seeds are **47, 48, and 49**, run concurrently on three separate single-H100 instances, one seed per instance.
 
 Training retains the v4 Llama recipe: 100 updates, 16 training prompts and eight replies per prompt per update, learning rate `5e-5`, clip 1.0, 1,024 maximum new tokens during training, evaluation batch 32, sample rows 64, budget 16,000, and snapshots every ten updates. Greedy evaluations are at updates 0 and 100 at 1,024 tokens; they are integrity records, not another outcome.
 
@@ -73,25 +73,25 @@ These are design-only rates conditional on selected, noisy exploratory relations
 
 ## 6. Runtime and budget
 
-Use one Lambda H100 80GB SXM5, one job at a time, through `run_outcome.py`. The process runner writes `submissions.jsonl` and headerless `sacct.psv` using job name `evidence-llama7`, node `lam1`, `gres/gpu:h100:1`, and `h100@80g`.
+Use three Lambda H100 80GB SXM5 instances, one fresh seed and one job at a time per instance, through `run_outcome.py`. Each instance has an independent raw root and runner lock. The process runner records the instance ID and writes `submissions.jsonl` and headerless `sacct.psv` using job name `evidence-llama7`, node `lam1`, `gres/gpu:h100:1`, and `h100@80g`.
 
-- Hard total: **30 actual H100-hours**, including every failed, timeout, and continuation job.
-- Per-seed total: **10 H100-hours**; per-job limit **6 hours**; at most **two jobs per seed**.
-- Before every launch the runner selects the whole-minute limit equal to the smallest remaining per-job, per-seed, and total allowance. Less than 15 minutes remaining stops submission.
-- A continuation resumes only the same output folder from compatible snapshots and saved final-sample chunks. A second attempt never resets the design.
-- Seed 47 is the runtime canary. Seed 48 requires seed 47's done marker; seed 49 requires seed 48's. If a seed cannot finish within its second job or remaining allowance, stop without submitting later seeds.
+- Hard total: **30 actual H100-hours**, including every failed, timeout, and continuation job on all three instances.
+- Per-seed total: **10 H100-hours**; per-job limit **6 hours**. The recovery amendment permits one third and final job per seed after the two recorded zero-time preflight failures; no further retry is allowed. Three independent ten-hour caps enforce the 30-hour aggregate.
+- Before every launch the runner selects the whole-minute limit equal to the smallest remaining per-job and per-seed allowance. Less than 15 minutes remaining stops submission.
+- A continuation resumes only the same seed's output folder on the same instance from compatible snapshots and saved final-sample chunks. No attempt resets the design.
+- The seeds have no completion-order dependency. A failed seed stops after its third job or remaining allowance without cancelling the other independent seeds. No replacement seed or cross-instance continuation is allowed.
 - No standalone GPU smoke run. Unused time authorizes nothing else.
-- The separate billing cap is **32 box-hours/$156.48** at $4.89/hour and includes setup, idle time, monitoring, and transfer. Terminate the named instance after verified transfer or at its billing cap; never use `term-all`.
+- The separate billing cap is **32 aggregate box-hours/$156.48** at $4.89/hour per instance and includes setup, idle time, monitoring, and transfer on all instances. Sum each instance's launch-to-termination-request elapsed time. Terminate only the three named instances after verified transfer or at the aggregate billing cap; never use `term-all`.
 
-The reader requires every submitted job to have a terminal scheduler state, checks script/GPU/node/attempt/time limits and non-overlap, and refuses a total above 30 hours or a seed above 10 hours. Report actual H100-hours by fresh seed and total, plus actual billed box time and charge. Do not form a cross-system cost or speed ratio.
+The reader requires every submitted job to have a terminal scheduler state, checks instance identity, one-seed-per-instance assignment, script/GPU/node/attempt/time limits and within-instance non-overlap, and refuses a total above 30 hours or a seed above 10 hours. Concurrent intervals on distinct instances are expected. Report actual H100-hours by fresh seed and total, plus aggregate billed box time and charge. Do not form a cross-system cost or speed ratio.
 
 ## 7. Environment, raw archive, and reading
 
 Reuse the verified standalone Python 3.11.16, 76-distribution, and Llama fingerprints from the H100 amendment. Every job checks the interpreter, distribution list, runtime source aggregate, model listing, problems, and frozen split. Models run offline with the local model folder; no token is printed or exposed.
 
-Capture a full environment listing before the first job and after the last. The after check passes only when no locked file is missing, every addition is a bytecode cache whose source was in the baseline, and the remaining listing is byte-identical to baseline. Record model, code, data, environment, and lock hashes.
+On each instance, capture a full environment listing before its first job and after its last. Each after check passes only when no locked file is missing, every addition is a bytecode cache whose source was in that instance's baseline, and the remaining listing is byte-identical to baseline. Record instance ID, assigned seed, model, code, data, environment, and lock hashes in `instance.json` and the staging record.
 
-`run_manifest.json` uses schema `evidence-from-labels/llama-confirm-run-manifest-v1` and covers every file under the raw root except itself. The reader verifies every hash and the exact path set. Reader outputs go outside the raw root so rereading never changes the raw manifest. Pull logs, scheduler records, configs, evaluations, final samples, final adapters, environment listings, and the manifest before termination; verify them locally first.
+Each instance's `run_manifest.json` uses schema `evidence-from-labels/llama-confirm-run-manifest-v1` and covers every file under that instance's raw root except itself. The reader accepts three `--new-root` arguments, verifies every root's hash manifest and exact path set, and maps each root to its fresh seed through `instance.json`. Reader outputs go outside every raw root so rereading never changes a raw manifest. Pull all three sets of logs, scheduler records, configs, evaluations, final samples, final adapters, environment listings, instance records, and manifests before termination; verify them locally first.
 
 From the code repository root, after approval and staging:
 
@@ -108,7 +108,8 @@ python protocol/v7/read_confirm.py --validate \
   --power protocol/v7/design_power.json \
   --out CONFIRM_READING
 
-python protocol/v7/read_confirm.py --run --new-root FRESH_RAW \
+python protocol/v7/read_confirm.py --run \
+  --new-root FRESH_RAW_47 --new-root FRESH_RAW_48 --new-root FRESH_RAW_49 \
   --archive V4_ARCHIVE --pilot-dir results/leetcode-heldout/llama-probe \
   --spec protocol/v7/confirm_spec.json --v4-reader protocol/v4/amend43/lcd_read.py \
   --power protocol/v7/design_power.json \

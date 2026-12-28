@@ -1,6 +1,6 @@
 {
  "schema": "evidence-from-labels/llama-confirm-spec-v1",
- "status": "draft for author approval; no GPU submission is authorized",
+ "status": "author approved concurrent execution and one final recovery attempt per seed; recovery production locking is required before submission",
  "analysis_status": "confirmatory fresh-outcome replication of frozen exploratory v6 predictors on the same 300 problems",
  "population": {
   "n": 300,
@@ -96,7 +96,8 @@
   "hard_gpu_hours": 30.0,
   "hard_hours_per_seed": 10.0,
   "per_job_hour_limit": 6.0,
-  "maximum_jobs_per_seed": 2,
+  "maximum_jobs_per_seed": 3,
+  "attempt_cap_amendment": "one third and final job per seed after two recorded zero-GPU-time staging failures; no further retry",
   "standalone_smoke_run": false,
   "unused_budget": "no additional arm, seed, probe, or continuation beyond the approved stop rule"
  },
@@ -107,8 +108,11 @@
   "tres": "gres/gpu:h100:1",
   "features": "h100@80g",
   "nodes": ["lam1"],
-  "scheduler": "sequential process runner with Slurm-compatible records",
-  "max_concurrent_jobs": 1,
+  "scheduler": "independent per-seed process runners with Slurm-compatible records",
+  "max_concurrent_jobs": 3,
+  "instances": 3,
+  "seeds_per_instance": 1,
+  "raw_roots": "one independently manifested raw root per instance",
   "price_usd_per_hour": 4.89,
   "hard_billed_box_hours": 32.0,
   "hard_charge_usd": 156.48

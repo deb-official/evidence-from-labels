@@ -3,6 +3,7 @@
 import csv
 import hashlib
 import json
+import shutil
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -181,6 +182,7 @@ def write_fixture(folder):
                 "job": job,
                 "method": f"outcome_{seed}",
                 "seed": seed,
+                "instance": f"synthetic-{seed}",
                 "part": "outcome",
                 "out": str(folder_out),
                 "tres": spec["execution"]["tres"],
@@ -195,9 +197,9 @@ def write_fixture(folder):
                     job,
                     "evidence-llama7",
                     "COMPLETED",
-                    f"2026-01-01T0{offset}:00:00",
-                    f"2026-01-01T0{offset}:00:00",
-                    f"2026-01-01T0{offset}:01:00",
+                    "2026-01-01T00:00:00",
+                    "2026-01-01T00:00:00",
+                    "2026-01-01T00:01:00",
                     "00:01:00",
                     "billing=1,cpu=8,gres/gpu=1,mem=64G,node=1",
                     str(ROOT),
@@ -207,24 +209,44 @@ def write_fixture(folder):
                 ]
             )
         )
-    put(raw / "submissions.jsonl", "".join(json.dumps(row) + "\n" for row in submissions), raw=True)
-    put(raw / "sacct.psv", "\n".join(scheduler) + "\n", raw=True)
-    put(raw / "environment_before/env_now.sha256", "synthetic baseline\n", raw=True)
-    put(
-        raw / "environment_after/result.json",
-        {
-            "passed": True,
-            "missing_files": [],
-            "non_bytecode_or_new_source_extras": [],
-            "remaining_listing_matches_baseline": True,
-            "remaining_listing_sha256": sha(raw / "environment_before/env_now.sha256"),
-        },
-    )
-    write_manifest(raw)
+    roots = {}
+    for offset, seed in enumerate((47, 48, 49)):
+        root = folder / f"raw_{seed}"
+        root.mkdir()
+        (raw / f"outcome_{seed}").rename(root / f"outcome_{seed}")
+        submission = dict(submissions[offset])
+        submission["out"] = str(root / f"outcome_{seed}")
+        put(root / "submissions.jsonl", json.dumps(submission) + "\n", raw=True)
+        put(root / "sacct.psv", scheduler[offset] + "\n", raw=True)
+        put(
+            root / "instance.json",
+            {
+                "schema": "evidence-from-labels/llama-confirm-instance-v1",
+                "id": f"synthetic-{seed}",
+                "seed": seed,
+                "instance_type": spec["execution"]["instance_type"],
+                "price_usd_per_hour": spec["execution"]["price_usd_per_hour"],
+            },
+        )
+        put(root / "environment_before/env_now.sha256", "synthetic baseline\n", raw=True)
+        put(
+            root / "environment_after/result.json",
+            {
+                "passed": True,
+                "missing_files": [],
+                "non_bytecode_or_new_source_extras": [],
+                "remaining_listing_matches_baseline": True,
+                "remaining_listing_sha256": sha(root / "environment_before/env_now.sha256"),
+            },
+        )
+        write_manifest(root)
+        roots[seed] = root
+    shutil.rmtree(raw)
     return {
         "archive": archive,
         "pilot": pilot,
-        "new_root": raw,
+        "new_root": roots[47],
+        "new_roots": roots,
         "spec": spec_path,
         "v4_reader": ROOT / "protocol/v4/amend43/lcd_read.py",
         "out": folder / "reading",
