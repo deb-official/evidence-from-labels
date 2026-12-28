@@ -49,6 +49,15 @@ jobs:
           python -m pip install --no-deps --no-build-isolation --editable .
           python -m pip check
 
+      - name: Restore the tokenizer
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/evidence-from-labels/qwen3-tokenizer
+          key: qwen3-tokenizer-${{ hashFiles('scripts/ci/fetch_tokenizer.py') }}
+
+      - name: Fetch and verify the tokenizer
+        run: python scripts/ci/fetch_tokenizer.py
+
       - name: Check forecast Python and shell sources
         run: |
           ruff check protocol/v6 protocol/v7 src/evidence/numeric.py tests/test_llama_probe.py tests/test_llama_confirm.py tests/test_numeric.py
