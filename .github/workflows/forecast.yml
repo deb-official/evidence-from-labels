@@ -1,0 +1,59 @@
+name: Forecast CI
+
+on:
+  push:
+    branches: [icml-forecast-v7]
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: forecast-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  FORCE_COLOR: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_NO_INPUT: "1"
+  HF_HUB_OFFLINE: "1"
+  HF_HUB_DISABLE_TELEMETRY: "1"
+  TOKENIZERS_PARALLELISM: "false"
+
+jobs:
+  forecast:
+    name: Forecast implementation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.lock.txt
+            requirements.test.txt
+            requirements.dev.txt
+
+      - name: Install the locked environment
+        run: |
+          python -m pip install --require-hashes --only-binary :all: -r requirements.lock.txt -r requirements.test.txt -r requirements.dev.txt
+          python -m pip install --no-deps --no-build-isolation --editable .
+          python -m pip check
+
+      - name: Check forecast Python and shell sources
+        run: |
+          ruff check protocol/v6 protocol/v7 src/evidence/numeric.py tests/test_llama_probe.py tests/test_llama_confirm.py tests/test_numeric.py
+          ruff format --check protocol/v6 protocol/v7 src/evidence/numeric.py tests/test_llama_probe.py tests/test_llama_confirm.py tests/test_numeric.py
+          bash -n protocol/v6/jobs/*.sbatch protocol/v7/jobs/*.sbatch
+
+      - name: Run forecast tests
+        run: python -m pytest -q tests/test_llama_probe.py tests/test_llama_confirm.py tests/test_numeric.py
