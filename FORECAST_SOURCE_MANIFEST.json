@@ -1,0 +1,23 @@
+{
+  "schema": "evidence-from-labels/forecast-source-release-v1",
+  "paper": "Gradient Probes of RL Learnability: Controls and Limits",
+  "branch": "icml-forecast-v7",
+  "source_commits": {
+    "v4": "0b85efeaa29cacb7cfd20aa20cae111bbde11dc9",
+    "v6": "9f90c5df0fba65d2e4b11c2072a7409e1f1e2e68",
+    "v7_draft": "d88700da40bede1488d9127f6e154d5256a2a33f",
+    "v7_recovery": "46c989d0533b98ecb196ba84ce48742e76b7d553"
+  },
+  "recovery_files_sha256": {
+    "protocol/v7/PROTOCOL.md": "66dfa17c3cca712732bef5e0118681339b2e28288443f4cd4ed27685267c8105",
+    "protocol/v7/confirm_spec.json": "35ca6686f049bc6e4d3c74635823c79579d63d5f76ec2245cbc98b2bfefb1663",
+    "protocol/v7/make_synthetic.py": "6d38508360a2526da37dcc2346c24f8d5e5edeab415004fbe97999519515814b",
+    "protocol/v7/read_confirm.py": "9741a6ba8dad4aebf926187ea11a402013c0c359cbb1d50450d69923e026cfc3",
+    "protocol/v7/run_outcome.py": "69285374213104effe6bba40233ac3ad82bc4e5955dd50f5366e596d35961305",
+    "tests/test_llama_confirm.py": "cd6c54aa1fa842a87398da6795d31dd007483b1156a70e95f83c7842c05d5e1a"
+  },
+  "targeted_validation": {
+    "command": "python -m pytest -q tests/test_llama_probe.py tests/test_llama_confirm.py tests/test_numeric.py",
+    "expected": "64 passed"
+  }
+}
