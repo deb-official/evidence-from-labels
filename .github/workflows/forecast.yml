@@ -58,6 +58,12 @@ jobs:
       - name: Fetch and verify the tokenizer
         run: python scripts/ci/fetch_tokenizer.py
 
+      - name: Resolve the tiny test model locally
+        run: |
+          mkdir -p "$RUNNER_TEMP/models"
+          ln -sfn "$HOME/.cache/evidence-from-labels/qwen3-tokenizer" "$RUNNER_TEMP/models/Qwen3-4B"
+          echo "EVIDENCE_MODELS=$RUNNER_TEMP/models" >> "$GITHUB_ENV"
+
       - name: Check forecast Python and shell sources
         run: |
           ruff check protocol/v6 protocol/v7 src/evidence/numeric.py tests/test_llama_probe.py tests/test_llama_confirm.py tests/test_numeric.py
