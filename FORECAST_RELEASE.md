@@ -33,3 +33,9 @@ Expected targeted result: **64 passed**. The release worktree also passes Ruff, 
 The v7 scientific settings remained 100 updates on the frozen 300 problems, fresh outcome seeds 47–49, 64 final samples per probe at 2,048 tokens, and final-adapter retention. Two initial jobs per seed failed in preflight with zero recorded GPU time after macOS AppleDouble files altered directory aggregates. The approved recovery amendment permitted one third and final job per seed; all three completed. No fourth job or additional arm was submitted.
 
 The protocols, machine specifications, readers, and process runners preserve the exact gates, input hashes, cost caps, and stop rules. Fresh model sampling and GPU kernels can vary; deterministic rereads of unchanged archives must reproduce stored outputs exactly.
+
+## Public CI record
+
+[Forecast CI run 52390077517](https://github.com/deb-official/evidence-from-labels/actions/runs/52390077517) passes on commit `12eb6d5b60f7541b390a3a6c93893b1fc3ef0dfb`: Ruff, formatting, shell syntax, and all 64 forecast/numeric tests pass with the pinned tiny-model configuration.
+
+The repository-wide legacy [CI run 52373760205](https://github.com/deb-official/evidence-from-labels/actions/runs/52373760205) was also dispatched on `fca11af`. All three replicate jobs passed. Its Checks and Results jobs failed on historical ShellCheck findings and the labels-v2 lock scope; its Tests job included seven tiny-model resolution failures and the three known labels lock-ID failures. The local full suite independently reproduced the recorded baseline: **547 passed, 1 skipped, 3 failed**, with only those three `test_report_v2.py` lock-ID failures. The forecast-specific workflow tests its changed implementation and explicit local-model setup directly.
